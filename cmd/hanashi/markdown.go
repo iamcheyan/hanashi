@@ -52,15 +52,29 @@ func (p *replyPreview) feed(chunk string) {
 		width, height = p.size()
 	}
 	rows := previewRows(p.render(p.text.String()), width, height)
-	p.clear()
-	if len(rows) == 0 {
+	if p.rows == 0 && len(rows) == 0 {
 		return
 	}
 	reset := ""
 	if p.color {
 		reset = "\x1b[0m"
 	}
-	fmt.Fprint(p.out, strings.Join(rows, "\r\n"), reset)
+	var frame strings.Builder
+	if p.rows > 1 {
+		fmt.Fprintf(&frame, "\x1b[%dA", p.rows-1)
+	}
+	lineCount := max(p.rows, len(rows))
+	for i := 0; i < lineCount; i++ {
+		if i > 0 {
+			frame.WriteString("\r\n")
+		}
+		frame.WriteString("\r\x1b[2K")
+		if i < len(rows) {
+			frame.WriteString(rows[i])
+		}
+	}
+	frame.WriteString(reset)
+	fmt.Fprint(p.out, frame.String())
 	p.rows, p.last = len(rows), now
 }
 

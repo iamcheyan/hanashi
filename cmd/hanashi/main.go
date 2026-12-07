@@ -341,14 +341,18 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed bool
 	started := time.Now()
+	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReply, color: a.color}
 	result := a.backend.Send(ctx, req, func(s string) {
 		streamed = true
-		if a.markdown == nil {
+		if a.markdown != nil {
+			preview.feed(s)
+		} else {
 			fmt.Fprint(a.out, clean(s))
 		}
 	})
 	canceled := ctx.Err() != nil
 	cancel()
+	preview.clear()
 	if a.markdown != nil && result.Text != "" {
 		a.renderReply(result.Text)
 	} else if streamed {

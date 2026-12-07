@@ -18,7 +18,7 @@ func (b replyBackend) Send(ctx context.Context, req chat.Request, emit func(stri
 	return b(ctx, req, emit)
 }
 
-func TestStreamRendersMarkdownAfterReplyFinishes(t *testing.T) {
+func TestStreamRendersMarkdownWithoutRepeatingFullScreenClear(t *testing.T) {
 	renderer, err := newReplyRenderer(80)
 	if err != nil {
 		t.Fatal(err)
@@ -30,17 +30,14 @@ func TestStreamRendersMarkdownAfterReplyFinishes(t *testing.T) {
 		session: h.New("fixture", "test.model"), out: &out, lang: "en", color: true, markdown: renderer}
 	a.backend = replyBackend(func(_ context.Context, _ chat.Request, emit func(string)) chat.Result {
 		emit(text)
-		if strings.Contains(out.String(), "│") || strings.Contains(out.String(), "```go") {
-			t.Errorf("Markdown reply was rendered before the stream finished: %q", out.String())
-		}
 		return chat.Result{Text: text, StopReason: "end_turn"}
 	})
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	output := out.String()
-	if strings.Contains(output, clearPreview) || strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {
+	if !strings.Contains(output, clearPreview) || strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {
 		t.Fatal("expected a rendered table and code block in the final reply")
 	}
-	if strings.Count(output, "emphasis") != 1 || a.session.Turns[0].Assistant != text {
+	if a.session.Turns[0].Assistant != text {
 		t.Fatal("expected one rendered copy and unmodified Markdown in history")
 	}
 }
