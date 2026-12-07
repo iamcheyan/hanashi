@@ -1,20 +1,19 @@
 package terminal
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
 
-// Select presents a small keyboard-driven list. Up/Down (or Ctrl-P/Ctrl-N)
-// moves the cursor, Enter accepts, and Esc/Ctrl-C cancels.
-func Select(in *os.File, out io.Writer, title string, options []string) (int, error) {
+// Select presents a keyboard-driven list using the same input buffer as Read.
+// Up/Down or Ctrl-P/Ctrl-N moves, Enter accepts, and Esc/Ctrl-C/Ctrl-D cancels.
+func (e *Editor) Select(title string, options []string, initial ...int) (int, error) {
+	in, out := e.in, e.out
 	if in == nil {
 		return -1, errors.New("interactive selection requires a terminal")
 	}
@@ -30,8 +29,12 @@ func Select(in *os.File, out io.Writer, title string, options []string) (int, er
 		return -1, err
 	}
 	defer term.Restore(fd, state)
-	inpt := input{r: bufio.NewReader(in), fd: fd}
+	e.input.fd = fd
+	e.input.alt = false
 	selected := 0
+	if len(initial) != 0 {
+		selected = min(max(initial[0], 0), len(options)-1)
+	}
 	width, height, err := term.GetSize(fd)
 	if err != nil || width < 4 || height < 4 {
 		width, height = 80, 24
@@ -61,7 +64,7 @@ func Select(in *os.File, out io.Writer, title string, options []string) (int, er
 		return -1, err
 	}
 	for {
-		k, text, err := inpt.next()
+		k, text, err := e.input.next()
 		if err != nil {
 			return -1, err
 		}
@@ -83,7 +86,7 @@ func Select(in *os.File, out io.Writer, title string, options []string) (int, er
 		case '\r', '\n':
 			fmt.Fprint(out, "\r\n")
 			return selected, nil
-		case 3, 0x1b:
+		case 3, 4, 0x1b:
 			fmt.Fprint(out, "\r\n")
 			return -1, errors.New("selection canceled")
 		case keyText:

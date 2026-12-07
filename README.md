@@ -56,6 +56,7 @@ hanashi --provider openai --model qwen2.5:1.5b
 
 | 操作 | 命令或按键 |
 |---|---|
+| 打开命令菜单 | 输入 `/` 或 `/help` 后按 Enter |
 | 发送 / 换行 / 中断 | Enter / Esc 后按 Enter / Ctrl+C |
 | 查看或切换模型 | `/model`（↑↓ + Enter 选择）、`/model <ID 或别名>` |
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
@@ -64,10 +65,12 @@ hanashi --provider openai --model qwen2.5:1.5b
 | 多行或长文本粘贴 | 终端普通粘贴；多行或超过 1000 字符会折叠 |
 | 展开粘贴文本继续编辑 | 光标放在文本块前或后，按 Ctrl+X 再 Ctrl+E |
 | 图片文件、列表或移除 | `/image <路径>`、`/image list`、`/image drop [序号或 all]` |
-| 会话记忆 | `/new`、`/history [关键词]`、`/session`（↑↓ + Enter 选择）、`/resume [ID]`、`/show`、`/rename`、`/delete`（无参数时交互选择）、`/export` |
+| 会话记忆 | `/new`、`/history [关键词]`、`/session`（↑↓ + Enter 选择）、`/resume [ID]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export` |
 | 输入历史 | 方向键、Ctrl+R |
 | 用量与上下文 | `/tokens` 查看实际用量，`/clear` 只清空发送上下文 |
 | 界面语言 | `/lang zh`、`/lang en`、`/lang ja`，也可用 `--lang` |
+
+不带参数时，聊天命令会打开选项菜单或提示输入所需信息。用方向键和 Enter 选择，Esc 退出菜单，Ctrl+C 取消文字输入。查看配置和用量等命令直接显示结果。熟悉命令后可以继续直接输入参数，例如 `/lang en` 或 `/new 项目讨论`。
 
 ### 记住最后的设置
 

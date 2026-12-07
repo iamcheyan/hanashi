@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,11 +126,12 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hanashi requires an interactive terminal")
 		return 1
 	}
+	editor := terminal.New(in, out)
 	firstSetup := !current && model == "" && !cfg.ProviderConfigured &&
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
 	if firstSetup {
 		ui := app{lang: lang}
-		idx, err := terminal.Select(in, out, ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), []string{
+		idx, err := editor.Select(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
 			ui.tr("AWS Bedrock · 使用已有配置", "AWS Bedrock · Use existing configuration", "AWS Bedrock · 既存の設定を使用"),
 		})
@@ -166,7 +168,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return 0
 	}
-	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: terminal.New(in, out), inputFile: in}
+	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor}
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
 	if manageModels || model == "" || firstSetup && cfg.Provider == "openai" {
 		selected, ok := a.chooseModel()
@@ -232,7 +234,6 @@ type app struct {
 	backend        chat.Backend
 	out            io.Writer
 	editor         *terminal.Editor
-	inputFile      *os.File
 	draft          []terminal.Part
 	markdown       *glamour.TermRenderer
 	replySize      func() (int, int)
@@ -531,6 +532,9 @@ func count(s string) (int, error) {
 	return n, nil
 }
 func (a *app) chooseSession(title, query string) (store.Session, bool) {
+	if a.editor == nil {
+		return store.Session{}, false
+	}
 	sessions, err := a.history.List(query)
 	if err != nil {
 		a.problem(err)
@@ -544,7 +548,7 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 	for i, s := range sessions {
 		options[i] = s.ID[:min(12, len(s.ID))] + " · " + s.Name + " · " + s.Model
 	}
-	idx, err := terminal.Select(a.inputFile, a.out, title, options)
+	idx, err := a.editor.Select(title, options)
 	if err != nil || idx < 0 {
 		return store.Session{}, false
 	}
@@ -570,7 +574,15 @@ func (a *app) command(msg string) bool {
 	bad := func() {
 		a.line(a.tr("命令或参数不正确，请查看 /help。", "Unknown command or invalid arguments. See /help.", "コマンドまたは引数が不正です。/help を確認してください。"))
 	}
-	switch strings.ToLower(words[0]) {
+	command := strings.ToLower(words[0])
+	if a.editor != nil {
+		var ok bool
+		args, ok = a.commandOptions(command, args)
+		if !ok {
+			return true
+		}
+	}
+	switch command {
 	case "/exit":
 		if len(args) == 0 {
 			return false
@@ -626,10 +638,7 @@ func (a *app) command(msg string) bool {
 		if !ok {
 			break
 		}
-		a.session = s
-		a.draft = nil
-		a.line(s.ID + " · " + s.Name)
-		a.showModel()
+		a.openSession(s)
 	case "/history", "/search":
 		sessions, e := a.history.List(strings.Join(args, " "))
 		if e != nil {
@@ -677,6 +686,9 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		if !ok {
+			break
+		}
+		if a.editor != nil && !a.confirm(a.tr("删除会话 ", "Delete session ", "会話を削除 ")+s.Name+"?", a.tr("删除", "Delete", "削除")) {
 			break
 		}
 		if e = a.history.Delete(s.ID); e != nil {
@@ -783,9 +795,12 @@ func (a *app) command(msg string) bool {
 			a.line("AWS Region: " + a.cfg.Region + " · Profile: " + a.cfg.Profile)
 		}
 		a.line(fmt.Sprintf("max_input_tokens=%d · max_output_tokens=%d · history=%t · save_images=%t · lang=%s", a.cfg.MaxInput, a.cfg.MaxOutput, a.cfg.History, a.cfg.SaveImages, a.lang))
-	case "/help":
-		a.line("/model [ID] · /session [ID] · /new [name] · /history [query] · /resume [ID]\n/show [n] · /rename <ID> <name> · /delete <ID> · /clear · /tokens\n/image <path|paste|list|drop|reuse> · /export [path] · /config · /lang [zh|en|ja] · /exit\n/think [on|off|auto]")
+	case "/help", "/":
+		a.line("/model [ID] · /session [ID] · /new [name] · /history [query] · /resume [ID]\n/show [n] · /rename [ID [name]] · /delete [ID] · /clear · /tokens\n/image [path|paste|list|drop|reuse] · /export [path] · /config · /lang [zh|en|ja] · /exit\n/think [on|off|auto]")
 		a.line(a.tr("Enter 发送 · Esc+Enter 换行 · Ctrl+G 粘贴图片 · Backspace/Delete 删除占位符 · Ctrl+X 再 Ctrl+E 展开粘贴文本 · Ctrl+R 查输入历史", "Enter send · Esc+Enter newline · Ctrl+G paste image · Backspace/Delete remove chip · Ctrl+X then Ctrl+E expand pasted text · Ctrl+R search input history", "Enter 送信 · Esc+Enter 改行 · Ctrl+G 画像貼り付け · Backspace/Delete マーカー削除 · Ctrl+X の後 Ctrl+E で貼り付けを展開 · Ctrl+R 入力履歴検索"))
+		if a.editor != nil && len(args) == 0 {
+			return a.commandMenu()
+		}
 	default:
 		bad()
 	}
@@ -801,27 +816,32 @@ func expandPath(p string) string {
 }
 func (a *app) imageCommand(args []string) {
 	if len(args) == 0 || len(args) == 1 && args[0] == "list" {
+		found := false
 		for i, p := range a.draft {
 			if p.Image != nil {
+				found = true
 				a.line(fmt.Sprintf("#%d %s · %d×%d · %.1f KiB", i+1, p.Image.Name, p.Image.Width, p.Image.Height, float64(len(p.Image.Data))/1024))
 			}
 		}
-		if len(a.draft) == 0 {
+		if !found {
 			a.line(a.tr("没有待发送图片。", "No pending images.", "添付画像はありません。"))
 		}
 		return
 	}
 	if args[0] == "drop" && len(args) <= 2 {
 		if len(args) == 2 && args[1] == "all" {
-			a.draft = nil
+			a.draft = slices.DeleteFunc(a.draft, func(p terminal.Part) bool { return p.Image != nil })
 			return
 		}
 		index := len(a.draft)
+		for len(args) == 1 && index > 0 && a.draft[index-1].Image == nil {
+			index--
+		}
 		var e error
 		if len(args) == 2 {
 			index, e = count(args[1])
 		}
-		if e != nil || index < 1 || index > len(a.draft) {
+		if e != nil || index < 1 || index > len(a.draft) || a.draft[index-1].Image == nil {
 			a.problem(errors.New("invalid image number"))
 			return
 		}
@@ -849,6 +869,8 @@ func (a *app) imageCommand(args []string) {
 		if e == nil {
 			img, e = images.Read(path, a.cfg.MaxEdge, a.cfg.MaxBytes)
 		}
+	case len(args) == 2 && args[0] == "file":
+		img, e = images.Read(expandPath(args[1]), a.cfg.MaxEdge, a.cfg.MaxBytes)
 	case len(args) == 1:
 		img, e = images.Read(expandPath(args[0]), a.cfg.MaxEdge, a.cfg.MaxBytes)
 	default:

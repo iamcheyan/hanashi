@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/iamcheyan/hanashi/internal/chat"
-	"github.com/iamcheyan/hanashi/internal/terminal"
 )
 
 type modelChoice struct {
@@ -22,8 +21,11 @@ type modelPicker func(string, []string) (int, error)
 func (a *app) chooseModel() (string, bool) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return a.modelMenu(ctx, func(title string, choices []string) (int, error) {
-		return terminal.Select(a.inputFile, a.out, title, choices)
+	if a.editor == nil {
+		return "", false
+	}
+	return a.modelMenu(ctx, func(title string, labels []string) (int, error) {
+		return a.editor.Select(title, labels)
 	})
 }
 
@@ -94,10 +96,6 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			}
 			return "", false
 		}
-		if len(choices) == 0 {
-			a.line(a.tr("没有配置模型。请用 --model <ID> 或在 TOML 的 [models] 中添加模型。", "No configured models. Use --model <ID> or add models in TOML [models].", "モデルがありません。--model <ID> または TOML の [models] で追加してください。"))
-			return "", false
-		}
 		b, compatible := a.backend.(*chat.OpenAI)
 		local := compatible && b.LocalOllama()
 		labels := make([]string, 0, len(choices)+1)
@@ -118,10 +116,22 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			}
 			labels = append(labels, label)
 		}
-		labels = append(labels, a.tr("返回", "Back", "戻る"))
+		labels = append(labels, a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力"), a.tr("返回", "Back", "戻る"))
 		idx, err := pick(a.tr("模型（↑↓ + Enter，Esc 取消）", "Models (↑↓ + Enter, Esc cancels)", "モデル（↑↓ + Enter、Esc で取消）"), labels)
-		if err != nil || idx < 0 || idx >= len(choices) {
+		if err != nil || idx < 0 || idx > len(choices) {
 			return "", false
+		}
+		if idx == len(choices) {
+			id, ok := a.promptText(a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力"))
+			if !ok || id == "" {
+				return "", false
+			}
+			id, err := a.cfg.ResolveModel(id)
+			if err != nil {
+				a.problem(err)
+				continue
+			}
+			return id, true
 		}
 		c := choices[idx]
 		if !local || c.ready {
