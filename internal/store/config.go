@@ -384,8 +384,10 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if v := prefer(o.Profile, aws["profile"]); v != nil {
 		s.Profile = r.text(v, "aws.profile", true)
 	}
-	s.MaxInput = r.integer(prefer(int64(o.MaxInput), fallback(conversation, "max_input_tokens", int64(6000))), 64, 4000000, "max_input_tokens")
-	s.MaxOutput = r.integer(prefer(int64(o.MaxOutput), fallback(conversation, "max_output_tokens", int64(1024))), 1, 256000, "max_output_tokens")
+	// Keep the default budgets at the supported ceiling so Hanashi does not
+	// impose an artificial input or output cap when the user leaves them unset.
+	s.MaxInput = r.integer(prefer(int64(o.MaxInput), fallback(conversation, "max_input_tokens", int64(4000000))), 64, 4000000, "max_input_tokens")
+	s.MaxOutput = r.integer(prefer(int64(o.MaxOutput), fallback(conversation, "max_output_tokens", int64(256000))), 1, 256000, "max_output_tokens")
 	s.System = r.text(fallback(conversation, "system_prompt", ""), "system_prompt", false)
 	s.MaxEdge = r.integer(fallback(images, "max_edge", int64(1568)), 64, 8000, "images.max_edge")
 	s.MaxBytes = r.integer(fallback(images, "max_bytes", int64(1500000)), 1024, 3750000, "images.max_bytes")

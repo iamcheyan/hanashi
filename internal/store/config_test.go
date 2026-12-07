@@ -34,7 +34,7 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 		t.Fatalf("explicit state: %+v, %v", explicit, err)
 	}
 	private, err := Load(Options{NoHistory: true})
-	if err != nil || private.Provider != "bedrock" || private.Thinking != "off" || private.MaxOutput != 1024 {
+	if err != nil || private.Provider != "bedrock" || private.Thinking != "off" || private.MaxInput != 4000000 || private.MaxOutput != 256000 {
 		t.Fatalf("private state: %+v, %v", private, err)
 	}
 }
