@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +40,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return 0
 	}
+	manageModels := len(args) > 0 && args[0] == "model"
+	if manageModels {
+		args = args[1:]
+	}
 	var opt store.Options
 	var showVersion, clipboard, current bool
 	var saveImages, stream bool
@@ -65,7 +68,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&current, "current-model", false, "print the effective model and exit")
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: hanashi [options] | hanashi update")
+		fmt.Fprintln(stderr, "Usage: hanashi [options] | hanashi model [options] | hanashi update")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -106,10 +109,46 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	h := store.Store{Root: cfg.ConversationDir, Enabled: cfg.History, SaveImages: cfg.SaveImages}
 	p := store.Store{Root: cfg.StateDir, Enabled: cfg.History}
+	lang := cfg.Language
+	if opt.Language == "" {
+		if saved := p.Language(); saved != "" {
+			lang = saved
+		}
+	}
 	model := cfg.Model
 	if opt.Model == "" {
 		if last := h.LastModel(); last != "" {
 			model = last
+		}
+	}
+	if !current && (in == nil || !term.IsTerminal(int(in.Fd()))) {
+		fmt.Fprintln(stderr, "hanashi requires an interactive terminal")
+		return 1
+	}
+	firstSetup := !current && model == "" && !cfg.ProviderConfigured &&
+		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
+	if firstSetup {
+		ui := app{lang: lang}
+		idx, err := terminal.Select(in, out, ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), []string{
+			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
+			ui.tr("AWS Bedrock · 使用已有配置", "AWS Bedrock · Use existing configuration", "AWS Bedrock · 既存の設定を使用"),
+		})
+		if err != nil || idx < 0 {
+			return 0
+		}
+		if idx == 0 {
+			opt.Provider = "openai"
+			opt.Endpoint = "http://localhost:11434/v1/chat/completions"
+			cfg, err = store.Load(opt)
+			if err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 1
+			}
+			h = store.Store{Root: cfg.ConversationDir, Enabled: cfg.History, SaveImages: cfg.SaveImages}
+			model = cfg.Model
+			if last := h.LastModel(); last != "" {
+				model = last
+			}
 		}
 	}
 	var backend chat.Backend
@@ -127,18 +166,27 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if !term.IsTerminal(int(in.Fd())) {
-		fmt.Fprintln(stderr, "hanashi requires an interactive terminal")
-		return 1
-	}
-	lang := cfg.Language
-	if opt.Language == "" {
-		if saved := p.Language(); saved != "" {
-			lang = saved
-		}
-	}
 	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: terminal.New(in, out), inputFile: in}
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
+	if manageModels || model == "" || firstSetup && cfg.Provider == "openai" {
+		selected, ok := a.chooseModel()
+		if ok {
+			if err := a.history.SaveModel(selected); err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 1
+			}
+			// The menu choice takes priority over the model used to open it.
+			opt.Model = ""
+			a.session.Model = selected
+		} else if manageModels || firstSetup && cfg.Provider == "openai" {
+			return 0
+		}
+	}
+	a.rememberStartup(opt)
+	if manageModels {
+		a.showModel()
+		return 0
+	}
 	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
 		a.replySize = func() (int, int) {
@@ -155,8 +203,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.PasteLabel = func(number, lines int) string {
 		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 行]", "[Pasted #%d · %d lines]", "[貼り付け #%d · %d 行]"), number, lines)
 	}
-	a.rememberStartup(opt)
-	a.line("hanashi · /help")
+	a.line("hanashi · /help · /model")
 	a.showModel()
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
@@ -483,32 +530,6 @@ func count(s string) (int, error) {
 	}
 	return n, nil
 }
-func (a *app) chooseModel() (string, bool) {
-	keys := make([]string, 0, len(a.cfg.Models))
-	for k := range a.cfg.Models {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if len(keys) == 0 {
-		a.line(a.tr("没有配置模型。", "No configured models.", "設定されたモデルがありません。"))
-		return "", false
-	}
-	options := make([]string, len(keys))
-	for i, k := range keys {
-		options[i] = k + " · " + a.cfg.Models[k].ID
-	}
-	idx, err := terminal.Select(a.inputFile, a.out, a.tr("选择模型（↑↓ + Enter，Esc 取消）", "Choose a model (↑↓ + Enter, Esc cancels)", "モデルを選択（↑↓ + Enter、Esc で取消）"), options)
-	if err != nil || idx < 0 {
-		return "", false
-	}
-	model, err := a.cfg.ResolveModel(keys[idx])
-	if err != nil {
-		a.problem(err)
-		return "", false
-	}
-	return model, true
-}
-
 func (a *app) chooseSession(title, query string) (store.Session, bool) {
 	sessions, err := a.history.List(query)
 	if err != nil {
@@ -556,37 +577,20 @@ func (a *app) command(msg string) bool {
 		}
 		bad()
 	case "/model":
-		if len(args) == 0 {
-			model, ok := a.chooseModel()
-			if !ok {
-				break
-			}
-			next := a.session
-			next.Model = model
-			if e = a.history.State(&next); e != nil {
-				a.problem(e)
-				break
-			}
-			a.session = next
-			a.problem(a.history.SaveModel(model))
-			a.showModel()
-		} else if len(args) == 1 {
-			model, e := a.cfg.ResolveModel(args[0])
-			if e != nil {
-				a.problem(e)
-				break
-			}
-			next := a.session
-			next.Model = model
-			if e = a.history.State(&next); e != nil {
-				a.problem(e)
-				break
-			}
-			a.session = next
-			a.problem(a.history.SaveModel(model))
-			a.showModel()
-		} else {
+		var model string
+		var ok bool
+		switch len(args) {
+		case 0:
+			model, ok = a.chooseModel()
+		case 1:
+			model, e = a.cfg.ResolveModel(args[0])
+			ok = e == nil
+			a.problem(e)
+		default:
 			bad()
+		}
+		if ok {
+			a.problem(a.selectModel(model))
 		}
 	case "/new":
 		name := strings.Join(args, " ")

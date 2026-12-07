@@ -31,6 +31,7 @@ type Settings struct {
 	Provider, Endpoint, Region, Profile, Model, Language, System, StateDir, ConversationDir string
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                  int
 	Stream, History, SaveImages                                                             bool
+	ProviderConfigured                                                                      bool
 	Models                                                                                  map[string]ModelInfo
 	Thinking                                                                                chat.Thinking
 	ResponseTimeout                                                                         time.Duration
@@ -341,6 +342,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		s.Language = o.Language
 	}
 	s.Provider = r.text(prefer(o.Provider, fallback(conversation, "provider", "bedrock")), "chat.provider", true)
+	s.ProviderConfigured = o.Provider != "" || conversation["provider"] != nil
 	if s.Provider != "bedrock" && s.Provider != "openai" {
 		r.reject("provider", "expected bedrock or openai")
 	}

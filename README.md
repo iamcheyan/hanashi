@@ -36,7 +36,15 @@ hanashi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
 
 如果提示 `AWS profile not found`，可用 `aws configure list-profiles` 核对名称，并用 `--profile <名称>` 明确选择。未明确设置时，若 `AWS_DEFAULT_PROFILE` 和 `AWS_PROFILE` 同时存在，普通 profile 选择沿用 Python 版的优先级，先取 `AWS_DEFAULT_PROFILE`。显式指定的 profile 不存在时会报错，不会回退到其他 profile。
 
-若使用本机 Ollama，在服务已启动并下载模型后运行：
+首次打开且尚未设置模型时，Hanashi 会引导选择。如果已经启动本机 Ollama，可在提示中选择 Ollama，也可以随时打开模型菜单：
+
+```bash
+hanashi model --provider openai
+```
+
+菜单会列出 Ollama 已下载的模型，并提供 Qwen 4B 和 1.5B 的下载选项。用方向键和 Enter 选择「下载并设为当前模型」或「仅下载」。下载期间显示进度，可用 Ctrl+C 取消。成功选择后才保存当前模型。要在菜单中加入其他 Ollama 标签，可用 `hanashi model --provider openai --model <标签>`。聊天内用 `/model` 打开同一个菜单。
+
+已知模型 ID 时，也可以直接进入聊天：
 
 ```bash
 hanashi --provider openai --model qwen2.5:1.5b
