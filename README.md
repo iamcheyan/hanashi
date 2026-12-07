@@ -135,7 +135,7 @@ hx90 实测提问「你是谁？只用一句话回答」，模型已加载时约
 
 ## 发布
 
-推送 `main` 会运行 Go 测试并构建 Linux、Windows、macOS 的 `amd64` / `arm64`。要正式发版，在 GitHub Actions 运行 **Go release** 并选 `main`，指定 `patch`（默认）、`minor` 或 `major`，或用：
+推送 `main` 会运行 Go 测试、构建 Linux、Windows、macOS 的 `amd64` / `arm64`，并自动创建一个新的稳定 patch 版本。这样安装的二进制可以直接运行 `hanashi update` 获取。需要提高版本号的 minor 或 major 时，在 GitHub Actions 手动运行 **Go build and release**，选择 `main` 和对应的 bump 类型，或用：
 
 ```bash
 gh workflow run go-release.yml --ref main -f bump=patch
