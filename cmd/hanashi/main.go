@@ -604,6 +604,9 @@ func (a *app) command(msg string) bool {
 		}
 		a.session = s
 		a.draft = nil
+		if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
+			fmt.Fprint(a.out, "\x1b[2J\x1b[H")
+		}
 		a.line(s.ID + " · " + s.Name)
 	case "/session", "/resume", "/switch":
 		var s store.Session
