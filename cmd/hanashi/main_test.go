@@ -23,7 +23,7 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		a.dispatch([]terminal.Part{{Text: "hello"}})
 		a.dispatch([]terminal.Part{{Text: "/show"}})
 		str := out.String()
-		for _, status := range []string{"Current model: test.model", "Estimated input:", "Request tokens:", "Session tokens:", "#1 ·"} {
+		for _, status := range []string{"Current model: test.model", "Estimated input:", "Request tokens:", "Output speed:", "Session tokens:", "#1 ·"} {
 			prefix := ""
 			if color {
 				prefix = "\x1b[90m"

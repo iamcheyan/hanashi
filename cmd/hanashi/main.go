@@ -340,6 +340,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	a.line(fmt.Sprintf(a.tr("预计输入 %d Token · 略去 %d 轮 · Ctrl+C 中断", "Estimated input: %d tokens · %d turns omitted · Ctrl+C to cancel", "入力推定 %d トークン · %d ターン省略 · Ctrl+C で中断"), estimated, dropped))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed bool
+	started := time.Now()
 	result := a.backend.Send(ctx, req, func(s string) {
 		streamed = true
 		if a.markdown == nil {
@@ -382,16 +383,20 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	} else {
 		a.draft = pending
 	}
-	a.tokens(t.Usage, t.Model)
+	a.tokens(t.Usage, t.Model, time.Since(started))
 	return true
 }
 
-func (a *app) tokens(usage *chat.Usage, model string) {
+func (a *app) tokens(usage *chat.Usage, model string, elapsed time.Duration) {
 	if model != "" {
 		if usage == nil {
 			a.line(a.tr("本次 Token：未知", "Request tokens: unknown", "今回のトークン：不明"))
 		} else {
 			a.line(fmt.Sprintf(a.tr("本次 Token：输入 %d / 输出 %d / 总计 %d", "Request tokens: input %d / output %d / total %d", "今回のトークン：入力 %d / 出力 %d / 合計 %d"), usage.InputTokens, usage.OutputTokens, usage.TotalTokens))
+			if elapsed > 0 {
+				rate := float64(usage.OutputTokens) / elapsed.Seconds()
+				a.line(fmt.Sprintf(a.tr("输出速度：%.2f Token/秒", "Output speed: %.2f tokens/s", "出力速度：%.2f Token/秒"), rate))
+			}
 			if v, ok := a.cost(model, usage); ok {
 				a.line(fmt.Sprintf(a.tr("预估 US$%.8f", "Estimated US$%.8f", "推定 US$%.8f"), v))
 			}
@@ -711,7 +716,7 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		a.tokens(nil, "")
+		a.tokens(nil, "", 0)
 	case "/export":
 		if len(args) > 1 {
 			bad()
