@@ -340,19 +340,17 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	a.line(fmt.Sprintf(a.tr("预计输入 %d Token · 略去 %d 轮 · Ctrl+C 中断", "Estimated input: %d tokens · %d turns omitted · Ctrl+C to cancel", "入力推定 %d トークン · %d ターン省略 · Ctrl+C で中断"), estimated, dropped))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed bool
-	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReply, color: a.color}
 	result := a.backend.Send(ctx, req, func(s string) {
-		if a.markdown != nil {
-			preview.feed(s)
-			return
-		}
 		streamed = true
-		fmt.Fprint(a.out, clean(s))
+		if a.markdown == nil {
+			fmt.Fprint(a.out, clean(s))
+		}
 	})
 	canceled := ctx.Err() != nil
 	cancel()
-	preview.clear()
-	if streamed {
+	if a.markdown != nil && result.Text != "" {
+		a.renderReply(result.Text)
+	} else if streamed {
 		fmt.Fprintln(a.out)
 	} else if result.Text != "" {
 		a.renderReply(result.Text)

@@ -18,7 +18,7 @@ func (b replyBackend) Send(ctx context.Context, req chat.Request, emit func(stri
 	return b(ctx, req, emit)
 }
 
-func TestStreamRendersMarkdownBeforeReplyFinishes(t *testing.T) {
+func TestStreamRendersMarkdownAfterReplyFinishes(t *testing.T) {
 	renderer, err := newReplyRenderer(80)
 	if err != nil {
 		t.Fatal(err)
@@ -30,23 +30,17 @@ func TestStreamRendersMarkdownBeforeReplyFinishes(t *testing.T) {
 		session: h.New("fixture", "test.model"), out: &out, lang: "en", color: true, markdown: renderer}
 	a.backend = replyBackend(func(_ context.Context, _ chat.Request, emit func(string)) chat.Result {
 		emit(text)
-		live := out.String()
-		if !strings.Contains(live, "│") || !strings.Contains(live, "\n") || strings.Contains(live, "| --- | --- |") || strings.Contains(live, "```go") || strings.Contains(live, "## A short introduction.") {
-			t.Errorf("reply was not formatted as Markdown while streaming: %q", live)
+		if strings.Contains(out.String(), "│") || strings.Contains(out.String(), "```go") {
+			t.Errorf("Markdown reply was rendered before the stream finished: %q", out.String())
 		}
 		return chat.Result{Text: text, StopReason: "end_turn"}
 	})
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	output := out.String()
-	lastClear := strings.LastIndex(output, clearPreview)
-	if lastClear == -1 {
-		t.Fatal("expected preview to be erased before the final reply")
-	}
-	final := output[lastClear+len(clearPreview):]
-	if strings.Contains(final, "```go") || strings.Contains(final, "| --- | --- |") || !strings.Contains(final, "│") {
+	if strings.Contains(output, clearPreview) || strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {
 		t.Fatal("expected a rendered table and code block in the final reply")
 	}
-	if strings.Count(final, "emphasis") != 1 || a.session.Turns[0].Assistant != text {
+	if strings.Count(output, "emphasis") != 1 || a.session.Turns[0].Assistant != text {
 		t.Fatal("expected one rendered copy and unmodified Markdown in history")
 	}
 }
