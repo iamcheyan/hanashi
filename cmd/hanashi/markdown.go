@@ -73,6 +73,9 @@ func (p *replyPreview) feed(chunk string) {
 			frame.WriteString(rows[i])
 		}
 	}
+	if lineCount > len(rows) {
+		fmt.Fprintf(&frame, "\x1b[%dA", lineCount-len(rows))
+	}
 	frame.WriteString(reset)
 	fmt.Fprint(p.out, frame.String())
 	p.rows, p.last = len(rows), now

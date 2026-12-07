@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iamcheyan/hanashi/internal/chat"
 	"github.com/iamcheyan/hanashi/internal/store"
@@ -50,6 +51,21 @@ func TestPreviewRowsWrapAndKeepLatestScreenful(t *testing.T) {
 	rows = previewRows("中文👩‍💻next", 7, 4)
 	if len(rows) != 2 || rows[0] != "中文👩‍💻" || rows[1] != "next" || uniseg.StringWidth(rows[0]) != 6 {
 		t.Fatalf("did not wrap on a grapheme boundary: %q", rows)
+	}
+}
+
+func TestPreviewMovesCursorBackWhenRenderedRowsShrink(t *testing.T) {
+	var out bytes.Buffer
+	p := replyPreview{out: &out, render: func(s string) string { return s }}
+	p.last = time.Now().Add(-previewInterval)
+	p.feed("one\ntwo\nthree")
+	out.Reset()
+	p.text.Reset()
+	p.text.WriteString("one")
+	p.last = time.Now().Add(-previewInterval)
+	p.feed("!")
+	if !strings.Contains(out.String(), "\x1b[2A") {
+		t.Fatalf("did not restore cursor after rows shrank: %q", out.String())
 	}
 }
 
