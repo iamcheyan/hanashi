@@ -29,7 +29,10 @@ nav { gap: 1.5rem; font-size: .88rem; }
 h1, h2, h3, p { margin: 0; }
 h1 { font: 800 clamp(4rem, 12vw, 10rem)/.98 'Archivo Black', system-ui, sans-serif; letter-spacing: -.09em; }
 h1 span { color: var(--lime); }
-.mast h2 { font-size: 1.25rem; }
+.mast > div { flex: 1 1 22rem; max-width: 32rem; }
+.mast h2 { font-size: clamp(1.4rem, 2.8vw, 2.25rem); line-height: 1.2; margin-bottom: .6rem; }
+.local-model { padding: clamp(28px, 4vw, 52px) 0; border-bottom: 1px solid var(--line); }
+.local-model p { max-width: 70ch; margin-top: .6rem; color: var(--sub); }
 .mast p, .setup p, small { color: var(--sub); }
 .desk { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 22px 65px #060b1740; }
 .bar { background: var(--lime); color: var(--bg); padding: .65rem 1.35rem; }
