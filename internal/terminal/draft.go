@@ -70,7 +70,7 @@ func cellsFor(text string) []cell {
 }
 
 func (d *draft) insertPaste(text string) {
-	if strings.Contains(text, "\n") || utf8.RuneCountInString(text) > 1000 {
+	if pasteLines(text) > 10 || utf8.RuneCountInString(text) > 1000 {
 		d.seq++
 		d.cells = slices.Insert(d.cells, d.pos, cell{Part: Part{Paste: &text}, seq: d.seq})
 		d.pos++

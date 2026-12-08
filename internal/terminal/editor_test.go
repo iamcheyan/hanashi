@@ -40,15 +40,14 @@ func TestMultilineEditAndBracketedPaste(t *testing.T) {
 		t.Fatal("bracketed text paste must not invoke clipboard callback")
 		return chat.Image{}, nil
 	}, nil)
-	pasted := "\n三\n四"
-	requireParts(t, parts, err, Part{Text: "日語本\n二"}, Part{Paste: &pasted})
+	requireParts(t, parts, err, Part{Text: "日語本\n二\n三\n四"})
 	if !strings.Contains(out.String(), "❯ ") || strings.Contains(out.String(), "You") {
 		t.Fatalf("unexpected prompt: %q", out.String())
 	}
 }
 
 func TestMultilinePasteIsAtomicAndExpandable(t *testing.T) {
-	payload := "中\n\t日本\nEnglish\n"
+	payload := "中\n\t日本\nEnglish\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\n"
 	for _, tc := range []struct {
 		name, keys string
 		want       []Part
@@ -71,8 +70,8 @@ func TestMultilinePasteIsAtomicAndExpandable(t *testing.T) {
 }
 
 func TestPastedStyledTextDropsTerminalEscapes(t *testing.T) {
-	payload := "bold\nlink"
-	ed, _ := withKeys(t, "\x1b[200~\x1b[1mbold\x1b[0m\r\n\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b[201~\r")
+	payload := "bold\nlink\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven"
+	ed, _ := withKeys(t, "\x1b[200~\x1b[1mbold\x1b[0m\r\n\x1b]8;;https://example.com\x07link\x1b]8;;\x07\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\neight\r\nnine\r\nten\r\neleven\x1b[201~\r")
 	parts, err := ed.Read(nil, nil, nil)
 	requireParts(t, parts, err, Part{Paste: &payload})
 }

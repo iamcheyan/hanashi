@@ -67,20 +67,20 @@ try {
 exit 0
 `
 
-// Paste explicitly reads a Windows clipboard image via WSL interop. It does not
-// query clipboard text. ctx can cancel the PowerShell read before its deadline.
+// Paste explicitly reads an image from the system clipboard. It does not query
+// clipboard text. ctx can cancel the clipboard read before its deadline.
 func Paste(ctx context.Context, maxEdge, maxBytes int) (chat.Image, error) {
 	if err := checkLimits(maxEdge, maxBytes); err != nil {
 		return chat.Image{}, err
 	}
-	data, err := readClipboard(ctx)
+	data, err := readSystemClipboard(ctx)
 	if err != nil {
 		return chat.Image{}, err
 	}
-	return prepare(data, "clipboard.png", true, maxEdge, maxBytes)
+	return prepare(data, "clipboard.png", false, maxEdge, maxBytes)
 }
 
-func readClipboard(ctx context.Context) ([]byte, error) {
+func readWindowsClipboard(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, clipboardTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -143,7 +143,7 @@ func readClipboard(ctx context.Context) ([]byte, error) {
 
 func clipboardContextError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("reading Windows clipboard timed out: %w", err)
+		return fmt.Errorf("reading clipboard timed out: %w", err)
 	}
-	return fmt.Errorf("reading Windows clipboard: %w", err)
+	return fmt.Errorf("reading clipboard: %w", err)
 }

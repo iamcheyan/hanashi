@@ -133,7 +133,7 @@ func (in *input) ready(ms int) bool {
 
 func (in *input) bracketedPaste() (key, string, error) {
 	const end = "\x1b[201~"
-	const limit = 1024 * 1024
+	const limit = 16 * 1024 * 1024
 	var text strings.Builder
 	matched := 0
 	tooLarge := false

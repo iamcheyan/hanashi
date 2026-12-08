@@ -70,9 +70,9 @@ hanashi --provider openai --model qwen2.5:1.5b
 | 发送 / 换行 / 中断 | Enter / Esc 后按 Enter / Ctrl+C |
 | 查看或切换模型 | `/model`（↑↓ + Enter 选择）、`/model <ID 或别名>` |
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
-| 粘贴 Windows 截图 | Ctrl+G（需 WSL interop）；本地诊断 `hanashi --check-clipboard` |
+| 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hanashi --check-clipboard` |
 | 删除指定待发图片或文本块 | 对占位符用 Backspace 或 Delete |
-| 多行或长文本粘贴 | 终端普通粘贴；多行或超过 1000 字符会折叠 |
+| 多行或长文本粘贴 | 终端普通粘贴；超过 10 行或 1000 字符会折叠 |
 | 展开粘贴文本继续编辑 | 光标放在文本块前或后，按 Ctrl+X 再 Ctrl+E |
 | 图片文件、列表或移除 | `/image <路径>`、`/image list`、`/image drop [序号或 all]` |
 | 会话记忆 | `/new`、`/history [关键词]`、`/session`（↑↓ + Enter 选择）、`/resume [ID]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export` |
@@ -96,11 +96,11 @@ hanashi --provider openai --model qwen2.5:1.5b
 
 ### 多行文本与代码粘贴
 
-从网页、编辑器或日志窗口复制内容后，用终端普通粘贴（Windows Terminal 通常为 Ctrl+Shift+V）。在支持 bracketed paste 的终端/tmux 中，多行文本会在光标处折叠成 `[粘贴 #1 · 12 行]`，超过 1000 字符的单行内容也会折叠。可混合输入文字、图片和多个文本块，粘贴不会自动发送，也不会触发图片剪贴板读取。
+从网页、编辑器或日志窗口复制内容后，用终端普通粘贴（Windows Terminal 通常为 Ctrl+Shift+V）。在支持 bracketed paste 的终端/tmux 中，最多 10 行且不超过 1000 字符的文本直接显示在输入框里，方便检查和改动短代码片段。超过 10 行或 1000 字符时显示为 `[粘贴 #1 · +12 行]` 或 `[粘贴 #2 · 1200 字符]` 这样的单个占位符，避免长代码刷满输入框。可混合输入文字、图片和多个文本块，粘贴不会自动发送，也不会触发图片剪贴板读取。单次文本粘贴上限为 16 MiB。
 
 用方向键跨过整个块；Backspace 或 Delete 删除该块，Ctrl+X 再 Ctrl+E 展开光标旁的文本块，之后像普通文字一样编辑。按 Enter 发送后，终端会在原位置显示展开的文本。发送给模型及保存到历史的内容也会保留换行、空白、代码缩进和 Markdown。折叠只整理界面，不减少这些文本的 Token，仍受输入预算限制。
 
-终端接收的是剪贴板中的纯文本，不保留网页字体、颜色或 HTML/RTF 排版，也不自动上传文件。每次粘贴上限 1 MiB，超限会提示且不插入。输入历史恢复的是展开后的文字，图片不会自动重发。
+终端接收的是剪贴板中的纯文本，不保留网页字体、颜色或 HTML/RTF 排版，也不自动上传文件。超过 16 MiB 的文本会提示且不插入。输入历史恢复的是展开后的文字，图片不会自动重发。
 
 实现方式参考 [Codex 的大段粘贴占位符](https://github.com/openai/codex/blob/afe555b9d3e95b4f58b247212565070f1555bc5d/codex-rs/tui/src/bottom_pane/chat_composer.rs)和 [OpenCode 的粘贴文本块](https://github.com/anomalyco/opencode/blob/08cc1967e2bbf97e12381d25f9ae58cb5c74a51b/packages/tui/src/component/prompt/index.tsx#L1444-L1516)，没有引入 Agent 框架。
 

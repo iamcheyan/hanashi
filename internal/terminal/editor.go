@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/iamcheyan/hanashi/internal/chat"
 	"golang.org/x/term"
@@ -33,7 +34,7 @@ type Editor struct {
 	// is for display only; nil or an empty result uses the default label.
 	ImageLabel func(chat.Image) string
 	// PasteLabel receives the stable paste number and the line count.
-	PasteLabel func(number, lines int) string
+	PasteLabel func(number, lines, chars int) string
 
 	in      *os.File
 	out     io.Writer
@@ -95,13 +96,18 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 
 	label := func(c cell) string {
 		if c.Paste != nil {
-			lines := pasteLines(*c.Paste)
+			text := *c.Paste
+			lines := pasteLines(text)
+			chars := utf8.RuneCountInString(text)
 			if e.PasteLabel != nil {
-				if text := singleLine(e.PasteLabel(c.seq, lines)); text != "" {
-					return text
+				if label := singleLine(e.PasteLabel(c.seq, lines, chars)); label != "" {
+					return label
 				}
 			}
-			return fmt.Sprintf("[Pasted #%d · %d lines]", c.seq, lines)
+			if lines > 1 {
+				return fmt.Sprintf("[Pasted #%d · +%d lines]", c.seq, lines-1)
+			}
+			return fmt.Sprintf("[Pasted #%d · %d chars]", c.seq, chars)
 		}
 		if e.ImageLabel != nil {
 			if text := singleLine(e.ImageLabel(*c.Image)); text != "" {
@@ -244,7 +250,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		case 18: // Ctrl+R
 			search = &historySearch{match: len(e.history) - 1}
 		case keyPasteTooLarge:
-			if err := report(errors.New("text paste exceeds 1 MiB")); err != nil {
+			if err := report(errors.New("text paste exceeds 16 MiB")); err != nil {
 				return nil, err
 			}
 		case 7: // Ctrl+G

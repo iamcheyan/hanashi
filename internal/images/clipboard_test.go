@@ -20,6 +20,7 @@ import (
 
 func fakePowerShell(t *testing.T, body string) {
 	t.Helper()
+	t.Setenv("WSL_INTEROP", "test")
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
 	script := "#!/bin/sh\n" + body + "\n"
@@ -86,15 +87,16 @@ func TestPasteReportsClipboardStatusWithoutLeakingOutput(t *testing.T) {
 	}
 }
 
-func TestPasteRejectsJPEG(t *testing.T) {
+func TestPasteAcceptsJPEG(t *testing.T) {
 	var data bytes.Buffer
 	if err := jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 8, 6)), nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TEST_CLIPBOARD_JPEG", writeImage(t, "shot", data.Bytes()))
 	fakePowerShell(t, `exec /bin/cat "$TEST_CLIPBOARD_JPEG"`)
-	if _, err := Paste(t.Context(), 90, 2000); !errors.Is(err, errInvalidImage) {
-		t.Fatalf("unexpected JPEG clipboard error: %v", err)
+	result, err := Paste(t.Context(), 90, 2000)
+	if err != nil || result.Format != "jpeg" || result.Width != 8 || result.Height != 6 {
+		t.Fatalf("unexpected JPEG clipboard image %s %dx%d: %v", result.Format, result.Width, result.Height, err)
 	}
 }
 

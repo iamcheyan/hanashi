@@ -202,8 +202,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.markdown, _ = newReplyRenderer(width)
 	}
 	a.editor.ImageLabel = func(_ chat.Image) string { return a.tr("[图片]", "[Image]", "[画像]") }
-	a.editor.PasteLabel = func(number, lines int) string {
-		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 行]", "[Pasted #%d · %d lines]", "[貼り付け #%d · %d 行]"), number, lines)
+	a.editor.PasteLabel = func(number, lines, chars int) string {
+		if lines > 1 {
+			return fmt.Sprintf(a.tr("[粘贴 #%d · +%d 行]", "[Pasted #%d · +%d lines]", "[貼り付け #%d · +%d 行]"), number, lines-1)
+		}
+		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 字符]", "[Pasted #%d · %d chars]", "[貼り付け #%d · %d 文字]"), number, chars)
 	}
 	a.welcome()
 	for {
