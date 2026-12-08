@@ -317,6 +317,9 @@ func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Res
 			turn.Results[call.ID] = value
 		}
 		req.ToolTurns = append(req.ToolTurns, turn)
+		// Explicit file requests require a tool on the first turn only. After
+		// the result is returned, let the model produce its answer normally.
+		req.ToolChoice = "auto"
 	}
 	return Result{StopReason: "error", Err: errors.New("tool call limit reached"), Usage: usageIfAny(gotUsage, total)}
 }

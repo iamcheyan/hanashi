@@ -395,7 +395,7 @@ func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
 					"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
 			return
 		}
-		if calls != 2 || len(payload.Tools) != 1 || len(payload.Messages) != 3 || payload.Messages[1].Role != "assistant" || payload.Messages[1].ToolCalls[0].ID != "call-1" || payload.Messages[2].Role != "tool" || payload.Messages[2].ToolCallID != "call-1" || payload.Messages[2].Content != "README heading: hoshi" {
+		if calls != 2 || len(payload.Tools) != 1 || payload.ToolChoice != "auto" || len(payload.Messages) != 3 || payload.Messages[1].Role != "assistant" || payload.Messages[1].ToolCalls[0].ID != "call-1" || payload.Messages[2].Role != "tool" || payload.Messages[2].ToolCallID != "call-1" || payload.Messages[2].Content != "README heading: hoshi" {
 			t.Errorf("follow-up request did not include assistant call and tool result: %+v", payload)
 		}
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"The heading is hoshi.\"},\"finish_reason\":null}]}\n\n"+
