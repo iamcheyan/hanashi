@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/glamour"
@@ -15,7 +16,10 @@ import (
 const (
 	clearPreview    = "\r\x1b[2K"
 	previewInterval = 80 * time.Millisecond
+	spinnerInterval = 120 * time.Millisecond
 )
+
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 func newReplyRenderer(width int) (*glamour.TermRenderer, error) {
 	style := styles.DarkStyleConfig
@@ -36,6 +40,50 @@ type replyPreview struct {
 	last   time.Time
 	rows   int
 	color  bool
+}
+
+// showSpinner updates a single status line until the first response chunk
+// arrives. It returns a function that stops and clears the line.
+func (p *replyPreview) showSpinner(label string) func() {
+	if p.out == nil {
+		return func() {}
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(spinnerInterval)
+		defer ticker.Stop()
+		frame := 0
+		write := func() {
+			text := spinnerFrames[frame%len(spinnerFrames)] + " " + label
+			if p.size != nil {
+				width, _ := p.size()
+				text = ansi.Truncate(text, max(0, width-1), "")
+			}
+			if p.color {
+				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[90m%s\x1b[39m", text)
+			} else {
+				fmt.Fprint(p.out, "\r\x1b[2K", text)
+			}
+			frame++
+		}
+		for {
+			select {
+			case <-ticker.C:
+				write()
+			case <-stop:
+				if frame > 0 {
+					fmt.Fprint(p.out, clearPreview)
+				}
+				return
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(stop)
+		<-done
+	})
 }
 
 func (p *replyPreview) feed(chunk string) {

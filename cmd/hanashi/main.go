@@ -390,14 +390,27 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	var streamed bool
 	started := time.Now()
 	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReply, color: a.color}
+	stopSpinner := func() {}
+	if a.markdown != nil {
+		stopSpinner = preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…"))
+	}
 	result := a.backend.Send(ctx, req, func(s string) {
-		streamed = true
 		if a.markdown != nil {
+			if !streamed {
+				if strings.TrimSpace(s) == "" {
+					preview.text.WriteString(s)
+					return
+				}
+				stopSpinner()
+				streamed = true
+			}
 			preview.feed(s)
 		} else {
+			streamed = true
 			fmt.Fprint(a.out, clean(s))
 		}
 	})
+	stopSpinner()
 	canceled := ctx.Err() != nil
 	cancel()
 	preview.clear()

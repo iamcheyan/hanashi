@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/iamcheyan/hanashi/internal/chat"
@@ -74,4 +75,18 @@ func TestMarkdownOutputAllowsOnlyStyleControls(t *testing.T) {
 	if got != "\x1b[1mbold\x1b[0m[2JH" {
 		t.Fatalf("unexpected terminal controls: %q", got)
 	}
+}
+
+func TestWaitingSpinner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		p := replyPreview{out: &out}
+		stop := p.showSpinner("Waiting")
+		time.Sleep(2*spinnerInterval + time.Millisecond)
+		stop()
+		stop()
+		if strings.Count(out.String(), "Waiting") != 2 || !strings.HasSuffix(out.String(), clearPreview) {
+			t.Fatalf("spinner did not render and clear: %q", out.String())
+		}
+	})
 }
