@@ -24,7 +24,7 @@ hanashi --version
 hanashi update
 ```
 
-确保 `~/.local/bin` 在 `PATH` 中。`update` 在 Linux 和 macOS 的 amd64/arm64 上仅于主动运行时联网，从本仓库最新正式 Release 选择当前平台架构，校验 SHA-256 与 Mach-O/ELF 格式后原子替换当前 Go 可执行文件。不要用它更新 Python 版或包管理器托管的文件；首次从 Python 迁移时请先安装上述 Go 二进制。
+确保 `~/.local/bin` 在 `PATH` 中。`update` 在 Linux、macOS 和 Windows 的 amd64/arm64 上仅于主动运行时联网，从本仓库最新正式 Release 选择当前平台架构，校验 SHA-256 与 ELF、Mach-O 或 PE 格式后替换当前 Go 可执行文件。Windows 会在当前进程退出后由隐藏 helper 完成替换。不要用它更新 Python 版或包管理器托管的文件；首次迁移时请先安装上述 Go 二进制。
 
 从源码构建：
 
