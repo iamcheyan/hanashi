@@ -8,7 +8,7 @@ function applyTheme() {
   const theme = preferredTheme || (systemTheme.matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]').content =
-    theme === 'dark' ? '#101625' : '#f7f8f2';
+    theme === 'dark' ? '#18171e' : '#faf9f6';
   document.querySelector('#theme')?.setAttribute('aria-pressed', String(theme === 'dark'));
 }
 

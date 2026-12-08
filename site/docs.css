@@ -1,18 +1,15 @@
-.docs { max-width: 920px; margin: 0 auto; padding: clamp(2rem,6vw,5rem) 0; }
-.docs h1 { font-size: clamp(2.4rem,6vw,4rem); letter-spacing: -.055em; margin-bottom: .8rem; }
-.docs h2 { margin: 2rem 0 .75rem; }
-.docs h3 { font: bold 1.2rem var(--mono); color: var(--lime); }
-.docs p, .docs dd { max-width: 72ch; color: var(--sub); }
-.docs section { padding: 1.5rem 0; border-bottom: 1px solid var(--line); scroll-margin-top: 2rem; }
-.docs dl { margin-bottom: 0; }
-.docs dt { font-weight: 700; margin-top: 1.2rem; }
-.docs dd { margin: .3rem 0; }
-.docs code { font-family: var(--mono); color: var(--ink); overflow-wrap: anywhere; }
-.docs pre { margin: 1.2rem 0; border: 1px solid var(--line); border-left: 3px solid var(--lime); }
-.contents { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-family: var(--mono); }
-@media(max-width:700px) { .docs { width:100%; } }
-
-.provider-scroll { overflow-x: auto; max-width: 100%; }
-.provider-scroll table { width: 100%; border-collapse: collapse; }
-.provider-scroll th, .provider-scroll td { text-align: start; padding: .5rem .7rem; border-bottom: 1px solid var(--line); }
-.provider-scroll code { white-space: nowrap; }
+.docs { max-width: 860px; margin:auto; padding:2.3rem 0; overflow-wrap:anywhere; }
+.docs .eyebrow { display:none; }
+.docs h1 { font-size:clamp(1.55rem,3vw,2rem); font-weight:600; letter-spacing:-.035em; }
+.docs h1::before { content:'✦'; color:var(--accent); margin-right:.45em; }
+.docs h2 { font-size:1.28rem; margin:.7rem 0; } .docs h3 { font:600 1rem var(--mono); color:var(--accent); }
+.docs p,.docs dd { color:var(--sub); margin:.45rem 0; max-width:72ch; }
+.docs section { padding:1.35rem 0; border-top:1px solid var(--line); scroll-margin:1rem; }
+.contents { display:flex; gap:.45rem 1rem; flex-wrap:wrap; margin:.85rem 0 1.25rem; font:.85rem var(--mono); }
+.docs dl { display:grid; grid-template-columns:minmax(9rem,.7fr) minmax(0,1.5fr); margin:.65rem 0 0; }
+.docs dt,.docs dd { margin:0; padding:.65rem 0; border-bottom:1px dotted var(--line); }
+.docs dt { padding-right:1rem; } .docs code { font-family:var(--mono); }
+.provider-scroll { overflow:auto; } .provider-scroll table { width:100%; border-collapse:collapse; }
+.provider-scroll th,.provider-scroll td { text-align:start; padding:.45rem .6rem; border-bottom:1px solid var(--line); }
+.provider-scroll code { white-space:nowrap; }
+@media(max-width:600px) { .docs dl { display:block; } .docs dt { padding-bottom:.1rem; border:0; } .docs dd { padding-top:0; } }
