@@ -76,3 +76,16 @@ footer { border-top: 1px solid var(--line); padding: 1.25rem 0; color: var(--sub
   .screen { min-height: 0; }
   .setup { gap: 2rem; }
 }
+
+header { flex-wrap: wrap; gap: .5rem 1rem; padding-block: .6rem; }
+header nav { margin-left: auto; }
+.language { display: flex; align-items: center; gap: .25rem; }
+.language a, .language button { padding: .35rem; font: .8rem/1.4 system-ui, sans-serif; }
+.language [aria-current] { text-decoration: underline; text-underline-offset: .35em; }
+.language button { width: 2rem; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); cursor: pointer; }
+[data-theme="light"] { color-scheme: light; --bg: #f7f8f2; --surface: #fff; --line: #bcc5b6; --ink: #182321; --sub: #48554e; --lime: #3b6315; }
+[data-theme="light"] :is(.bar, .cta) { background: #d2ff68; color: #182321; }
+[data-theme="light"] fieldset, [data-theme="light"] pre { background: #edf1ea; }
+[data-theme="light"] label:has(:checked) { background: #dce8d2; }
+[data-theme="light"] summary { color: #294b81; }
+@media(max-width:560px) { header .language { width:100%; justify-content:flex-end; } header { gap:.15rem .5rem; } }
