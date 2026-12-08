@@ -226,6 +226,37 @@ func TestOpenAIRejectsUnsafeEndpointsAndRedirects(t *testing.T) {
 	}
 }
 
+func TestOpenAISingleLineEventsAreDeliveredBeforeBlankLine(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	chunks := make(chan string, 1)
+	done := make(chan error, 1)
+	var reply reply
+	var reason string
+	go func() {
+		done <- readOpenAISSE(context.Background(), &io.LimitedReader{R: reader, N: maxResponse + 1}, func(raw []byte) error {
+			return readOpenAIEvent(raw, true, &reply, &reason, func(text string) { chunks <- text })
+		})
+	}()
+	if _, err := io.WriteString(writer, "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-chunks:
+		if got != "first" {
+			t.Fatalf("chunk = %q, want first", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stream parser waited for a blank-line delimiter before delivering the token")
+	}
+	_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	_ = writer.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenAISSEFailurePreservesPartialReply(t *testing.T) {
 	for _, tc := range []struct{ name, suffix, stop string }{
 		{"missing done", "", "error"},

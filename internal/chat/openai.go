@@ -366,7 +366,7 @@ func readOpenAISSE(ctx context.Context, reader *io.LimitedReader, consume func([
 			if len(event) == 0 {
 				continue
 			}
-			data := event[:len(event)-1]
+			data := bytes.TrimSuffix(event, []byte{'\n'})
 			if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
 				return nil
 			}
@@ -379,6 +379,20 @@ func readOpenAISSE(ctx context.Context, reader *io.LimitedReader, consume func([
 		if field, value, _ := strings.Cut(line, ":"); field == "data" {
 			event = append(event, strings.TrimPrefix(value, " ")...)
 			event = append(event, '\n')
+			// Some OpenAI-compatible servers flush one complete JSON data line
+			// per token but omit the blank line required by the SSE spec. Deliver
+			// complete JSON immediately; keep accumulating genuinely multiline
+			// data fields until their normal blank-line delimiter.
+			data := bytes.TrimSuffix(event, []byte{'\n'})
+			if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+				return nil
+			}
+			if json.Valid(data) {
+				if err := consume(data); err != nil {
+					return err
+				}
+				event = event[:0]
+			}
 		}
 	}
 }
