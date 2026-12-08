@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package store
 
@@ -26,6 +26,10 @@ func lockPreferences(dir *os.File, write bool) (*os.File, error) {
 			return nil, err
 		}
 	}
+	if err = holdProcessLock(f); err != nil {
+		f.Close()
+		return nil, err
+	}
 	for {
 		err = unix.Flock(int(f.Fd()), operation)
 		if !errors.Is(err, unix.EINTR) {
@@ -33,9 +37,14 @@ func lockPreferences(dir *os.File, write bool) (*os.File, error) {
 		}
 	}
 	if err != nil {
+		releaseProcessLock(f)
 		f.Close()
 		return nil, err
 	}
 	return f, nil
 }
-func unlockPreferences(f *os.File) { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+func unlockPreferences(f *os.File) {
+	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	releaseProcessLock(f)
+	_ = f.Close()
+}

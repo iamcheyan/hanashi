@@ -132,7 +132,7 @@ func withSession(root *os.File, id string, create, write bool, action func(*os.F
 		return err
 	}
 	if lock != nil {
-		defer lock.Close()
+		defer unlockSession(lock)
 	}
 	return action(dir)
 }

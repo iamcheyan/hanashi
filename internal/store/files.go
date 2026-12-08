@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package store
 
@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -35,18 +36,42 @@ func openDirectory(path string, create bool) (*os.File, error) {
 		return nil, err
 	}
 	dir := os.NewFile(uintptr(fd), "/")
+	walked := "/"
 	for name := range strings.SplitSeq(strings.TrimPrefix(abs, "/"), "/") {
 		if name == "" {
 			continue
 		}
-		next, err := childDirectory(dir, name, create)
+		// macOS publishes /tmp, /var, and /etc as symlinks. Follow only those
+		// ancestors. Every other component, including the store root, stays
+		// no-follow so a symlinked history directory cannot redirect writes.
+		systemAncestor := runtime.GOOS == "darwin" && walked == "/" && (name == "tmp" || name == "var" || name == "etc")
+		next, err := childDirectory(dir, name, create && !systemAncestor)
+		if err != nil && systemAncestor {
+			if alt, ferr := followSystemDirectory(name); ferr == nil {
+				next, err = alt, nil
+			}
+		}
 		dir.Close()
 		if err != nil {
 			return nil, err
 		}
 		dir = next
+		walked = filepath.Join(walked, name)
 	}
 	return dir, nil
+}
+
+func followSystemDirectory(name string) (*os.File, error) {
+	// Darwin openat does not follow these directory symlinks. Resolve the one
+	// allowed ancestor, then continue with no-follow opens on the real path.
+	target, err := os.Readlink("/" + name)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(target) {
+		target = "/" + target
+	}
+	return openDirectory(target, false)
 }
 
 func childDirectory(parent *os.File, name string, create bool) (*os.File, error) {
@@ -106,8 +131,22 @@ func (s Store) openRoot(write bool) (*os.File, error) {
 	return dir, nil
 }
 
+// Darwin can return ENOENT for a successful concurrent O_CREAT|O_NOFOLLOW open.
+// Retry only that case; a missing parent still fails after the attempts.
+func openatRetry(dirfd int, name string, flags int, mode uint32) (int, error) {
+	var fd int
+	var err error
+	for range 8 {
+		fd, err = unix.Openat(dirfd, name, flags, mode)
+		if err == nil || flags&unix.O_CREAT == 0 || !errors.Is(err, unix.ENOENT) {
+			return fd, err
+		}
+	}
+	return fd, err
+}
+
 func openRegular(dir *os.File, name string, flags int) (*os.File, error) {
-	fd, err := unix.Openat(int(dir.Fd()), name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	fd, err := openatRetry(int(dir.Fd()), name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
@@ -192,6 +231,9 @@ func lockSession(dir *os.File, write bool) (*os.File, error) {
 		err = f.Chmod(0600)
 	}
 	if err == nil {
+		err = holdProcessLock(f)
+	}
+	if err == nil {
 		for {
 			err = unix.Flock(int(f.Fd()), operation)
 			if !errors.Is(err, unix.EINTR) {
@@ -200,6 +242,7 @@ func lockSession(dir *os.File, write bool) (*os.File, error) {
 		}
 	}
 	if err != nil {
+		releaseProcessLock(f)
 		f.Close()
 		return nil, err
 	}
