@@ -42,7 +42,7 @@ func TestMultilineEditAndBracketedPaste(t *testing.T) {
 	}, nil)
 	pasted := "\n三\n四"
 	requireParts(t, parts, err, Part{Text: "日語本\n二"}, Part{Paste: &pasted})
-	if !strings.Contains(out.String(), "› ") || strings.Contains(out.String(), "You") {
+	if !strings.Contains(out.String(), "❯ ") || strings.Contains(out.String(), "You") {
 		t.Fatalf("unexpected prompt: %q", out.String())
 	}
 }

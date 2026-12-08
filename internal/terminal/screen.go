@@ -11,7 +11,7 @@ import (
 	"golang.org/x/term"
 )
 
-const prompt = "› "
+const prompt = "❯ "
 
 type screen struct {
 	out  io.Writer

@@ -29,13 +29,16 @@ func TestStreamRendersMarkdownWithoutRepeatingFullScreenClear(t *testing.T) {
 	h := store.Store{}
 	const text = "## A short introduction.\n\n| Key | Value |\n| --- | --- |\n| One | `item` |\n\n- *emphasis*\n\n```go\nfmt.Println(42)\n```"
 	a := app{cfg: store.Settings{Provider: "openai", MaxInput: 1024, MaxOutput: 64}, history: h,
-		session: h.New("fixture", "test.model"), out: &out, lang: "en", color: true, markdown: renderer}
+		session: h.New("fixture", "test.model"), out: &out, lang: "en", color: true, markdown: renderer, replySize: func() (int, int) { return 80, 24 }}
 	a.backend = replyBackend(func(_ context.Context, _ chat.Request, emit func(string)) chat.Result {
 		emit(text)
-		return chat.Result{Text: text, StopReason: "end_turn"}
+		return chat.Result{Text: text, StopReason: "end_turn", Usage: &chat.Usage{OutputTokens: 10}}
 	})
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	output := out.String()
+	if strings.Count(output, "✦ Hanashi") != 1 || !strings.Contains(output, "tok/s") {
+		t.Fatalf("missing assistant heading or usage summary: %q", output)
+	}
 	if !strings.Contains(output, clearPreview) || strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {
 		t.Fatal("expected a rendered table and code block in the final reply")
 	}

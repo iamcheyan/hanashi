@@ -205,8 +205,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.PasteLabel = func(number, lines int) string {
 		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 行]", "[Pasted #%d · %d lines]", "[貼り付け #%d · %d 行]"), number, lines)
 	}
-	a.line("hanashi · /help · /model")
-	a.showModel()
+	a.welcome()
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
 		if errors.Is(e, io.EOF) {
@@ -267,6 +266,28 @@ func (a *app) line(s string) {
 	}
 	fmt.Fprintln(a.out, s)
 }
+func (a *app) accent(text string) {
+	if a.color {
+		fmt.Fprintf(a.out, "\x1b[1;35m%s\x1b[0m\n", text)
+	} else {
+		fmt.Fprintln(a.out, text)
+	}
+}
+
+func (a *app) welcome() {
+	if a.replySize == nil {
+		a.line("hanashi · /help · /model")
+		a.showModel()
+		return
+	}
+	width, _ := a.replySize()
+	fmt.Fprintln(a.out)
+	a.accent("✦ Hanashi  " + strings.Repeat("─", max(0, min(width-12, 34))))
+	a.showModel()
+	a.line(a.tr("/ 帮助与命令   ·   /session 会话", "/ Commands   ·   /session Sessions", "/ コマンド   ·   /session 会話"))
+	fmt.Fprintln(a.out)
+}
+
 func (a *app) problem(e error) {
 	if e != nil {
 		a.line(a.tr("错误：", "Error: ", "エラー：") + e.Error())
@@ -385,7 +406,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.editor != nil && msg != "" {
 		a.editor.Remember(msg)
 	}
-	a.line(fmt.Sprintf(a.tr("预计输入 %d Token · 略去 %d 轮 · Ctrl+C 中断", "Estimated input: %d tokens · %d turns omitted · Ctrl+C to cancel", "入力推定 %d トークン · %d ターン省略 · Ctrl+C で中断"), estimated, dropped))
+	if a.replySize != nil {
+		fmt.Fprintln(a.out)
+		a.accent("✦ Hanashi")
+		if dropped > 0 {
+			a.line(fmt.Sprintf(a.tr("上下文已略去 %d 轮", "%d earlier turns omitted", "以前の %d ターンを省略"), dropped))
+		}
+	} else {
+		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · 略去 %d 轮 · Ctrl+C 中断", "Estimated input: %d tokens · %d turns omitted · Ctrl+C to cancel", "入力推定 %d トークン · %d ターン省略 · Ctrl+C で中断"), estimated, dropped))
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed bool
 	started := time.Now()
@@ -448,7 +477,20 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	} else {
 		a.draft = pending
 	}
-	a.tokens(t.Usage, t.Model, time.Since(started))
+	elapsed := time.Since(started)
+	if a.replySize == nil {
+		a.tokens(t.Usage, t.Model, elapsed)
+	} else {
+		summary := fmt.Sprintf("%.1fs", elapsed.Seconds())
+		if u := t.Usage; u != nil {
+			summary += fmt.Sprintf("  ·  ↑ %d  ↓ %d tok  ·  %.1f tok/s", u.InputTokens, u.OutputTokens, float64(u.OutputTokens)/elapsed.Seconds())
+			if v, ok := a.cost(t.Model, u); ok {
+				summary += fmt.Sprintf("  ·  $%.6f", v)
+			}
+		}
+		a.line(summary)
+		fmt.Fprintln(a.out)
+	}
 	return true
 }
 
@@ -631,6 +673,7 @@ func (a *app) command(msg string) bool {
 		a.draft = nil
 		if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 			fmt.Fprint(a.out, "\x1b[2J\x1b[H")
+			a.welcome()
 		}
 		a.line(s.ID + " · " + s.Name)
 	case "/session", "/resume", "/switch":
@@ -741,9 +784,15 @@ func (a *app) command(msg string) bool {
 		start := max(len(a.session.Turns)-n, 0)
 		for i, t := range a.session.Turns[start:] {
 			a.line(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, t.Timestamp, t.Model, t.Status))
+			if a.replySize != nil {
+				fmt.Fprint(a.out, "❯ ")
+			}
 			fmt.Fprintln(a.out, clean(t.User))
 			for j, img := range t.Attachments {
 				a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
+			}
+			if a.replySize != nil {
+				a.accent("✦ Hanashi")
 			}
 			a.renderReply(t.Assistant)
 		}
