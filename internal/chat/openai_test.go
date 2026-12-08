@@ -41,13 +41,27 @@ func TestOpenAISSEVisionAndUsage(t *testing.T) {
 		History: []Pair{{"past", "reply"}}, Images: []Image{{[]byte{1, 2}, "png", 10, 20, "private filename"}}}
 	var chunks []string
 	got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), req, func(s string) { chunks = append(chunks, s) })
-	if got.Err != nil || got.StopReason != "end_turn" || got.Text != "hello world" || !reflect.DeepEqual(chunks, []string{"hello", " world"}) || got.Usage == nil || *got.Usage != (Usage{0, 3, 3}) {
+	if got.Err != nil || got.StopReason != "end_turn" || got.Text != "hello world" || !reflect.DeepEqual(chunks, []string{"hello", " world"}) || got.Usage == nil || *got.Usage != (Usage{InputTokens: 0, OutputTokens: 3, TotalTokens: 3}) {
 		t.Fatalf("result=%+v, chunks=%q", got, chunks)
 	}
 	var actual, want any
 	expected := `{"model":"vision:latest","messages":[{"role":"system","content":"system"},{"role":"user","content":"past"},{"role":"assistant","content":"reply"},{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AQI="}},{"type":"text","text":"now"}]}],"max_tokens":42,"stream":true,"stream_options":{"include_usage":true}}`
 	if json.Unmarshal(payload, &actual) != nil || json.Unmarshal([]byte(expected), &want) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatalf("unexpected request payload: %s", payload)
+	}
+}
+
+func TestOpenAISplitsCachedPromptTokensLikePi(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":4,"total_tokens":104,"prompt_tokens_details":{"cached_tokens":80,"cache_write_tokens":5}}}`)
+	}))
+	defer server.Close()
+	got := NewOpenAI(server.URL+completionPath, false).Send(context.Background(), Request{Model: "m", Text: "hi", MaxOutput: 8}, nil)
+	if got.Err != nil || got.Usage == nil || got.Usage.InputTokens != 100 || got.Usage.CacheReadTokens != 80 || got.Usage.CacheWriteTokens != 5 || !got.Usage.PromptIncludesCache {
+		t.Fatalf("%+v", got)
+	}
+	if got.Usage.UncachedInput() != 15 || got.Usage.ContextTokens() != 104 {
+		t.Fatalf("split=%d context=%d", got.Usage.UncachedInput(), got.Usage.ContextTokens())
 	}
 }
 
@@ -199,7 +213,7 @@ func TestOpenAIJSON(t *testing.T) {
 			}))
 			defer server.Close()
 			got := NewOpenAI(server.URL+completionPath, stream).Send(context.Background(), Request{Model: "m", Text: "x", MaxOutput: 1}, nil)
-			if got.Err != nil || got.StopReason != "max_tokens" || got.Text != "text" || got.Usage == nil || *got.Usage != (Usage{2, 4, 6}) {
+			if got.Err != nil || got.StopReason != "max_tokens" || got.Text != "text" || got.Usage == nil || *got.Usage != (Usage{InputTokens: 2, OutputTokens: 4, TotalTokens: 6}) {
 				t.Fatalf("result=%+v", got)
 			}
 		})
@@ -274,7 +288,7 @@ func TestOpenAISSEFailurePreservesPartialReply(t *testing.T) {
 			}))
 			defer server.Close()
 			got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), Request{Model: "m", Text: "x", MaxOutput: 1}, nil)
-			if got.Err == nil || strings.Contains(got.Err.Error(), "private") || got.StopReason != tc.stop || got.Text != "part" || got.Usage == nil || *got.Usage != (Usage{2, 1, 3}) {
+			if got.Err == nil || strings.Contains(got.Err.Error(), "private") || got.StopReason != tc.stop || got.Text != "part" || got.Usage == nil || *got.Usage != (Usage{InputTokens: 2, OutputTokens: 1, TotalTokens: 3}) {
 				t.Fatalf("result=%+v", got)
 			}
 		})

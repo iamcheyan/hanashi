@@ -36,9 +36,12 @@ type diskAttachment struct {
 }
 
 type diskUsage struct {
-	Input  *int `json:"input_tokens"`
-	Output *int `json:"output_tokens"`
-	Total  *int `json:"total_tokens"`
+	Input               *int  `json:"input_tokens"`
+	Output              *int  `json:"output_tokens"`
+	Total               *int  `json:"total_tokens"`
+	CacheRead           *int  `json:"cache_read_tokens,omitempty"`
+	CacheWrite          *int  `json:"cache_write_tokens,omitempty"`
+	PromptIncludesCache *bool `json:"prompt_includes_cache,omitempty"`
 }
 
 type diskTurn struct {
@@ -124,6 +127,15 @@ func decodeTurn(data []byte) (Turn, error) {
 			return Turn{}, bad
 		}
 		t.Usage = &chat.Usage{InputTokens: *u.Input, OutputTokens: *u.Output, TotalTokens: *u.Total}
+		if u.CacheRead != nil {
+			t.Usage.CacheReadTokens = *u.CacheRead
+		}
+		if u.CacheWrite != nil {
+			t.Usage.CacheWriteTokens = *u.CacheWrite
+		}
+		if u.PromptIncludesCache != nil {
+			t.Usage.PromptIncludesCache = *u.PromptIncludesCache
+		}
 	}
 	if record.Attachments != nil {
 		var attachments []diskAttachment
@@ -167,6 +179,15 @@ func encodeTurn(t Turn) ([]byte, error) {
 	r := diskTurn{Model: t.Model, User: &t.User, Assistant: &t.Assistant, Status: t.Status, Timestamp: t.Timestamp, Saved: now(), Attachments: b}
 	if u := t.Usage; u != nil {
 		r.Usage = &diskUsage{Input: &u.InputTokens, Output: &u.OutputTokens, Total: &u.TotalTokens}
+		if u.CacheReadTokens != 0 {
+			r.Usage.CacheRead = &u.CacheReadTokens
+		}
+		if u.CacheWriteTokens != 0 {
+			r.Usage.CacheWrite = &u.CacheWriteTokens
+		}
+		if u.PromptIncludesCache {
+			r.Usage.PromptIncludesCache = &u.PromptIncludesCache
+		}
 	}
 	return json.Marshal(r)
 }

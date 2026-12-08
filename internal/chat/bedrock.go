@@ -237,6 +237,12 @@ func (b *Bedrock) Send(ctx context.Context, req Request, onText func(string)) Re
 			case *types.ConverseStreamOutputMemberMetadata:
 				if u := e.Value.Usage; u != nil {
 					if usage := readUsage(u.InputTokens, u.OutputTokens, u.TotalTokens); usage != nil {
+						if u.CacheReadInputTokens != nil && *u.CacheReadInputTokens > 0 {
+							usage.CacheReadTokens = int(*u.CacheReadInputTokens)
+						}
+						if u.CacheWriteInputTokens != nil && *u.CacheWriteInputTokens > 0 {
+							usage.CacheWriteTokens = int(*u.CacheWriteInputTokens)
+						}
 						reply.usage = usage
 					}
 				}

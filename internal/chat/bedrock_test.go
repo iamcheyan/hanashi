@@ -71,7 +71,7 @@ func TestBedrockVisionRequestAndTextEvents(t *testing.T) {
 	}
 	var chunks []string
 	got := backend.Send(context.Background(), req, func(chunk string) { chunks = append(chunks, chunk) })
-	if got.Err != nil || got.StopReason != "end_turn" || got.Text != "one two" || !reflect.DeepEqual(chunks, []string{"one", " two"}) || got.Usage == nil || *got.Usage != (Usage{12, 2, 14}) || !r.closed {
+	if got.Err != nil || got.StopReason != "end_turn" || got.Text != "one two" || !reflect.DeepEqual(chunks, []string{"one", " two"}) || got.Usage == nil || *got.Usage != (Usage{InputTokens: 12, OutputTokens: 2, TotalTokens: 14}) || !r.closed {
 		t.Fatalf("result=%+v, chunks=%q, closed=%t", got, chunks, r.closed)
 	}
 }

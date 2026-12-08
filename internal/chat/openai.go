@@ -529,12 +529,34 @@ func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onTex
 	}
 	if rawUsage := event["usage"]; rawUsage != nil {
 		var u struct {
-			Input  *int `json:"prompt_tokens"`
-			Output *int `json:"completion_tokens"`
-			Total  *int `json:"total_tokens"`
+			Input   *int `json:"prompt_tokens"`
+			Output  *int `json:"completion_tokens"`
+			Total   *int `json:"total_tokens"`
+			Cached  *int `json:"cached_tokens"`
+			Hit     *int `json:"prompt_cache_hit_tokens"`
+			Details *struct {
+				Cached *int `json:"cached_tokens"`
+				Write  *int `json:"cache_write_tokens"`
+			} `json:"prompt_tokens_details"`
 		}
 		if json.Unmarshal(rawUsage, &u) == nil {
 			if usage := readUsage(u.Input, u.Output, u.Total); usage != nil {
+				// OpenAI counts cached prompt tokens inside prompt_tokens.
+				// pi subtracts them so ↑ is the uncached input and R/W are separate.
+				switch {
+				case u.Details != nil && u.Details.Cached != nil:
+					usage.CacheReadTokens = max(0, *u.Details.Cached)
+				case u.Hit != nil:
+					usage.CacheReadTokens = max(0, *u.Hit)
+				case u.Cached != nil:
+					usage.CacheReadTokens = max(0, *u.Cached)
+				}
+				if u.Details != nil && u.Details.Write != nil {
+					usage.CacheWriteTokens = max(0, *u.Details.Write)
+				}
+				if usage.CacheReadTokens != 0 || usage.CacheWriteTokens != 0 {
+					usage.PromptIncludesCache = true
+				}
 				reply.usage = usage
 			}
 		}

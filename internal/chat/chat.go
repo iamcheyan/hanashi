@@ -20,6 +20,31 @@ type Usage struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
 	TotalTokens  int `json:"total_tokens"`
+	// CacheReadTokens and CacheWriteTokens follow pi's usage split.
+	// PromptIncludesCache is set when InputTokens already contains the cache
+	// counters, as in OpenAI prompt_tokens. Bedrock reports them separately.
+	CacheReadTokens     int
+	CacheWriteTokens    int
+	PromptIncludesCache bool
+}
+
+// UncachedInput is the footer "↑" count: prompt tokens minus cache when the
+// provider's input total already includes those cache tokens.
+func (u Usage) UncachedInput() int {
+	if !u.PromptIncludesCache {
+		return max(0, u.InputTokens)
+	}
+	n := u.InputTokens - u.CacheReadTokens - u.CacheWriteTokens
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// ContextTokens is pi's calculateContextTokens: uncached input, output, and
+// both cache counters. Providers that fold cache into the prompt are split first.
+func (u Usage) ContextTokens() int {
+	return u.UncachedInput() + max(0, u.OutputTokens) + max(0, u.CacheReadTokens) + max(0, u.CacheWriteTokens)
 }
 
 // Pair is a complete user/assistant turn. History is ordered oldest first.

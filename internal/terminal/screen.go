@@ -14,10 +14,18 @@ import (
 const prompt = "❯ "
 
 type screen struct {
-	out  io.Writer
-	fd   int
-	rows int
-	row  int
+	out    io.Writer
+	fd     int
+	rows   int
+	row    int
+	bottom func(int) []string
+	anchor *bottomAnchor
+}
+
+// bottomAnchor remembers the scroll region so the footer stays under the transcript.
+type bottomAnchor struct {
+	width, height, lines int
+	active               bool
 }
 
 func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) string) error {
@@ -25,6 +33,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	if err != nil || width == 0 || height == 0 {
 		width, height = 80, 24
 	}
+	height = s.reserve(width, height)
 	rows, row, col := layout(lead, cells, cursor, width, label)
 	// Keep the editing cursor visible when the draft exceeds a pane's height.
 	start := max(0, row-height+1)
@@ -49,6 +58,45 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	_, err = io.WriteString(s.out, b.String())
 	s.rows, s.row = len(rows), row
 	return err
+}
+
+// reserve pins footer lines to the bottom of the screen and keeps the editor
+// inside the scroll region above them. Setting the region homes the cursor,
+// so a size change also drops the remembered editor rows.
+func (s *screen) reserve(width, height int) int {
+	if s.bottom == nil || s.anchor == nil || height < 3 {
+		return height
+	}
+	lines := s.bottom(width)
+	n := len(lines)
+	if n == 0 || height <= n+1 {
+		if s.anchor.active {
+			_, _ = io.WriteString(s.out, "\x1b[r")
+			s.anchor.active = false
+		}
+		return height
+	}
+	resized := !s.anchor.active || s.anchor.width != width || s.anchor.height != height || s.anchor.lines != n
+	if resized {
+		fmt.Fprintf(s.out, "\x1b[1;%dr\x1b[%d;1H", height-n, height-n)
+		s.rows, s.row = 0, 0
+		s.anchor.width, s.anchor.height, s.anchor.lines = width, height, n
+		s.anchor.active = true
+	}
+	var b strings.Builder
+	if !resized {
+		b.WriteString("\x1b7")
+	}
+	for i, line := range lines {
+		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s", height-n+1+i, line)
+	}
+	if resized {
+		fmt.Fprintf(&b, "\x1b[%d;1H", height-n)
+	} else {
+		b.WriteString("\x1b8")
+	}
+	_, _ = io.WriteString(s.out, b.String())
+	return height - n
 }
 
 func (s *screen) clear() error {

@@ -250,6 +250,19 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return 0
 	}
+	if a.replySize != nil {
+		base := a.replySize
+		a.replySize = func() (int, int) {
+			width, height := base()
+			if height > 4 {
+				height -= 2
+			}
+			return width, height
+		}
+		a.editor.SetBottom(a.footerLines)
+		defer a.editor.ReleaseBottom()
+		a.editor.PaintBottom()
+	}
 	a.welcome()
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
@@ -267,6 +280,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if !a.dispatch(parts) {
 			return 0
 		}
+		a.editor.PaintBottom()
 	}
 }
 
@@ -284,6 +298,8 @@ type app struct {
 	color          bool
 	requestFailed  bool
 	literalInput   bool
+	branch         string
+	branchAt       time.Time
 }
 
 func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {

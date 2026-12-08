@@ -45,6 +45,40 @@ type Editor struct {
 	out     io.Writer
 	input   input
 	history []string
+	bottom  func(int) []string
+	anchor  bottomAnchor
+}
+
+// SetBottom draws lines fixed to the bottom of the terminal while Read is active.
+// Pass nil to stop. ReleaseBottom clears the scroll region on the way out.
+func (e *Editor) SetBottom(lines func(int) []string) {
+	e.bottom = lines
+}
+
+// PaintBottom draws the footer immediately, including before the first Read.
+func (e *Editor) PaintBottom() {
+	if e.bottom == nil || e.in == nil || !term.IsTerminal(int(e.in.Fd())) {
+		return
+	}
+	s := screen{out: e.out, fd: int(e.in.Fd()), bottom: e.bottom, anchor: &e.anchor}
+	width, height, err := term.GetSize(s.fd)
+	if err != nil || width == 0 || height == 0 {
+		width, height = 80, 24
+	}
+	s.reserve(width, height)
+}
+
+// ReleaseBottom restores the full terminal scroll region.
+func (e *Editor) ReleaseBottom() {
+	if e.anchor.active {
+		height := e.anchor.height
+		if height < 1 {
+			height = 1
+		}
+		fmt.Fprintf(e.out, "\x1b[r\x1b[%d;1H\r\n", height)
+		e.anchor.active = false
+	}
+	e.bottom = nil
 }
 
 // New creates an editor without changing terminal mode or reading input.
@@ -79,7 +113,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: fd}
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, anchor: &e.anchor}
 	if interactive {
 		state, err := term.MakeRaw(fd)
 		if err != nil {
