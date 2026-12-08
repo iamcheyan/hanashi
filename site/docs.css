@@ -13,3 +13,8 @@
 .provider-scroll th,.provider-scroll td { text-align:start; padding:.45rem .6rem; border-bottom:1px solid var(--line); }
 .provider-scroll code { white-space:nowrap; }
 @media(max-width:600px) { .docs dl { display:block; } .docs dt { padding-bottom:.1rem; border:0; } .docs dd { padding-top:0; } }
+.docs h1 { font-family:var(--serif); }
+.docs h2 { font-family:var(--serif); }
+.docs section { border-top-style:double; border-top-width:3px; }
+.docs h3 { display:inline-block; border-inline-start:3px solid var(--accent); padding-inline-start:.65rem; }
+.docs .contents a { color:var(--accent); }

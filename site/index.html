@@ -10,6 +10,7 @@
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="theme.js" defer></script>
+  <script src="landscape.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">跳到正文</a>
@@ -18,19 +19,18 @@
   <nav aria-label="Main navigation"><a href="docs.html" data-text="manual">配置手册 ↗</a><a class="download" href="#download" data-text="download">下载 ↓</a><div class="language"><a href="?lang=zh" data-lang="zh">中</a><a href="?lang=en" data-lang="en">EN</a><a href="?lang=ja" data-lang="ja">日</a><button id="theme" type="button" aria-label="Toggle theme">◐</button></div></nav>
 </header>
 <main id="main">
-  <div class="opening">
+  <div class="opening folio">
   <section class="mast">
-    <div class="orbit" aria-hidden="true"><i>✦</i><i>✦</i><i>✦</i></div>
     <p class="descriptor" data-text="descriptor">轻量终端 harness</p>
     <div><h1 data-text="tagline">选好上下文，直接问模型。</h1><p data-html="intro">像用终端智能体一样，用 @ 选文件、贴代码或截图，按 Enter 直接和模型聊。下次打开，还能接着上次的会话问。</p></div>
   </section>
   <section class="desk" aria-labelledby="demo">
     <div class="bar"><h2 id="demo" data-text="demo">会话演示</h2><small data-text="demoNote">预设样例 · 本地交互</small></div>
     <div class="workspace">
-      <fieldset><legend data-text="scenes">选择场景</legend>
-        <label><input type="radio" name="scene" value="paste" checked><b aria-hidden="true">{ }</b> <span data-text="codeScene">讨论代码</span></label>
-        <label><input type="radio" name="scene" value="image"><b aria-hidden="true">▧</b> <span data-text="imageScene">阅读截图</span></label>
-        <label><input type="radio" name="scene" value="resume"><b aria-hidden="true">↶</b> <span data-text="resumeScene">接续会话</span></label>
+      <fieldset class="sky"><canvas class="landscape" aria-hidden="true"></canvas><legend data-text="scenes">选择场景</legend>
+        <label><input type="radio" name="scene" value="paste" checked><b aria-hidden="true">✦</b> <span data-text="codeScene">讨论代码</span></label>
+        <label><input type="radio" name="scene" value="image"><b aria-hidden="true">✦</b> <span data-text="imageScene">阅读截图</span></label>
+        <label><input type="radio" name="scene" value="resume"><b aria-hidden="true">✦</b> <span data-text="resumeScene">接续会话</span></label>
       </fieldset>
       <div class="screen">
         <article id="paste"><p class="prompt" data-text="pasteQuestion">这个函数为什么会改动原数组？</p>
