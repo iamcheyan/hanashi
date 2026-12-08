@@ -170,8 +170,21 @@ func dialWithReadTimeout(dialer *net.Dialer, readTimeout time.Duration) func(con
 }
 
 type oaMessage struct {
-	Role    string `json:"role"`
-	Content any    `json:"content"`
+	Role       string       `json:"role"`
+	Content    any          `json:"content,omitempty"`
+	ToolCallID string       `json:"tool_call_id,omitempty"`
+	ToolCalls  []oaToolCall `json:"tool_calls,omitempty"`
+}
+
+type oaToolCall struct {
+	ID       string     `json:"id,omitempty"`
+	Type     string     `json:"type"`
+	Function oaFunction `json:"function"`
+}
+
+type oaFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 type oaPart struct {
@@ -181,13 +194,14 @@ type oaPart struct {
 }
 
 type oaPayload struct {
-	Model           string          `json:"model"`
-	Think           *bool           `json:"think,omitempty"`
-	Messages        []oaMessage     `json:"messages"`
-	MaxTokens       int             `json:"max_tokens"`
-	Stream          bool            `json:"stream"`
-	StreamOptions   map[string]bool `json:"stream_options,omitempty"`
-	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	Model           string           `json:"model"`
+	Think           *bool            `json:"think,omitempty"`
+	Messages        []oaMessage      `json:"messages"`
+	Tools           []map[string]any `json:"tools,omitempty"`
+	MaxTokens       int              `json:"max_tokens"`
+	Stream          bool             `json:"stream"`
+	StreamOptions   map[string]bool  `json:"stream_options,omitempty"`
+	ReasoningEffort string           `json:"reasoning_effort,omitempty"`
 }
 
 func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) {
@@ -206,10 +220,10 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 		p.StreamOptions = map[string]bool{"include_usage": true}
 	}
 	if req.System != "" {
-		p.Messages = append(p.Messages, oaMessage{"system", req.System})
+		p.Messages = append(p.Messages, oaMessage{Role: "system", Content: req.System})
 	}
 	for _, turn := range req.History {
-		p.Messages = append(p.Messages, oaMessage{"user", turn.User}, oaMessage{"assistant", turn.Assistant})
+		p.Messages = append(p.Messages, oaMessage{Role: "user", Content: turn.User}, oaMessage{Role: "assistant", Content: turn.Assistant})
 	}
 	var content any = req.Text
 	if len(req.Images) != 0 {
@@ -227,11 +241,109 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 		}
 		content = parts
 	}
-	p.Messages = append(p.Messages, oaMessage{"user", content})
+	p.Messages = append(p.Messages, oaMessage{Role: "user", Content: content})
+	for _, turn := range req.ToolTurns {
+		calls := make([]oaToolCall, 0, len(turn.Calls))
+		for _, call := range turn.Calls {
+			calls = append(calls, oaToolCall{ID: call.ID, Type: "function", Function: oaFunction{Name: call.Name, Arguments: call.Arguments}})
+		}
+		p.Messages = append(p.Messages, oaMessage{Role: "assistant", Content: turn.Text, ToolCalls: calls})
+		for _, call := range turn.Calls {
+			p.Messages = append(p.Messages, oaMessage{Role: "tool", ToolCallID: call.ID, Content: turn.Results[call.ID]})
+		}
+	}
+	for _, tool := range req.Tools {
+		p.Tools = append(p.Tools, map[string]any{"type": "function", "function": map[string]any{
+			"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters,
+		}})
+	}
 	return p, nil
 }
 
+const (
+	maxToolRounds = 3
+	maxToolCalls  = 3
+)
+
+func (b *OpenAI) SupportsTools() bool { return b != nil }
+
 func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Result {
+	if len(req.Tools) == 0 || req.ToolHandler == nil {
+		return b.sendOnce(ctx, req, onText)
+	}
+	var total Usage
+	gotUsage := false
+	usedCalls := 0
+	for round := 0; round < maxToolRounds; round++ {
+		result := b.sendOnce(ctx, req, onText)
+		if result.Usage != nil {
+			total.InputTokens += result.Usage.InputTokens
+			total.OutputTokens += result.Usage.OutputTokens
+			total.TotalTokens += result.Usage.TotalTokens
+			gotUsage = true
+		}
+		if result.StopReason != "tool_use" || len(result.ToolCalls) == 0 || result.Err != nil {
+			if gotUsage {
+				result.Usage = &total
+			}
+			return result
+		}
+		if usedCalls+len(result.ToolCalls) > maxToolCalls {
+			return Result{StopReason: "error", Err: errors.New("read_file call limit reached"), Usage: usageIfAny(gotUsage, total)}
+		}
+		turn := ToolTurn{Text: result.Text, Calls: result.ToolCalls, Results: make(map[string]string, len(result.ToolCalls))}
+		for _, call := range result.ToolCalls {
+			usedCalls++
+			if req.OnToolCall != nil {
+				req.OnToolCall(call)
+			}
+			if err := ctx.Err(); err != nil {
+				return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
+			}
+			if call.ID == "" || !hasTool(req.Tools, call.Name) {
+				return Result{StopReason: "error", Err: errors.New("model requested an unsupported tool"), Usage: usageIfAny(gotUsage, total)}
+			}
+			value, err := req.ToolHandler(ctx, call)
+			if err != nil {
+				value = "Tool error: " + safeToolError(err)
+			}
+			turn.Results[call.ID] = value
+		}
+		req.ToolTurns = append(req.ToolTurns, turn)
+	}
+	return Result{StopReason: "error", Err: errors.New("tool call limit reached"), Usage: usageIfAny(gotUsage, total)}
+}
+
+func usageIfAny(ok bool, usage Usage) *Usage {
+	if ok {
+		return &usage
+	}
+	return nil
+}
+
+func hasTool(tools []ToolDefinition, name string) bool {
+	for _, tool := range tools {
+		if tool.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func safeToolError(err error) string {
+	text := strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, err.Error())
+	if len(text) > 500 {
+		text = text[:500]
+	}
+	return text
+}
+
+func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string)) Result {
 	var reply reply
 	fail := func(err error) Result { return reply.result(ctx, "error", err) }
 	if err := ctx.Err(); err != nil {
@@ -321,6 +433,9 @@ func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Res
 	case "length":
 		return reply.result(ctx, "max_tokens", nil)
 	case "tool_calls", "function_call":
+		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.ToolHandler != nil {
+			return reply.result(ctx, "tool_use", nil)
+		}
 		return reply.result(ctx, "tool_use", errToolUse)
 	case "content_filter":
 		return reply.result(ctx, "content_filtered", errOAFilter)
@@ -440,6 +555,29 @@ func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onTex
 		var text string
 		if json.Unmarshal(content["content"], &text) == nil {
 			reply.append(text, onText)
+		}
+		if rawCalls := content["tool_calls"]; rawCalls != nil {
+			var calls []struct {
+				Index    *int   `json:"index"`
+				ID       string `json:"id"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			}
+			if json.Unmarshal(rawCalls, &calls) != nil {
+				return errOAReply
+			}
+			for i, call := range calls {
+				index := i
+				if call.Index != nil {
+					index = *call.Index
+				}
+				if index < 0 || index > 8 {
+					return errOAReply
+				}
+				reply.appendToolCall(index, call.ID, call.Function.Name, call.Function.Arguments)
+			}
 		}
 	}
 	if rawReason := choice["finish_reason"]; rawReason != nil && !bytes.Equal(rawReason, []byte("null")) {

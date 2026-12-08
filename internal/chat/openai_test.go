@@ -364,3 +364,58 @@ func TestLocalQwen4BInstructMustBeInstalled(t *testing.T) {
 		t.Fatalf("calls=%d, result=%+v", calls, got)
 	}
 }
+
+func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var payload struct {
+			Tools    []map[string]any `json:"tools"`
+			Messages []struct {
+				Role       string `json:"role"`
+				ToolCallID string `json:"tool_call_id"`
+				ToolCalls  []struct {
+					ID string `json:"id"`
+				} `json:"tool_calls"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls == 1 {
+			if len(payload.Tools) != 1 || len(payload.Messages) != 1 {
+				t.Errorf("first request omitted tool schema or initial user message: %+v", payload)
+			}
+			fmt.Fprint(w,
+				"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"\"}}]}}]}\n\n"+
+					"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"README.md\\\"}\"}}]},\"finish_reason\":null}]}\n\n"+
+					"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		if calls != 2 || len(payload.Tools) != 1 || len(payload.Messages) != 3 || payload.Messages[1].Role != "assistant" || payload.Messages[1].ToolCalls[0].ID != "call-1" || payload.Messages[2].Role != "tool" || payload.Messages[2].ToolCallID != "call-1" || payload.Messages[2].Content != "README heading: hoshi" {
+			t.Errorf("follow-up request did not include assistant call and tool result: %+v", payload)
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"The heading is hoshi.\"},\"finish_reason\":null}]}\n\n"+
+			"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	b := NewOpenAI(server.URL+completionPath, true)
+	toolCalls := 0
+	req := Request{
+		Model: "qwen-test", Text: "What is in README?", MaxOutput: 64,
+		Tools: []ToolDefinition{{Name: "read_file", Description: "Read a workspace file", Parameters: map[string]any{"type": "object"}}},
+		ToolHandler: func(_ context.Context, call ToolCall) (string, error) {
+			toolCalls++
+			if call.ID != "call-1" || call.Name != "read_file" || call.Arguments != `{"path":"README.md"}` {
+				t.Fatalf("unexpected tool call: %+v", call)
+			}
+			return "README heading: hoshi", nil
+		},
+	}
+	got := b.Send(context.Background(), req, nil)
+	if calls != 2 || toolCalls != 1 || got.Err != nil || got.StopReason != "end_turn" || got.Text != "The heading is hoshi." {
+		t.Fatalf("requests=%d tool calls=%d result=%+v", calls, toolCalls, got)
+	}
+}

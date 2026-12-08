@@ -25,10 +25,31 @@ type Usage struct {
 // Pair is a complete user/assistant turn. History is ordered oldest first.
 type Pair struct{ User, Assistant string }
 
+type ToolDefinition struct {
+	Name, Description string
+	Parameters        map[string]any
+}
+
+type ToolCall struct {
+	ID, Name, Arguments string
+}
+
+type ToolHandler func(context.Context, ToolCall) (string, error)
+
+type ToolTurn struct {
+	Text    string
+	Calls   []ToolCall
+	Results map[string]string
+}
+
 type Request struct {
 	Model, Text, System string
 	History             []Pair
 	Images              []Image
+	Tools               []ToolDefinition
+	ToolHandler         ToolHandler
+	OnToolCall          func(ToolCall)
+	ToolTurns           []ToolTurn
 	MaxOutput           int
 	Thinking            Thinking
 }
@@ -39,6 +60,7 @@ type Result struct {
 	Usage      *Usage
 	StopReason string
 	Err        error
+	ToolCalls  []ToolCall
 }
 
 // Backend sends a request synchronously, calling onText (if non-nil) for each
@@ -108,8 +130,27 @@ func validateSend(req Request) error {
 }
 
 type reply struct {
-	text  strings.Builder
-	usage *Usage
+	text      strings.Builder
+	usage     *Usage
+	toolCalls map[int]*ToolCall
+	toolOrder []int
+}
+
+func (r *reply) appendToolCall(index int, id, name, arguments string) {
+	if r.toolCalls == nil {
+		r.toolCalls = make(map[int]*ToolCall)
+	}
+	call, ok := r.toolCalls[index]
+	if !ok {
+		call = &ToolCall{}
+		r.toolCalls[index] = call
+		r.toolOrder = append(r.toolOrder, index)
+	}
+	if id != "" {
+		call.ID += id
+	}
+	call.Name += name
+	call.Arguments += arguments
 }
 
 func (r *reply) append(chunk string, onText func(string)) {
@@ -167,7 +208,13 @@ func (r *reply) result(ctx context.Context, stop string, err error) Result {
 	if ctx.Err() != nil {
 		stop, err = "interrupted", ctx.Err()
 	}
-	return Result{Text: r.text.String(), Usage: r.usage, StopReason: stop, Err: err}
+	result := Result{Text: r.text.String(), Usage: r.usage, StopReason: stop, Err: err}
+	for _, index := range r.toolOrder {
+		if call := r.toolCalls[index]; call != nil {
+			result.ToolCalls = append(result.ToolCalls, *call)
+		}
+	}
+	return result
 }
 
 func readUsage[T ~int | ~int32](input, output, total *T) *Usage {

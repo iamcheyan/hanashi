@@ -496,7 +496,21 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
 		}
 	}
-	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, MaxOutput: a.cfg.MaxOutput, Thinking: a.cfg.Thinking}, a.cfg.MaxInput)
+	requestSystem := a.cfg.System
+	var toolDefinitions []chat.ToolDefinition
+	if backend, ok := a.backend.(*chat.OpenAI); ok && backend.SupportsTools() && a.cfg.MaxInput > toolInputReserve+toolSchemaBudget {
+		requestSystem = strings.TrimSpace(requestSystem + "\n\nWhen you need source or project context, use read_file to inspect workspace files before answering. Only read_file is available; do not claim to have inspected files you did not read.")
+		toolDefinitions = []chat.ToolDefinition{readFileTool}
+	}
+	inputBudget := a.cfg.MaxInput
+	if len(toolDefinitions) > 0 {
+		inputBudget -= toolInputReserve + toolSchemaBudget
+	}
+	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: a.cfg.MaxOutput, Thinking: a.cfg.Thinking}, inputBudget)
+	if err == nil && len(toolDefinitions) > 0 {
+		estimated += toolSchemaBudget
+		req.ToolHandler = workspaceFileTool
+	}
 	if err != nil {
 		a.problem(err)
 		a.requestFailed = true
@@ -522,6 +536,16 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	stopSpinner := func() {}
 	if a.markdown != nil {
 		stopSpinner = preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…"))
+	}
+	if len(toolDefinitions) > 0 {
+		req.OnToolCall = func(chat.ToolCall) {
+			stopSpinner()
+			a.line(a.tr("读取工作区文件…", "Reading a workspace file…", "ワークスペースのファイルを読み込み中…"))
+			streamed = false
+			if a.markdown != nil {
+				stopSpinner = preview.showSpinner(a.tr("读取文件后继续生成…", "Reading file, then continuing…", "ファイルを読み、回答を続けます…"))
+			}
+		}
 	}
 	result := a.backend.Send(ctx, req, func(s string) {
 		if a.markdown != nil {
