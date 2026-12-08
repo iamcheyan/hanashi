@@ -37,6 +37,12 @@ go build -o ./dist/hanashi ./cmd/hanashi
 
 ## 使用
 
+脚本中可使用 --prompt（简写 -p）发送单条消息并退出，也可使用 --stdin - 从标准输入读取完整消息。标准输入为管道时会自动进入单次模式，同时提供 --prompt 和 --stdin - 时会用换行拼接。非交互模式要求已配置模型，不会打开交互式模型菜单，输入上限为 16 MiB，请求失败时返回非零状态码。
+
+示例：hanashi --provider openai --model qwen2.5:1.5b --prompt "解释这段日志"。也可用 cat source.go | hanashi --provider openai --model qwen2.5:1.5b --stdin - 将文件作为消息发送。
+
+交互会话的首条成功消息会自动成为会话标题，手动命名的会话不会被覆盖。发送前显示输入 Token 估算及因预算限制省略的历史轮数。请求失败或被中断后，完整文字和图片附件会保留在输入草稿中，可编辑后重试。输入 /editor 可用 VISUAL（优先）或 EDITOR 编写长消息，编辑内容会载入输入框，确认后再按 Enter 发送。
+
 Bedrock 仍是默认后端。已有 AWS 配置时，例如：
 
 ```bash

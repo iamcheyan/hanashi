@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/iamcheyan/hanashi/internal/chat"
 	"github.com/iamcheyan/hanashi/internal/store"
@@ -178,3 +181,85 @@ func TestVersionAndCurrentModelDoNotNeedTerminal(t *testing.T) {
 		t.Fatalf("model: %d, %s, %s", code, &out, &err)
 	}
 }
+
+func TestOneShotInputModesAndLimits(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("from stdin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readOneShot(file, "question", "-")
+	if err != nil || got != "question\nfrom stdin" {
+		t.Fatalf("combined input = %q, %v", got, err)
+	}
+	if _, err := readOneShot(file, "", "file.txt"); err == nil {
+		t.Fatal("expected invalid stdin source to fail")
+	}
+}
+
+func TestPromptModeRequiresConfiguredModelWithoutTerminal(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var out, stderr bytes.Buffer
+	if code := run([]string{"--prompt", "hello", "--provider", "openai"}, nil, &out, &stderr); code != 1 || !strings.Contains(stderr.String(), "select a model") {
+		t.Fatalf("prompt mode without a model: code=%d stderr=%s", code, &stderr)
+	}
+}
+
+func TestSessionTitleUsesFirstLineAndLimit(t *testing.T) {
+	if got := sessionTitle("  first  line  \nsecond line "); got != "first line" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := sessionTitle(strings.Repeat("界", 60)); utf8.RuneCountInString(got) != 48 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("title limit = %q", got)
+	}
+}
+
+type failingBackend struct{}
+
+func (failingBackend) Send(context.Context, chat.Request, func(string)) chat.Result {
+	return chat.Result{Err: errors.New("request failed")}
+}
+
+func TestFailedRequestKeepsFullDraft(t *testing.T) {
+	var out bytes.Buffer
+	parts := []terminal.Part{{Text: "before"}, {Paste: ptrString("\nlarge\ntext")}, {Text: "after"}}
+	a := app{cfg: store.Settings{Provider: "openai", MaxInput: 1024, MaxOutput: 64}, history: store.Store{}, session: store.Store{}.New("fixture", "test.model"), backend: failingBackend{}, out: &out, lang: "en"}
+	a.dispatch(parts)
+	if !a.requestFailed || len(a.draft) != len(parts) || a.draft[1].Paste == nil || *a.draft[1].Paste != "\nlarge\ntext" {
+		t.Fatalf("failed request did not preserve complete draft: %+v", a.draft)
+	}
+}
+
+func TestSuccessfulFirstTurnTitlesUntitledSession(t *testing.T) {
+	var out bytes.Buffer
+	h := store.Store{}
+	a := app{cfg: store.Settings{Provider: "openai", MaxInput: 1024, MaxOutput: 64}, history: h, session: h.New("Untitled", "test.model"), backend: &testBackend{}, out: &out, lang: "en"}
+	a.dispatch([]terminal.Part{{Text: "  First question  \nsecond line"}})
+	if a.session.Name != "First question" {
+		t.Fatalf("automatic title = %q", a.session.Name)
+	}
+	a.session.Name = "Manually named"
+	a.dispatch([]terminal.Part{{Text: "another message"}})
+	if a.session.Name != "Manually named" {
+		t.Fatalf("manual title was overwritten: %q", a.session.Name)
+	}
+}
+
+func TestOneShotPromptTreatsSlashPrefixAsMessage(t *testing.T) {
+	var out bytes.Buffer
+	backend := &testBackend{}
+	h := store.Store{}
+	a := app{cfg: store.Settings{Provider: "openai", MaxInput: 1024, MaxOutput: 64}, history: h, session: h.New("fixture", "test.model"), backend: backend, out: &out, lang: "en", literalInput: true}
+	a.dispatch([]terminal.Part{{Text: "/help"}})
+	if len(backend.requests) != 1 || backend.requests[0].Text != "/help" {
+		t.Fatalf("slash-prefixed one-shot text was treated as a command: %+v", backend.requests)
+	}
+}
+
+func ptrString(s string) *string { return &s }

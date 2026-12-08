@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +15,7 @@ import (
 )
 
 func (a *app) commandMenu() bool {
-	names := []string{"/model", "/new", "/session", "/history", "/show", "/rename", "/delete", "/clear", "/image", "/export", "/lang", "/think", "/tokens", "/config", "/exit"}
+	names := []string{"/model", "/new", "/session", "/history", "/show", "/rename", "/delete", "/clear", "/image", "/editor", "/export", "/lang", "/think", "/tokens", "/config", "/exit"}
 	labels := []string{
 		a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"),
 		a.tr("新建会话", "Start a new session", "新しい会話を開始"),
@@ -24,6 +26,7 @@ func (a *app) commandMenu() bool {
 		a.tr("删除会话", "Delete a session", "会話を削除"),
 		a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"),
 		a.tr("管理图片", "Manage images", "画像を管理"),
+		a.tr("用外部编辑器编写长消息", "Edit a long message externally", "外部エディターで長文を編集"),
 		a.tr("导出会话", "Export a session", "会話を書き出す"),
 		a.tr("切换语言", "Change language", "言語を変更"),
 		a.tr("切换推理模式", "Change thinking mode", "思考モードを変更"),
@@ -152,6 +155,8 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		return nil, a.confirm(a.tr("退出 Hanashi？", "Exit Hanashi?", "Hanashi を終了しますか？"), a.tr("退出", "Exit", "終了"))
 	case "/image":
 		return a.imageOptions()
+	case "/editor":
+		return args, true
 	}
 	return args, true
 }
@@ -223,4 +228,59 @@ func (a *app) chooseImageToReuse() ([]string, bool) {
 		return nil, false
 	}
 	return []string{"reuse", ids[idx][0], ids[idx][1]}, true
+}
+
+func (a *app) editMessage(initial string) {
+	command := os.Getenv("VISUAL")
+	if strings.TrimSpace(command) == "" {
+		command = os.Getenv("EDITOR")
+	}
+	if strings.TrimSpace(command) == "" {
+		a.problem(errors.New("set VISUAL or EDITOR to use /editor"))
+		return
+	}
+	args, err := splitWords(command)
+	if err != nil || len(args) == 0 {
+		a.problem(errors.New("invalid VISUAL or EDITOR command"))
+		return
+	}
+	file, err := os.CreateTemp("", "hanashi-message-*.txt")
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	path := file.Name()
+	defer os.Remove(path)
+	if err = file.Chmod(0600); err == nil {
+		_, err = file.WriteString(initial)
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	cmd := exec.Command(args[0], append(args[1:], path)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err = cmd.Run(); err != nil {
+		a.problem(err)
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	if len(data) > 16<<20 {
+		a.problem(errors.New("edited message exceeds 16 MiB"))
+		return
+	}
+	text := string(data)
+	if strings.TrimSpace(text) == "" {
+		a.line(a.tr("编辑内容为空。", "Edited message is empty.", "編集内容が空です。"))
+		return
+	}
+	a.draft = []terminal.Part{{Paste: &text}}
+	a.line(a.tr("长消息已放入输入框，按 Enter 发送。", "Message loaded into the draft. Press Enter to send.", "入力欄に読み込みました。Enter で送信します。"))
 }

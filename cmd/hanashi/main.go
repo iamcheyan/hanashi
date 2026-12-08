@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/glamour"
 	"github.com/iamcheyan/hanashi/internal/chat"
@@ -48,6 +49,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	var opt store.Options
 	var showVersion, clipboard, current bool
 	var saveImages, stream bool
+	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hanashi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opt.ConfigPath, "config", "", "TOML config file")
@@ -59,6 +61,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
 	flags.StringVar(&opt.ResponseTimeout, "response-timeout", "", "OpenAI-compatible response idle timeout, e.g. 5m or 10m")
 	flags.StringVar(&opt.Language, "lang", "", "zh, en or ja")
+	flags.StringVar(&prompt, "prompt", "", "send one message and exit")
+	flags.StringVar(&prompt, "p", "", "send one message and exit (shorthand)")
+	flags.StringVar(&stdinFlag, "stdin", "", "read message text from stdin (use --stdin -)")
 	flags.IntVar(&opt.MaxInput, "max-input-tokens", 0, "estimated input token budget")
 	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "maximum output tokens")
 	flags.BoolVar(&opt.NoHistory, "no-history", false, "do not read or save chat history or preferences")
@@ -69,7 +74,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&current, "current-model", false, "print the effective model and exit")
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: hanashi [options] | hanashi model [options] | hanashi update")
+		fmt.Fprintln(stderr, "Usage: hanashi [options] [--prompt TEXT] [--stdin -] | hanashi model [options] | hanashi update")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -122,14 +127,19 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			model = last
 		}
 	}
-	if !current && (in == nil || !term.IsTerminal(int(in.Fd()))) {
-		fmt.Fprintln(stderr, "hanashi requires an interactive terminal")
+	interactive := in != nil && term.IsTerminal(int(in.Fd())) && prompt == "" && stdinFlag == ""
+	if !current && !interactive && stdinFlag == "" && in != nil && !term.IsTerminal(int(in.Fd())) {
+		// A pipe is a convenient one-shot input source.
+		stdinFlag = "-"
+	}
+	if !current && !interactive && prompt == "" && stdinFlag == "" {
+		fmt.Fprintln(stderr, "hanashi requires an interactive terminal or --prompt/--stdin")
 		return 1
 	}
 	editor := terminal.New(in, out)
 	firstSetup := !current && model == "" && !cfg.ProviderConfigured &&
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
-	if firstSetup {
+	if firstSetup && interactive {
 		ui := app{lang: lang}
 		idx, err := editor.Select(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
@@ -170,7 +180,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor}
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
-	if manageModels || model == "" || firstSetup && cfg.Provider == "openai" {
+	if !interactive && !current && model == "" {
+		fmt.Fprintln(stderr, "select a model with --model or configure one before using --prompt/--stdin")
+		return 1
+	}
+	if interactive && (manageModels || model == "" || firstSetup && cfg.Provider == "openai") {
 		selected, ok := a.chooseModel()
 		if ok {
 			if err := a.history.SaveModel(selected); err != nil {
@@ -201,12 +215,38 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		width, _ := a.replySize()
 		a.markdown, _ = newReplyRenderer(width)
 	}
-	a.editor.ImageLabel = func(_ chat.Image) string { return a.tr("[图片]", "[Image]", "[画像]") }
+	a.editor.ImageLabel = func(img chat.Image) string {
+		name := img.Name
+		if name == "" {
+			name = a.tr("图片", "image", "画像")
+		}
+		if utf8.RuneCountInString(name) > 24 {
+			name = string([]rune(name)[:21]) + "…"
+		}
+		return fmt.Sprintf("[%s · %d×%d · %.1f KiB]", name, img.Width, img.Height, float64(len(img.Data))/1024)
+	}
 	a.editor.PasteLabel = func(number, lines, chars int) string {
 		if lines > 1 {
 			return fmt.Sprintf(a.tr("[粘贴 #%d · +%d 行]", "[Pasted #%d · +%d lines]", "[貼り付け #%d · +%d 行]"), number, lines-1)
 		}
 		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 字符]", "[Pasted #%d · %d chars]", "[貼り付け #%d · %d 文字]"), number, chars)
+	}
+	if !interactive {
+		message, readErr := readOneShot(in, prompt, stdinFlag)
+		if readErr != nil {
+			fmt.Fprintln(stderr, clean(readErr.Error()))
+			return 2
+		}
+		if strings.TrimSpace(message) == "" {
+			fmt.Fprintln(stderr, "empty message")
+			return 2
+		}
+		a.literalInput = true
+		a.dispatch([]terminal.Part{{Text: message}})
+		if a.requestFailed {
+			return 1
+		}
+		return 0
 	}
 	a.welcome()
 	for {
@@ -240,6 +280,38 @@ type app struct {
 	markdown       *glamour.TermRenderer
 	replySize      func() (int, int)
 	color          bool
+	requestFailed  bool
+	literalInput   bool
+}
+
+func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {
+	var input string
+	if stdinFlag != "" {
+		if stdinFlag != "-" {
+			return "", errors.New("--stdin only accepts '-'")
+		}
+		if in == nil {
+			return "", errors.New("stdin is unavailable")
+		}
+		const maxInputBytes = 16 << 20
+		data, err := io.ReadAll(io.LimitReader(in, maxInputBytes+1))
+		if err != nil {
+			return "", err
+		}
+		if len(data) > maxInputBytes {
+			return "", errors.New("stdin input exceeds 16 MiB")
+		}
+		input = string(data)
+	}
+	if prompt != "" && input != "" {
+		input = prompt + "\n" + input
+	} else if prompt != "" {
+		input = prompt
+	}
+	if len(input) > 16<<20 {
+		return "", errors.New("message exceeds 16 MiB")
+	}
+	return input, nil
 }
 
 func (a *app) tr(zh, en, ja string) string {
@@ -251,6 +323,21 @@ func (a *app) tr(zh, en, ja string) string {
 	}
 	return zh
 }
+
+func isDefaultSessionName(name string) bool {
+	return name == "未命名" || name == "Untitled" || name == "無題"
+}
+
+func sessionTitle(message string) string {
+	line := strings.TrimSpace(strings.SplitN(message, "\n", 2)[0])
+	line = strings.Join(strings.Fields(line), " ")
+	runes := []rune(line)
+	if len(runes) > 48 {
+		line = string(runes[:47]) + "…"
+	}
+	return line
+}
+
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if (r < 32 && r != '\n' && r != '\t') || (r >= 127 && r <= 159) {
@@ -348,6 +435,7 @@ func (a *app) paste() (chat.Image, error) {
 }
 
 func (a *app) dispatch(parts []terminal.Part) bool {
+	a.requestFailed = false
 	var text strings.Builder
 	var imgs []chat.Image
 	var pending []terminal.Part
@@ -364,7 +452,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	}
 	msg := text.String()
-	if !hasPaste && strings.HasPrefix(msg, "/") && !strings.HasPrefix(msg, "//") && !strings.Contains(msg, "\n") {
+	if !a.literalInput && !hasPaste && strings.HasPrefix(msg, "/") && !strings.HasPrefix(msg, "//") && !strings.Contains(msg, "\n") {
 		a.draft = pending
 		if a.editor != nil {
 			a.editor.Remember(msg)
@@ -376,15 +464,17 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		return true
 	}
 	a.draft = parts
-	if !hasPaste && strings.HasPrefix(msg, "//") {
+	if !a.literalInput && !hasPaste && strings.HasPrefix(msg, "//") {
 		msg = msg[1:]
 	}
 	if a.session.Model == "" {
 		a.problem(errors.New(a.tr("请先用 /model <ID> 设置模型。", "Choose a model with /model <ID>.", "/model <ID> でモデルを選んでください。")))
+		a.requestFailed = true
 		return true
 	}
 	if len(imgs) > 0 && a.textOnly() {
 		a.problem(a.imageBlocked())
+		a.requestFailed = true
 		return true
 	}
 	total := 0
@@ -393,6 +483,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if len(imgs) > 20 || total > 15_000_000 {
 		a.problem(errors.New(a.tr("最多 20 张图片，合计不超过 15 MB。", "Attach at most 20 images and 15 MB total.", "画像は最大 20 枚、合計 15 MB までです。")))
+		a.requestFailed = true
 		return true
 	}
 	var history []chat.Pair
@@ -404,6 +495,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, MaxOutput: a.cfg.MaxOutput, Thinking: a.cfg.Thinking}, a.cfg.MaxInput)
 	if err != nil {
 		a.problem(err)
+		a.requestFailed = true
 		return true
 	}
 	if a.editor != nil && msg != "" {
@@ -412,6 +504,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
 		a.accent("✦ Hanashi")
+		a.line(fmt.Sprintf(a.tr("预计输入约 %d Token", "Estimated input: about %d tokens", "入力推定：約 %d トークン"), estimated))
 		if dropped > 0 {
 			a.line(fmt.Sprintf(a.tr("上下文已略去 %d 轮", "%d earlier turns omitted", "以前の %d ターンを省略"), dropped))
 		}
@@ -459,6 +552,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	} else if result.Err != nil {
 		status = "error"
 	}
+	if status != "complete" {
+		a.requestFailed = true
+	}
 	a.problem(result.Err)
 	if result.Err == nil && result.StopReason == "max_tokens" {
 		a.line(a.tr("已达到输出上限。", "Output token limit reached.", "出力トークン上限に達しました。"))
@@ -468,6 +564,14 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		t.Attachments = append(t.Attachments, store.Attachment{Name: img.Name, Format: img.Format, Width: img.Width, Height: img.Height, Size: len(img.Data)})
 	}
 	before := len(a.session.Turns)
+	if status == "complete" && isDefaultSessionName(a.session.Name) {
+		if title := sessionTitle(msg); title != "" {
+			a.session.Name = title
+			if e := a.history.State(&a.session); e != nil {
+				a.problem(e)
+			}
+		}
+	}
 	if e := a.history.SaveTurn(&a.session, t, imgs); e != nil {
 		a.problem(e)
 		if len(a.session.Turns) == before {
@@ -478,7 +582,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.draft = nil
 		a.problem(a.history.SaveModel(a.session.Model))
 	} else {
-		a.draft = pending
+		a.draft = parts
 	}
 	elapsed := time.Since(started)
 	if a.replySize == nil {
@@ -821,6 +925,8 @@ func (a *app) command(msg string) bool {
 		}
 	case "/image":
 		a.imageCommand(args)
+	case "/editor":
+		a.editMessage(strings.Join(args, " "))
 	case "/lang":
 		if len(args) == 0 {
 			a.line(a.lang + " · zh 简体中文 / en English / ja 日本語")
@@ -863,6 +969,7 @@ func (a *app) command(msg string) bool {
 	case "/help", "/":
 		a.line("/model [ID] · /session [ID] · /new [name] · /history [query] · /resume [ID]\n/show [n] · /rename [ID [name]] · /delete [ID] · /clear · /tokens\n/image [path|paste|list|drop|reuse] · /export [path] · /config · /lang [zh|en|ja] · /exit\n/think [on|off|auto]")
 		a.line(a.tr("Enter 发送 · Esc+Enter 换行 · Ctrl+G 粘贴图片 · Backspace/Delete 删除占位符 · Ctrl+X 再 Ctrl+E 展开粘贴文本 · Ctrl+R 查输入历史", "Enter send · Esc+Enter newline · Ctrl+G paste image · Backspace/Delete remove chip · Ctrl+X then Ctrl+E expand pasted text · Ctrl+R search input history", "Enter 送信 · Esc+Enter 改行 · Ctrl+G 画像貼り付け · Backspace/Delete マーカー削除 · Ctrl+X の後 Ctrl+E で貼り付けを展開 · Ctrl+R 入力履歴検索"))
+		a.line("/editor [text] · $VISUAL / $EDITOR")
 		if a.editor != nil && len(args) == 0 {
 			return a.commandMenu()
 		}
