@@ -25,7 +25,11 @@ type Part struct {
 	Text  string
 	Image *chat.Image
 	Paste *string
+	File  *FilePart
 }
+
+// FilePart is a named snapshot of a text file, expanded only when sending.
+type FilePart struct{ Name, Text string }
 
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
@@ -35,6 +39,7 @@ type Editor struct {
 	ImageLabel func(chat.Image) string
 	// PasteLabel receives the stable paste number and the line count.
 	PasteLabel func(number, lines, chars int) string
+	ReadFile   func(string) (Part, error)
 
 	in      *os.File
 	out     io.Writer
@@ -95,6 +100,13 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	}
 
 	label := func(c cell) string {
+		if c.File != nil {
+			name := singleLine(c.File.Name)
+			if utf8.RuneCountInString(name) > 32 {
+				name = "…" + string([]rune(name)[utf8.RuneCountInString(name)-31:])
+			}
+			return fmt.Sprintf("[@%s]", name)
+		}
 		if c.Paste != nil {
 			text := *c.Paste
 			lines := pasteLines(text)
@@ -202,6 +214,28 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			err = s.submit(d.cells, label, interactive)
 			return d.parts(), err
 		case keyText:
+			if interactive && text == "@" && e.ReadFile != nil && d.atBoundary() {
+				name, selected, pickErr := e.pickFile(&s)
+				if pickErr != nil {
+					return nil, errors.Join(pickErr, s.finish())
+				}
+				if !selected {
+					d.insertText("@" + name)
+					continue
+				}
+				part, readErr := e.ReadFile(name)
+				if readErr != nil {
+					d.insertText("@" + name)
+					if err := report(readErr); err != nil {
+						return nil, err
+					}
+				} else {
+					d.seq++
+					d.cells = slices.Insert(d.cells, d.pos, cell{Part: part, seq: d.seq})
+					d.pos++
+				}
+				continue
+			}
 			d.insertText(text)
 		case keyPaste:
 			d.insertPaste(text)

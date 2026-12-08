@@ -88,6 +88,8 @@ func (s *screen) submit(cells []cell, label func(cell) string, interactive bool)
 	}
 	for _, c := range cells {
 		switch {
+		case c.File != nil:
+			b.WriteString(label(c))
 		case c.Paste != nil:
 			b.WriteString(*c.Paste)
 		case c.Image != nil:

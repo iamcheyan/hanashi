@@ -215,6 +215,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		width, _ := a.replySize()
 		a.markdown, _ = newReplyRenderer(width)
 	}
+	a.editor.ReadFile = a.readFile
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
 		if name == "" {
@@ -447,6 +448,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else if p.Paste != nil {
 			hasPaste = true
 			text.WriteString(*p.Paste)
+		} else if p.File != nil {
+			hasPaste = true
+			fmt.Fprintf(&text, "\n<file path=%q>\n%s\n</file>\n", p.File.Name, p.File.Text)
 		} else {
 			text.WriteString(p.Text)
 		}

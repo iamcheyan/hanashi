@@ -16,7 +16,7 @@ type cell struct {
 	seq int
 }
 
-func (c cell) atomic() bool { return c.Image != nil || c.Paste != nil }
+func (c cell) atomic() bool { return c.Image != nil || c.Paste != nil || c.File != nil }
 
 func pasteLines(text string) int {
 	if text == "" {
@@ -35,6 +35,11 @@ func newDraft(parts []Part) draft {
 	var d draft
 	for _, p := range parts {
 		d.insertText(cleanText(p.Text))
+		if p.File != nil {
+			d.seq++
+			d.cells = append(d.cells, cell{Part: Part{File: p.File}, seq: d.seq})
+			d.pos++
+		}
 		if p.Image != nil {
 			d.seq++
 			d.cells = append(d.cells, cell{Part: Part{Image: p.Image}, seq: d.seq})
@@ -176,6 +181,10 @@ func (d *draft) parts() []Part {
 		result = append(result, Part{Text: text.String()})
 	}
 	return result
+}
+
+func (d *draft) atBoundary() bool {
+	return d.pos == 0 || d.cells[d.pos-1].atomic() || strings.TrimSpace(d.cells[d.pos-1].Text) == ""
 }
 
 func (d *draft) lineStart() {
