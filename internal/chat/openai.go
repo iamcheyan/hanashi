@@ -198,6 +198,7 @@ type oaPayload struct {
 	Think           *bool            `json:"think,omitempty"`
 	Messages        []oaMessage      `json:"messages"`
 	Tools           []map[string]any `json:"tools,omitempty"`
+	ToolChoice      string           `json:"tool_choice,omitempty"`
 	MaxTokens       int              `json:"max_tokens"`
 	Stream          bool             `json:"stream"`
 	StreamOptions   map[string]bool  `json:"stream_options,omitempty"`
@@ -256,6 +257,12 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 		p.Tools = append(p.Tools, map[string]any{"type": "function", "function": map[string]any{
 			"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters,
 		}})
+	}
+	if len(p.Tools) > 0 {
+		if req.ToolChoice != "" && req.ToolChoice != "auto" && req.ToolChoice != "required" {
+			return oaPayload{}, errors.New("invalid tool choice")
+		}
+		p.ToolChoice = req.ToolChoice
 	}
 	return p, nil
 }

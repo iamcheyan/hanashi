@@ -499,7 +499,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	requestSystem := a.cfg.System
 	var toolDefinitions []chat.ToolDefinition
 	if backend, ok := a.backend.(*chat.OpenAI); ok && backend.SupportsTools() && a.cfg.MaxInput > toolInputReserve+toolSchemaBudget {
-		requestSystem = strings.TrimSpace(requestSystem + "\n\nWhen you need source or project context, use read_file to inspect workspace files before answering. Only read_file is available; do not claim to have inspected files you did not read.")
+		requestSystem = strings.TrimSpace(requestSystem + "\n\nWhen the user asks to read, inspect, quote, summarize, or answer from a workspace file, you MUST call read_file before answering. Never claim that file access is unavailable when read_file is available. For other requests, use read_file only when workspace context is needed.")
 		toolDefinitions = []chat.ToolDefinition{readFileTool}
 	}
 	inputBudget := a.cfg.MaxInput
@@ -510,6 +510,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if err == nil && len(toolDefinitions) > 0 {
 		estimated += toolSchemaBudget
 		req.ToolHandler = workspaceFileTool
+		if requiresReadFile(msg) {
+			req.ToolChoice = "required"
+		}
 	}
 	if err != nil {
 		a.problem(err)

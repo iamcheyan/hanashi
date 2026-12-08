@@ -143,6 +143,16 @@ func workspaceFileTool(ctx context.Context, call chat.ToolCall) (string, error) 
 	return out.String(), nil
 }
 
+func requiresReadFile(prompt string) bool {
+	lower := strings.ToLower(prompt)
+	for _, marker := range []string{"read_file", "readme", ".md", ".go", ".txt", ".toml", ".json", ".yaml", ".yml", "read file", "open file", "inspect file", "读取文件", "阅读文件", "查看文件", "文件内容"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return (strings.Contains(lower, "读取") || strings.Contains(lower, "阅读") || strings.Contains(lower, "查看") || strings.Contains(lower, "打开")) && strings.Contains(lower, "文件")
+}
+
 func deniedWorkspacePath(name string) bool {
 	lower := strings.ToLower(name)
 	if lower == ".git" || lower == ".ssh" || lower == "secrets" || lower == "age.key" || lower == "id_rsa" || lower == "id_ed25519" {

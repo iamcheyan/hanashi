@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package update
 
@@ -9,5 +9,5 @@ import (
 )
 
 func runPlatform(context.Context, string, io.Writer) error {
-	return errors.New("self-update requires Linux")
+	return errors.New("self-update is unavailable on this platform")
 }

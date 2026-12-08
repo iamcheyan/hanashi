@@ -370,8 +370,9 @@ func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var payload struct {
-			Tools    []map[string]any `json:"tools"`
-			Messages []struct {
+			Tools      []map[string]any `json:"tools"`
+			ToolChoice string           `json:"tool_choice"`
+			Messages   []struct {
 				Role       string `json:"role"`
 				ToolCallID string `json:"tool_call_id"`
 				ToolCalls  []struct {
@@ -385,7 +386,7 @@ func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if calls == 1 {
-			if len(payload.Tools) != 1 || len(payload.Messages) != 1 {
+			if len(payload.Tools) != 1 || len(payload.Messages) != 1 || payload.ToolChoice != "required" {
 				t.Errorf("first request omitted tool schema or initial user message: %+v", payload)
 			}
 			fmt.Fprint(w,
@@ -405,7 +406,8 @@ func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
 	toolCalls := 0
 	req := Request{
 		Model: "qwen-test", Text: "What is in README?", MaxOutput: 64,
-		Tools: []ToolDefinition{{Name: "read_file", Description: "Read a workspace file", Parameters: map[string]any{"type": "object"}}},
+		Tools:      []ToolDefinition{{Name: "read_file", Description: "Read a workspace file", Parameters: map[string]any{"type": "object"}}},
+		ToolChoice: "required",
 		ToolHandler: func(_ context.Context, call ToolCall) (string, error) {
 			toolCalls++
 			if call.ID != "call-1" || call.Name != "read_file" || call.Arguments != `{"path":"README.md"}` {

@@ -47,6 +47,7 @@ type Request struct {
 	History             []Pair
 	Images              []Image
 	Tools               []ToolDefinition
+	ToolChoice          string
 	ToolHandler         ToolHandler
 	OnToolCall          func(ToolCall)
 	ToolTurns           []ToolTurn
