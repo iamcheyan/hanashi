@@ -115,6 +115,20 @@ func TestNewSessionPersistsOnlyOnState(t *testing.T) {
 	assertMode(t, filepath.Join(st.Root, sess.ID, ".lock"), 0600)
 }
 
+func TestSecondTurnReadsExistingJSONL(t *testing.T) {
+	st := Store{Root: filepath.Join(t.TempDir(), "history"), Enabled: true}
+	sess := st.New("chat", "model")
+	for _, user := range []string{"first", "second"} {
+		if err := st.SaveTurn(&sess, Turn{User: user, Assistant: user + " reply"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.Load(sess.ID)
+	if err != nil || len(got.Turns) != 2 || got.Turns[1].User != "second" {
+		t.Fatalf("reload: %+v %v", got.Turns, err)
+	}
+}
+
 func mustNotExist(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

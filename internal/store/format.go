@@ -192,6 +192,17 @@ func encodeTurn(t Turn) ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func lastByte(dir *os.File, name string, offset int64) (byte, error) {
+	f, err := openRegular(dir, name, storeRead)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	var last [1]byte
+	_, err = f.ReadAt(last[:], offset)
+	return last[0], err
+}
+
 func readTurns(dir *os.File) ([]Turn, error) {
 	f, err := openRegular(dir, "turns.jsonl", storeRead)
 	if errors.Is(err, os.ErrNotExist) {
@@ -239,11 +250,14 @@ func persistTurn(dir *os.File, state diskState, turn Turn, images []chat.Image, 
 	size := info.Size()
 	var prefix []byte
 	if size > 0 {
-		var last [1]byte
-		if _, err := f.ReadAt(last[:], size-1); err != nil {
+		// The append handle is write-only off Linux, and macOS rejects pread
+		// (File.ReadAt) on any O_APPEND descriptor with EBADF. Read the last
+		// byte through a separate read-only handle.
+		last, err := lastByte(dir, "turns.jsonl", size-1)
+		if err != nil {
 			return err
 		}
-		if last[0] != '\n' {
+		if last != '\n' {
 			prefix = []byte{'\n'}
 		}
 	}
