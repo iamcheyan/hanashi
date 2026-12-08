@@ -2,71 +2,66 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f0e6">
-  <meta name="description" content="Hanashi 是一款面向 Linux 与 WSL2 的终端 AI 聊天工具。连接 Bedrock、Ollama 或 OpenAI 兼容服务，在熟悉的终端里自然对话。">
-  <meta property="og:title" content="Hanashi — 对话留在终端">
-  <meta property="og:description" content="轻量、安静、由你掌控的终端 AI 聊天。">
-  <meta property="og:url" content="https://hanashi.iamcheyan.com/">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101625">
+  <title>Hanashi · 终端里的模型对话</title>
+  <meta name="description" content="在终端用 Hanashi 讨论代码、理解截图、接续会话。试读交互样例，下载适合你的版本。">
   <link rel="canonical" href="https://hanashi.iamcheyan.com/">
-  <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
-  <title>Hanashi — 对话留在终端</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <a class="skip" href="#main">跳到正文</a>
-  <header class="shell topbar">
-    <a class="brand" href="#top" aria-label="Hanashi 首页"><img src="./mark.svg" width="34" height="34" alt=""><span>hanashi</span></a>
-    <nav aria-label="主导航"><a href="#features">体验</a><a href="#providers">模型</a><a href="#install">安装</a></nav>
-    <a class="nav-github" href="https://github.com/iamcheyan/hanashi">GitHub <span aria-hidden="true">↗</span></a>
-  </header>
+<a class="skip" href="#main">跳到正文</a>
+<header>
+  <a class="brand" href="#main"><img src="mark.svg" alt="" width="32" height="32">hanashi</a>
+  <nav aria-label="主导航"><a href="https://github.com/iamcheyan/hanashi#readme">手册 ↗</a><a class="download" href="#download">下载 ↓</a></nav>
+</header>
+<main id="main">
+  <section class="mast">
+    <h1>hanashi<span aria-hidden="true">_</span></h1>
+    <div><h2>终端里的模型对话</h2><p>贴一段代码，问一张截图，<br>或接着昨天的思路往下聊。</p></div>
+  </section>
+  <section class="desk" aria-labelledby="demo">
+    <div class="bar"><h2 id="demo">会话演示</h2><small>预设样例 · 本地交互</small></div>
+    <div class="workspace">
+      <fieldset><legend>选择场景</legend>
+        <label><input type="radio" name="scene" value="paste" checked><b aria-hidden="true">{ }</b> 讨论代码</label>
+        <label><input type="radio" name="scene" value="image"><b aria-hidden="true">▧</b> 阅读截图</label>
+        <label><input type="radio" name="scene" value="resume"><b aria-hidden="true">↶</b> 接续会话</label>
+      </fieldset>
+      <div class="screen">
+        <article id="paste"><p class="prompt">这个函数为什么会改动原数组？</p>
+          <details><summary>展开粘贴的代码 · 12 行</summary><pre><code>function topThree(items) {
+  const ranked = items.sort(
+    (a, b) =&gt; b.score - a.score
+  );
+  return ranked.slice(0, 3);
+}
 
-  <main id="main" class="shell">
-    <section class="hero" id="top">
-      <div class="hero-copy">
-        <p class="eyebrow"><span class="live-dot"></span> 一款安静的终端聊天工具</p>
-        <h1>把对话，<br><em>留在终端。</em></h1>
-        <p class="lede">像和同事交谈一样使用模型。Hanashi 把流式回答、清晰的会话记录和你自己的模型，放进一个轻巧的命令行界面。</p>
-        <div class="hero-actions"><a class="button primary" href="#install">开始使用 <span aria-hidden="true">↓</span></a><a class="button quiet" href="https://github.com/iamcheyan/hanashi">查看源码 <span aria-hidden="true">↗</span></a></div>
-        <p class="microcopy">Linux · Windows / WSL2 · macOS &nbsp; / &nbsp; Go 编写</p>
+const items = [
+  { score: 3 },
+  { score: 8 }
+];
+console.log(topThree(items));</code></pre></details>
+          <h3>✦ Hanashi</h3><p><code>sort()</code> 会直接重排传入的数组。先复制数组再排序，调用方就能保留原顺序。</p>
+          <pre><code>const ranked = [...items].sort(
+  (a, b) =&gt; b.score - a.score
+);</code></pre>
+        </article>
+        <article id="image"><p class="prompt">这张截图里的任务卡在哪里？</p>
+          <details><summary>查看示例附件 · 看板截图</summary><div class="board"><div>待办<strong>更新文档</strong></div><div>进行中<strong>修复搜索</strong></div><div>完成<strong>发布首页</strong></div></div></details>
+          <h3>✦ Hanashi</h3><p>「修复搜索」在中间的「进行中」列。「更新文档」还在待办，「发布首页」已完成。</p><aside>在支持的终端中按 Ctrl+G 添加剪贴板图片，也可以用 /image 指定文件。发送时选择支持图片的模型。</aside>
+        </article>
+        <article id="resume"><p class="prompt">/session</p><details open><summary>已恢复 · 周末骑行</summary><blockquote>昨天聊到：从河边出发，午饭前到灯塔。</blockquote></details>
+          <p class="prompt">那回程呢？</p><h3>✦ Hanashi</h3><p>下午从灯塔沿原路返回。去程经过河边补给点时，可以先确认它的营业时间。</p>
+        </article>
       </div>
-      <figure class="terminal-card" aria-label="Hanashi 终端对话演示">
-        <div class="terminal-title"><div class="window-dots"><i></i><i></i><i></i></div><span>~/notes — hanashi</span><span class="terminal-model">● ollama / qwen3</span></div>
-        <div class="terminal-body">
-          <div class="turn user-turn"><span class="prompt">❯</span><p>帮我把这段日志总结成三个排查方向</p></div>
-          <div class="turn assistant-turn"><span class="spark">✦</span><div><p class="assistant-label">Hanashi</p><p>可以先从这三个方向检查：</p><ol><li><b>连接状态</b> — 是否出现超时或重试</li><li><b>配置变更</b> — 对照最近的环境变量调整</li><li><b>资源压力</b> — 查看内存与并发请求</li></ol><p>把相关日志贴过来，我可以继续一起看。</p><span class="response-meta">↘ 84 tokens <span>·</span> 1.2s</span></div></div>
-          <div class="terminal-input"><span>❯</span><i></i><kbd>Enter</kbd></div>
-        </div>
-        <figcaption><span>一次真实的交互形态</span><span>本地界面示意</span></figcaption>
-      </figure>
-    </section>
-
-    <div class="ticker" aria-label="产品特点"><span>流式 Markdown</span><i>✳</i><span>会话历史</span><i>✳</i><span>图片与代码粘贴</span><i>✳</i><span>不自动调用工具</span><i>✳</i><span>Go · 单文件</span></div>
-
-    <section class="section features" id="features">
-      <div class="section-heading"><p class="eyebrow">01 / 交谈的节奏</p><h2>少一点界面，<br>多一点对话。</h2></div>
-      <div class="feature-list">
-        <article class="feature"><span class="feature-index">01</span><div><h3>回答逐字出现</h3><p>流式输出与 Markdown 排版并行。长回答跟随阅读位置，完成后完整留在终端记录里。</p></div><span class="feature-mark">↗</span></article>
-        <article class="feature"><span class="feature-index">02</span><div><h3>粘贴，先看再发送</h3><p>长代码折叠为可编辑文本块，图片作为附件预览。内容留在草稿中，由你决定何时发送。</p></div><span class="feature-mark">⌘</span></article>
-        <article class="feature"><span class="feature-index">03</span><div><h3>会话有迹可循</h3><p>按主题命名、搜索和恢复对话。原始 Markdown 与图片附件保存在本机状态目录。</p></div><span class="feature-mark">⌂</span></article>
-        <article class="feature"><span class="feature-index">04</span><div><h3>你掌控每次请求</h3><p>不自动重试，不在后台检查更新，也不擅自调用工具。按下 Enter，才向模型发送。</p></div><span class="feature-mark">↗</span></article>
-      </div>
-    </section>
-
-    <section class="section providers" id="providers">
-      <div><p class="eyebrow">02 / 你的模型</p><h2>连接适合你的后端。</h2><p class="section-lede">在熟悉的模型之间切换，偏好保存在本机。脚本也可以用同一套配置发送单次提问。</p></div>
-      <div class="provider-grid"><article><span class="provider-glyph">B.</span><h3>Amazon Bedrock</h3><p>AWS 凭据链与 SSO Profile</p></article><article><span class="provider-glyph ollama">◉</span><h3>Ollama</h3><p>兼容 OpenAI 的本地服务</p></article><article><span class="provider-glyph openai">⌘</span><h3>OpenAI 兼容端点</h3><p>自定义 URL 与模型 ID</p></article></div>
-      <div class="privacy-note"><span>⌂</span><p><b>本机优先</b><br>会话和运行偏好写在你的用户目录。Hanashi 只把你发送的内容交给已配置的模型后端。</p></div>
-    </section>
-
-    <section class="install-section" id="install">
-      <div class="install-copy"><p class="eyebrow">03 / 几秒钟开始</p><h2>从终端开始，<br>保持你的节奏。</h2><p>下载与你的系统和架构对应的独立二进制。首次启动后按提示选择模型。</p><a class="text-link" href="https://github.com/iamcheyan/hanashi/releases/latest">选择平台并下载 <span>↗</span></a></div>
-      <div class="install-panel"><div class="panel-top"><span>快速上手</span><span>01 — 03</span></div><div class="install-step"><span>01</span><div><b>下载对应版本</b><p>Linux / Windows / macOS · amd64 / arm64</p></div></div><div class="install-step"><span>02</span><div><b>安装并确认版本</b><pre><code>install -m 755 hanashi-linux-amd64 ~/.local/bin/hanashi
-hanashi --version</code></pre></div></div><div class="install-step"><span>03</span><div><b>开始对话</b><pre><code>hanashi</code></pre></div></div><a class="release-link" href="https://github.com/iamcheyan/hanashi/releases/latest">查看所有下载与校验和 <span>↗</span></a></div>
-    </section>
-
-    <section class="closing"><p>一段对话，一次请求。<br><span>剩下的由你决定。</span></p><a href="https://github.com/iamcheyan/hanashi" aria-label="Hanashi on GitHub">在 GitHub 上认识 Hanashi <span>↗</span></a></section>
-  </main>
-  <footer class="shell footer"><a class="brand" href="#top"><img src="./mark.svg" width="28" height="28" alt=""><span>hanashi</span></a><span>开源 · 由 Go 编写 · 为终端而生</span><a href="https://github.com/iamcheyan/hanashi">GitHub ↗</a></footer>
+    </div>
+  </section>
+  <section class="setup" id="download"><div><h2>在你的终端打开</h2><p>选择系统和架构，下载可执行文件及校验和。</p><a class="cta" href="https://github.com/iamcheyan/hanashi/releases/latest">下载 Hanashi ↓</a><small>Linux / macOS / Windows · amd64 / arm64</small></div>
+    <div class="start"><h3>选择第一个模型</h3><p>已运行 Ollama？启动模型菜单，选择本机模型。</p><pre><code>hanashi model --provider openai</code></pre><p>也可连接 AWS Bedrock 或免密钥的 OpenAI 兼容端点。会话记录保存在本机。</p><a href="https://github.com/iamcheyan/hanashi#使用">查看配置示例 ↗</a></div>
+  </section>
+</main>
+<footer><span>Hanashi</span><a href="https://github.com/iamcheyan/hanashi">GitHub ↗</a></footer>
 </body>
 </html>
