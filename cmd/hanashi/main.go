@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
 	"github.com/iamcheyan/hoshi/internal/store"
@@ -367,15 +368,45 @@ func (a *app) accent(text string) {
 
 func (a *app) welcome() {
 	if a.replySize == nil {
-		a.line("hanashi · /help · /model")
+		a.line("✦ hoshi · /help · /model")
 		a.showModel()
 		return
 	}
 	width, _ := a.replySize()
+	art := []string{"       ✦", "    ╱  │  ╲", "✦ ── ✦ ── ✦", "    ╲  │  ╱", "       ✦"}
+	model := a.effectiveModel()
+	right := []string{
+		a.tr("欢迎使用 hoshi", "Welcome to hoshi", "hoshi へようこそ"),
+		a.tr("轻量终端 harness · 选好上下文，直接问模型。", "A light terminal harness · choose context, ask directly.", "軽量ターミナル harness · 文脈を選んで、モデルに直接聞く。"),
+		"https://hoshi.iamcheyan.com",
+		fmt.Sprintf(a.tr("版本 %s · 模型：%s", "Version %s · Model: %s", "バージョン %s · モデル：%s"), version, model),
+		a.tr("/help 命令 · /session 会话", "/help commands · /session conversations", "/help コマンド · /session 会話"),
+	}
 	fmt.Fprintln(a.out)
-	a.accent("✦ hoshi  " + strings.Repeat("─", max(0, min(width-12, 34))))
-	a.showModel()
-	a.line(a.tr("/ 帮助与命令   ·   /session 会话", "/ Commands   ·   /session Sessions", "/ コマンド   ·   /session 会話"))
+	leftWidth := 17
+	if width < 68 {
+		for _, line := range art {
+			if a.color {
+				fmt.Fprintf(a.out, "\x1b[1;35m%s\x1b[0m\n", line)
+			} else {
+				fmt.Fprintln(a.out, line)
+			}
+		}
+		for _, line := range right {
+			a.line(ansi.Truncate(line, width-2, "…"))
+		}
+	} else {
+		for i, line := range right {
+			line = ansi.Truncate(line, width-leftWidth-2, "…")
+			padding := max(1, leftWidth-ansi.StringWidth(art[i])+2)
+			if a.color {
+				fmt.Fprintf(a.out, "\x1b[1;35m%s\x1b[0m%s%s\n", art[i], strings.Repeat(" ", padding), line)
+			} else {
+				fmt.Fprintf(a.out, "%s%s%s\n", art[i], strings.Repeat(" ", padding), line)
+			}
+		}
+	}
+	a.accent(strings.Repeat("─", min(width, 54)))
 	fmt.Fprintln(a.out)
 }
 
