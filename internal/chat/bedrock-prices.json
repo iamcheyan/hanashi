@@ -1,0 +1,2326 @@
+{
+  "amazon.nova-2-lite-v1:0": {
+    "CacheRead": 0.0825,
+    "CacheWrite": 0,
+    "Context": 1000000,
+    "Input": 0.33,
+    "Output": 2.75,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "amazon.nova-lite-v1:0": {
+    "CacheRead": 0.015,
+    "CacheWrite": 0,
+    "Context": 300000,
+    "Input": 0.06,
+    "Output": 0.24,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "amazon.nova-micro-v1:0": {
+    "CacheRead": 0.00875,
+    "CacheWrite": 0,
+    "Context": 128000,
+    "Input": 0.035,
+    "Output": 0.14,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "amazon.nova-pro-v1:0": {
+    "CacheRead": 0.2,
+    "CacheWrite": 0,
+    "Context": 300000,
+    "Input": 0.8,
+    "Output": 3.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-fable-5": {
+    "CacheRead": 1.1,
+    "CacheWrite": 13.75,
+    "Context": 1000000,
+    "Input": 11,
+    "Output": 55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-fable-5-1": {
+    "CacheRead": 0.275,
+    "CacheWrite": 13.75,
+    "Context": 1000000,
+    "Input": 11,
+    "Output": 55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-fable-5-2": {
+    "CacheRead": 0.22,
+    "CacheWrite": 11,
+    "Context": 1000000,
+    "Input": 8.8,
+    "Output": 44,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.11,
+    "CacheWrite": 1.375,
+    "Context": 200000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1000000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.055,
+        "CacheWrite": 0.6875,
+        "Input": 0.55,
+        "Output": 2.75
+      }
+    ]
+  },
+  "anthropic.claude-opus-4-1-20250805-v1:0": {
+    "CacheRead": 1.5,
+    "CacheWrite": 18.75,
+    "Context": 200000,
+    "Input": 15,
+    "Output": 75,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-opus-4-5-20251101-v1:0": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 200000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-opus-4-6-v1": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-opus-4-7": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-opus-4-8": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-opus-5": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-opus-5-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1000000,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-sonnet-4-5-20250929-v1:0": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 200000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-sonnet-4-6": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1000000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-sonnet-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "apac.amazon.nova-lite-v1:0": {
+    "CacheRead": 0.01575,
+    "CacheWrite": 0.063,
+    "Context": 300000,
+    "Input": 0.063,
+    "Output": 0.252,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "apac.amazon.nova-micro-v1:0": {
+    "CacheRead": 0.00925,
+    "CacheWrite": 0.037,
+    "Context": 128000,
+    "Input": 0.037,
+    "Output": 0.148,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "apac.amazon.nova-pro-v1:0": {
+    "CacheRead": 0.21,
+    "CacheWrite": 0.84,
+    "Context": 300000,
+    "Input": 0.84,
+    "Output": 3.36,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.11,
+    "CacheWrite": 1.375,
+    "Context": 200000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1000000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.055,
+        "CacheWrite": 0.6875,
+        "Input": 0.55,
+        "Output": 2.75
+      }
+    ]
+  },
+  "au.anthropic.claude-opus-4-6-v1": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-opus-4-7": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-opus-4-8": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-opus-5": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-opus-5-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1000000,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 200000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-sonnet-4-6": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1000000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-sonnet-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "au.anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "ca.amazon.nova-lite-v1:0": {
+    "CacheRead": 0.016,
+    "CacheWrite": 0.064,
+    "Context": 300000,
+    "Input": 0.064,
+    "Output": 0.256,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "ca.anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1000000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.055,
+        "CacheWrite": 0.6875,
+        "Input": 0.55,
+        "Output": 2.75
+      }
+    ]
+  },
+  "ca.anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "deepseek.r1-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 1.35,
+    "Output": 5.4,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "deepseek.v3-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 163840,
+    "Input": 0.58,
+    "Output": 1.68,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "deepseek.v3.2": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 163840,
+    "Input": 0.62,
+    "Output": 1.85,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.amazon.nova-2-lite-v1:0": {
+    "CacheRead": 0.0935,
+    "CacheWrite": 0.374,
+    "Context": 1000000,
+    "Input": 0.374,
+    "Output": 3.157,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.amazon.nova-lite-v1:0": {
+    "CacheRead": 0.01725,
+    "CacheWrite": 0.069,
+    "Context": 300000,
+    "Input": 0.069,
+    "Output": 0.276,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.amazon.nova-micro-v1:0": {
+    "CacheRead": 0.01,
+    "CacheWrite": 0.04,
+    "Context": 128000,
+    "Input": 0.04,
+    "Output": 0.16,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.amazon.nova-pro-v1:0": {
+    "CacheRead": 0.23,
+    "CacheWrite": 0.92,
+    "Context": 300000,
+    "Input": 0.92,
+    "Output": 3.68,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.11,
+    "CacheWrite": 1.375,
+    "Context": 200000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1000000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.055,
+        "CacheWrite": 0.6875,
+        "Input": 0.55,
+        "Output": 2.75
+      }
+    ]
+  },
+  "eu.anthropic.claude-opus-4-5-20251101-v1:0": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 200000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-opus-4-6-v1": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-opus-4-7": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-opus-4-8": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-opus-5": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-opus-5-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1000000,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 200000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-sonnet-4-6": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1000000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-sonnet-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "eu.mistral.pixtral-large-2502-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 2,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.amazon.ergo-1.0": {
+    "CacheRead": 0.03,
+    "CacheWrite": 1.25,
+    "Context": 1048576,
+    "Input": 1,
+    "Output": 3,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.amazon.nova-2-lite-v1:0": {
+    "CacheRead": 0.075,
+    "CacheWrite": 0,
+    "Context": 1000000,
+    "Input": 0.3,
+    "Output": 2.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-fable-5": {
+    "CacheRead": 1,
+    "CacheWrite": 12.5,
+    "Context": 1000000,
+    "Input": 10,
+    "Output": 50,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-fable-5-1": {
+    "CacheRead": 0.25,
+    "CacheWrite": 12.5,
+    "Context": 1000000,
+    "Input": 10,
+    "Output": 50,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-fable-5-2": {
+    "CacheRead": 0.2,
+    "CacheWrite": 10,
+    "Context": 1000000,
+    "Input": 8,
+    "Output": 40,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.1,
+    "CacheWrite": 1.25,
+    "Context": 200000,
+    "Input": 1,
+    "Output": 5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.01,
+    "CacheWrite": 0.125,
+    "Context": 1000000,
+    "Input": 0.1,
+    "Output": 0.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.05,
+        "CacheWrite": 0.625,
+        "Input": 0.5,
+        "Output": 2.5
+      }
+    ]
+  },
+  "global.anthropic.claude-opus-4-5-20251101-v1:0": {
+    "CacheRead": 0.5,
+    "CacheWrite": 6.25,
+    "Context": 200000,
+    "Input": 5,
+    "Output": 25,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-opus-4-6-v1": {
+    "CacheRead": 0.5,
+    "CacheWrite": 6.25,
+    "Context": 1000000,
+    "Input": 5,
+    "Output": 25,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-opus-4-7": {
+    "CacheRead": 0.5,
+    "CacheWrite": 6.25,
+    "Context": 1000000,
+    "Input": 5,
+    "Output": 25,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-opus-4-8": {
+    "CacheRead": 0.5,
+    "CacheWrite": 6.25,
+    "Context": 1000000,
+    "Input": 5,
+    "Output": 25,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-opus-5": {
+    "CacheRead": 0.5,
+    "CacheWrite": 6.25,
+    "Context": 1000000,
+    "Input": 5,
+    "Output": 25,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-opus-5-5": {
+    "CacheRead": 0.2,
+    "CacheWrite": 5,
+    "Context": 1000000,
+    "Input": 4,
+    "Output": 20,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+    "CacheRead": 0.3,
+    "CacheWrite": 3.75,
+    "Context": 200000,
+    "Input": 3,
+    "Output": 15,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-sonnet-4-6": {
+    "CacheRead": 0.3,
+    "CacheWrite": 3.75,
+    "Context": 1000000,
+    "Input": 3,
+    "Output": 15,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-sonnet-5": {
+    "CacheRead": 0.2,
+    "CacheWrite": 2.5,
+    "Context": 1000000,
+    "Input": 2,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.1,
+    "CacheWrite": 2.5,
+    "Context": 1000000,
+    "Input": 2,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.moonshotai.kimi-k3": {
+    "CacheRead": 0.3,
+    "CacheWrite": 3.75,
+    "Context": 1048576,
+    "Input": 3,
+    "Output": 15,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.moonshotai.kimi-k3.1": {
+    "CacheRead": 0.2,
+    "CacheWrite": 5,
+    "Context": 1048576,
+    "Input": 4,
+    "Output": 20,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.openai.gpt-5.6-luna": {
+    "CacheRead": 0.02,
+    "CacheWrite": 0.25,
+    "Context": 1050000,
+    "Input": 0.2,
+    "Output": 1.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.04,
+        "CacheWrite": 0.5,
+        "Input": 0.4,
+        "Output": 1.8
+      }
+    ]
+  },
+  "global.openai.gpt-5.6-sol": {
+    "CacheRead": 0.5,
+    "CacheWrite": 6.25,
+    "Context": 1050000,
+    "Input": 5,
+    "Output": 30,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 1,
+        "CacheWrite": 12.5,
+        "Input": 10,
+        "Output": 45
+      }
+    ]
+  },
+  "global.openai.gpt-5.6-terra": {
+    "CacheRead": 0.2,
+    "CacheWrite": 2.5,
+    "Context": 1050000,
+    "Input": 2,
+    "Output": 12,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.4,
+        "CacheWrite": 5,
+        "Input": 4,
+        "Output": 18
+      }
+    ]
+  },
+  "global.openai.gpt-6-astra": {
+    "CacheRead": 1,
+    "CacheWrite": 12.5,
+    "Context": 1050000,
+    "Input": 10,
+    "Output": 50,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 2,
+        "CacheWrite": 25,
+        "Input": 20,
+        "Output": 75
+      }
+    ]
+  },
+  "global.openai.gpt-6-luna": {
+    "CacheRead": 0.01,
+    "CacheWrite": 0.125,
+    "Context": 1050000,
+    "Input": 0.1,
+    "Output": 0.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.02,
+        "CacheWrite": 0.25,
+        "Input": 0.2,
+        "Output": 0.75
+      }
+    ]
+  },
+  "global.openai.gpt-6-sol": {
+    "CacheRead": 0.2,
+    "CacheWrite": 2.5,
+    "Context": 1050000,
+    "Input": 2,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.4,
+        "CacheWrite": 5,
+        "Input": 4,
+        "Output": 15
+      }
+    ]
+  },
+  "global.openai.gpt-6.1-sol": {
+    "CacheRead": 0.1,
+    "CacheWrite": 2.5,
+    "Context": 1050000,
+    "Input": 2,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.2,
+        "CacheWrite": 5,
+        "Input": 4,
+        "Output": 15
+      }
+    ]
+  },
+  "global.openai.gpt-6.1-terra": {
+    "CacheRead": 0.05,
+    "CacheWrite": 1.25,
+    "Context": 1050000,
+    "Input": 1,
+    "Output": 5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.1,
+        "CacheWrite": 2.5,
+        "Input": 2,
+        "Output": 7.5
+      }
+    ]
+  },
+  "global.openai.gpt-6.2-astra": {
+    "CacheRead": 0.4,
+    "CacheWrite": 10,
+    "Context": 1050000,
+    "Input": 8,
+    "Output": 40,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.8,
+        "CacheWrite": 20,
+        "Input": 16,
+        "Output": 60
+      }
+    ]
+  },
+  "global.openai.gpt-6.2-sol": {
+    "CacheRead": 0.1,
+    "CacheWrite": 2.5,
+    "Context": 1050000,
+    "Input": 2,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.2,
+        "CacheWrite": 5,
+        "Input": 4,
+        "Output": 15
+      }
+    ]
+  },
+  "global.twelvelabs.pegasus-1-5-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 261120,
+    "Input": 0,
+    "Output": 7.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.xai.grok-4.6": {
+    "CacheRead": 0.5,
+    "CacheWrite": null,
+    "Context": 500000,
+    "Input": 2,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.xai.grok-4.7": {
+    "CacheRead": 0.5,
+    "CacheWrite": null,
+    "Context": 524288,
+    "Input": 2,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.zai.glm-5.3": {
+    "CacheRead": 0.312,
+    "CacheWrite": 2.1,
+    "Context": 1000000,
+    "Input": 1.68,
+    "Output": 5.28,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "global.zai.glm-5.4": {
+    "CacheRead": 0.26,
+    "CacheWrite": 1.75,
+    "Context": 1000000,
+    "Input": 1.4,
+    "Output": 4.4,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "google.gemma-3-12b-it": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.09,
+    "Output": 0.29,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "google.gemma-3-27b-it": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.23,
+    "Output": 0.38,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "google.gemma-3-4b-it": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.04,
+    "Output": 0.08,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "google.gemma-4-26b-a4b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.13,
+    "Output": 0.4,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "google.gemma-4-31b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.14,
+    "Output": 0.4,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "google.gemma-4-e2b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.04,
+    "Output": 0.08,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "in.anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.11,
+    "CacheWrite": 1.375,
+    "Context": 200000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "in.anthropic.claude-opus-5": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "in.anthropic.claude-sonnet-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "in.moonshotai.kimi-k3": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1048576,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "in.moonshotai.kimi-k3.1": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1048576,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "in.openai.gpt-5.6-luna": {
+    "CacheRead": 0.022,
+    "CacheWrite": 0.275,
+    "Context": 1050000,
+    "Input": 0.22,
+    "Output": 1.32,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.044,
+        "CacheWrite": 0.55,
+        "Input": 0.44,
+        "Output": 1.98
+      }
+    ]
+  },
+  "in.openai.gpt-5.6-terra": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 13.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.44,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 19.8
+      }
+    ]
+  },
+  "jp.amazon.nova-2-lite-v1:0": {
+    "CacheRead": 0.099,
+    "CacheWrite": 0.396,
+    "Context": 1000000,
+    "Input": 0.396,
+    "Output": 3.311,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.11,
+    "CacheWrite": 1.375,
+    "Context": 200000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1000000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.055,
+        "CacheWrite": 0.6875,
+        "Input": 0.55,
+        "Output": 2.75
+      }
+    ]
+  },
+  "jp.anthropic.claude-opus-4-7": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-opus-4-8": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-opus-5-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1000000,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 200000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-sonnet-4-6": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1000000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "jp.anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "meta.llama3-1-70b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.72,
+    "Output": 0.72,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "meta.llama3-1-8b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.22,
+    "Output": 0.22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "meta.llama3-3-70b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.72,
+    "Output": 0.72,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "meta.llama4-maverick-17b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 1000000,
+    "Input": 0.24,
+    "Output": 0.97,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "meta.llama4-scout-17b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 10000000,
+    "Input": 0.17,
+    "Output": 0.66,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "minimax.minimax-m2": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 204608,
+    "Input": 0.3,
+    "Output": 1.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "minimax.minimax-m2.1": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 196608,
+    "Input": 0.3,
+    "Output": 1.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "minimax.minimax-m2.5": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 196608,
+    "Input": 0.3,
+    "Output": 1.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.devstral-2-123b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.4,
+    "Output": 2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.magistral-small-2509": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.5,
+    "Output": 1.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.ministral-3-14b-instruct": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.2,
+    "Output": 0.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.ministral-3-3b-instruct": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 256000,
+    "Input": 0.1,
+    "Output": 0.1,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.ministral-3-8b-instruct": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.15,
+    "Output": 0.15,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.mistral-large-3-675b-instruct": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.5,
+    "Output": 1.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.pixtral-large-2502-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 2,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.voxtral-mini-3b-2507": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 32768,
+    "Input": 0.04,
+    "Output": 0.04,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "mistral.voxtral-small-24b-2507": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 32768,
+    "Input": 0.1,
+    "Output": 0.3,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "moonshot.kimi-k2-thinking": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.6,
+    "Output": 2.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "moonshotai.kimi-k2.5": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.6,
+    "Output": 3,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "nvidia.nemotron-nano-12b-v2": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.2,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "nvidia.nemotron-nano-3-30b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.06,
+    "Output": 0.24,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "nvidia.nemotron-nano-9b-v2": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.06,
+    "Output": 0.23,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "nvidia.nemotron-super-3-120b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.15,
+    "Output": 0.65,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "openai.gpt-5.4": {
+    "CacheRead": 0.275,
+    "CacheWrite": null,
+    "Context": 1050000,
+    "Input": 2.75,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.55,
+        "CacheWrite": null,
+        "Input": 5.5,
+        "Output": 24.75
+      }
+    ]
+  },
+  "openai.gpt-5.5": {
+    "CacheRead": 0.55,
+    "CacheWrite": null,
+    "Context": 1050000,
+    "Input": 5.5,
+    "Output": 33,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 1.1,
+        "CacheWrite": null,
+        "Input": 11,
+        "Output": 49.5
+      }
+    ]
+  },
+  "openai.gpt-5.6-luna": {
+    "CacheRead": 0.022,
+    "CacheWrite": 0.275,
+    "Context": 1050000,
+    "Input": 0.22,
+    "Output": 1.32,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.044,
+        "CacheWrite": 0.55,
+        "Input": 0.44,
+        "Output": 1.98
+      }
+    ]
+  },
+  "openai.gpt-5.6-sol": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1050000,
+    "Input": 5.5,
+    "Output": 33,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 1.1,
+        "CacheWrite": 13.75,
+        "Input": 11,
+        "Output": 49.5
+      }
+    ]
+  },
+  "openai.gpt-5.6-terra": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 13.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.44,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 19.8
+      }
+    ]
+  },
+  "openai.gpt-6-astra": {
+    "CacheRead": 1.1,
+    "CacheWrite": 13.75,
+    "Context": 1050000,
+    "Input": 11,
+    "Output": 55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 2.2,
+        "CacheWrite": 27.5,
+        "Input": 22,
+        "Output": 82.5
+      }
+    ]
+  },
+  "openai.gpt-6-luna": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1050000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.022,
+        "CacheWrite": 0.275,
+        "Input": 0.22,
+        "Output": 0.825
+      }
+    ]
+  },
+  "openai.gpt-6-sol": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.44,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 16.5
+      }
+    ]
+  },
+  "openai.gpt-6.1-sol": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.22,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 16.5
+      }
+    ]
+  },
+  "openai.gpt-6.1-terra": {
+    "CacheRead": 0.055,
+    "CacheWrite": 1.375,
+    "Context": 1050000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.11,
+        "CacheWrite": 2.75,
+        "Input": 2.2,
+        "Output": 8.25
+      }
+    ]
+  },
+  "openai.gpt-6.2-astra": {
+    "CacheRead": 0.44,
+    "CacheWrite": 11,
+    "Context": 1050000,
+    "Input": 8.8,
+    "Output": 44,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.88,
+        "CacheWrite": 22,
+        "Input": 17.6,
+        "Output": 66
+      }
+    ]
+  },
+  "openai.gpt-6.2-sol": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.22,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 16.5
+      }
+    ]
+  },
+  "openai.gpt-oss-120b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.15,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "openai.gpt-oss-120b-1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.15,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "openai.gpt-oss-20b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.07,
+    "Output": 0.3,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "openai.gpt-oss-20b-1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.07,
+    "Output": 0.3,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "openai.gpt-oss-safeguard-120b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.15,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "openai.gpt-oss-safeguard-20b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.07,
+    "Output": 0.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-235b-a22b-2507-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.22,
+    "Output": 0.88,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-32b-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 32768,
+    "Input": 0.15,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-coder-30b-a3b-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.15,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-coder-480b-a35b-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 131072,
+    "Input": 0.45,
+    "Output": 1.8,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-coder-next": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.5,
+    "Output": 1.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-next-80b-a3b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.15,
+    "Output": 1.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "qwen.qwen3-vl-235b-a22b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 262144,
+    "Input": 0.53,
+    "Output": 2.66,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us-gov.openai.gpt-oss-120b-1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.18,
+    "Output": 0.72,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us-gov.openai.gpt-oss-20b-1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.084,
+    "Output": 0.36,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.amazon.ergo-1.0": {
+    "CacheRead": 0.033,
+    "CacheWrite": 1.375,
+    "Context": 1048576,
+    "Input": 1.1,
+    "Output": 3.3,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.amazon.nova-2-lite-v1:0": {
+    "CacheRead": 0.0825,
+    "CacheWrite": 0,
+    "Context": 1000000,
+    "Input": 0.33,
+    "Output": 2.75,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.amazon.nova-lite-v1:0": {
+    "CacheRead": 0.015,
+    "CacheWrite": 0,
+    "Context": 300000,
+    "Input": 0.06,
+    "Output": 0.24,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.amazon.nova-micro-v1:0": {
+    "CacheRead": 0.00875,
+    "CacheWrite": 0,
+    "Context": 128000,
+    "Input": 0.035,
+    "Output": 0.14,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.amazon.nova-pro-v1:0": {
+    "CacheRead": 0.2,
+    "CacheWrite": 0,
+    "Context": 300000,
+    "Input": 0.8,
+    "Output": 3.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-fable-5": {
+    "CacheRead": 1.1,
+    "CacheWrite": 13.75,
+    "Context": 1000000,
+    "Input": 11,
+    "Output": 55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-fable-5-1": {
+    "CacheRead": 0.275,
+    "CacheWrite": 13.75,
+    "Context": 1000000,
+    "Input": 11,
+    "Output": 55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-fable-5-2": {
+    "CacheRead": 0.22,
+    "CacheWrite": 11,
+    "Context": 1000000,
+    "Input": 8.8,
+    "Output": 44,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-haiku-4-5-20251001-v1:0": {
+    "CacheRead": 0.11,
+    "CacheWrite": 1.375,
+    "Context": 200000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-haiku-5-5": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1000000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 100000,
+        "CacheRead": 0.055,
+        "CacheWrite": 0.6875,
+        "Input": 0.55,
+        "Output": 2.75
+      }
+    ]
+  },
+  "us.anthropic.claude-opus-4-1-20250805-v1:0": {
+    "CacheRead": 1.5,
+    "CacheWrite": 18.75,
+    "Context": 200000,
+    "Input": 15,
+    "Output": 75,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-opus-4-5-20251101-v1:0": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 200000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-opus-4-6-v1": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-opus-4-7": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-opus-4-8": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-opus-5": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1000000,
+    "Input": 5.5,
+    "Output": 27.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-opus-5-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1000000,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 200000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-sonnet-4-6": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1000000,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-sonnet-5": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.anthropic.claude-sonnet-5-5": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1000000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.deepseek.r1-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 1.35,
+    "Output": 5.4,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.meta.llama3-1-70b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.72,
+    "Output": 0.72,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.meta.llama3-1-8b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.22,
+    "Output": 0.22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.meta.llama3-3-70b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 0.72,
+    "Output": 0.72,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.meta.llama4-maverick-17b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 1000000,
+    "Input": 0.24,
+    "Output": 0.97,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.meta.llama4-scout-17b-instruct-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 10000000,
+    "Input": 0.17,
+    "Output": 0.66,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.mistral.pixtral-large-2502-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 128000,
+    "Input": 2,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.moonshotai.kimi-k3": {
+    "CacheRead": 0.33,
+    "CacheWrite": 4.125,
+    "Context": 1048576,
+    "Input": 3.3,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.moonshotai.kimi-k3.1": {
+    "CacheRead": 0.22,
+    "CacheWrite": 5.5,
+    "Context": 1048576,
+    "Input": 4.4,
+    "Output": 22,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.openai.gpt-5.4": {
+    "CacheRead": 0.275,
+    "CacheWrite": null,
+    "Context": 1050000,
+    "Input": 2.75,
+    "Output": 16.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.55,
+        "CacheWrite": null,
+        "Input": 5.5,
+        "Output": 24.75
+      }
+    ]
+  },
+  "us.openai.gpt-5.5": {
+    "CacheRead": 0.55,
+    "CacheWrite": null,
+    "Context": 1050000,
+    "Input": 5.5,
+    "Output": 33,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 1.1,
+        "CacheWrite": null,
+        "Input": 11,
+        "Output": 49.5
+      }
+    ]
+  },
+  "us.openai.gpt-5.6-luna": {
+    "CacheRead": 0.022,
+    "CacheWrite": 0.275,
+    "Context": 1050000,
+    "Input": 0.22,
+    "Output": 1.32,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.044,
+        "CacheWrite": 0.55,
+        "Input": 0.44,
+        "Output": 1.98
+      }
+    ]
+  },
+  "us.openai.gpt-5.6-sol": {
+    "CacheRead": 0.55,
+    "CacheWrite": 6.875,
+    "Context": 1050000,
+    "Input": 5.5,
+    "Output": 33,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 1.1,
+        "CacheWrite": 13.75,
+        "Input": 11,
+        "Output": 49.5
+      }
+    ]
+  },
+  "us.openai.gpt-5.6-terra": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 13.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.44,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 19.8
+      }
+    ]
+  },
+  "us.openai.gpt-6-astra": {
+    "CacheRead": 1.1,
+    "CacheWrite": 13.75,
+    "Context": 1050000,
+    "Input": 11,
+    "Output": 55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 2.2,
+        "CacheWrite": 27.5,
+        "Input": 22,
+        "Output": 82.5
+      }
+    ]
+  },
+  "us.openai.gpt-6-luna": {
+    "CacheRead": 0.011,
+    "CacheWrite": 0.1375,
+    "Context": 1050000,
+    "Input": 0.11,
+    "Output": 0.55,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.022,
+        "CacheWrite": 0.275,
+        "Input": 0.22,
+        "Output": 0.825
+      }
+    ]
+  },
+  "us.openai.gpt-6-sol": {
+    "CacheRead": 0.22,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.44,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 16.5
+      }
+    ]
+  },
+  "us.openai.gpt-6.1-sol": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.22,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 16.5
+      }
+    ]
+  },
+  "us.openai.gpt-6.1-terra": {
+    "CacheRead": 0.055,
+    "CacheWrite": 1.375,
+    "Context": 1050000,
+    "Input": 1.1,
+    "Output": 5.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.11,
+        "CacheWrite": 2.75,
+        "Input": 2.2,
+        "Output": 8.25
+      }
+    ]
+  },
+  "us.openai.gpt-6.2-astra": {
+    "CacheRead": 0.44,
+    "CacheWrite": 11,
+    "Context": 1050000,
+    "Input": 8.8,
+    "Output": 44,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.88,
+        "CacheWrite": 22,
+        "Input": 17.6,
+        "Output": 66
+      }
+    ]
+  },
+  "us.openai.gpt-6.2-sol": {
+    "CacheRead": 0.11,
+    "CacheWrite": 2.75,
+    "Context": 1050000,
+    "Input": 2.2,
+    "Output": 11,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": [
+      {
+        "Above": 272000,
+        "CacheRead": 0.22,
+        "CacheWrite": 5.5,
+        "Input": 4.4,
+        "Output": 16.5
+      }
+    ]
+  },
+  "us.twelvelabs.pegasus-1-5-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 261120,
+    "Input": 0,
+    "Output": 7.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.writer.palmyra-x4-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 122880,
+    "Input": 2.5,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.writer.palmyra-x5-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 1040000,
+    "Input": 0.6,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.xai.grok-4.6": {
+    "CacheRead": 0.55,
+    "CacheWrite": null,
+    "Context": 500000,
+    "Input": 2.2,
+    "Output": 6.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.xai.grok-4.7": {
+    "CacheRead": 0.55,
+    "CacheWrite": null,
+    "Context": 524288,
+    "Input": 2.2,
+    "Output": 6.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.zai.glm-5.3": {
+    "CacheRead": 0.3432,
+    "CacheWrite": 2.31,
+    "Context": 1000000,
+    "Input": 1.848,
+    "Output": 5.808,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "us.zai.glm-5.4": {
+    "CacheRead": 0.286,
+    "CacheWrite": 1.925,
+    "Context": 1000000,
+    "Input": 1.54,
+    "Output": 4.84,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "writer.palmyra-vision-7b": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 4096,
+    "Input": 0.15,
+    "Output": 0.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "writer.palmyra-x4-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 122880,
+    "Input": 2.5,
+    "Output": 10,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "writer.palmyra-x5-v1:0": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 1040000,
+    "Input": 0.6,
+    "Output": 6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "xai.grok-4.3": {
+    "CacheRead": 0.2,
+    "CacheWrite": null,
+    "Context": 1000000,
+    "Input": 1.25,
+    "Output": 2.5,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "xai.grok-4.6": {
+    "CacheRead": 0.55,
+    "CacheWrite": null,
+    "Context": 500000,
+    "Input": 2.2,
+    "Output": 6.6,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "zai.glm-4.7": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 202752,
+    "Input": 0.6,
+    "Output": 2.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "zai.glm-4.7-flash": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 202752,
+    "Input": 0.07,
+    "Output": 0.4,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  },
+  "zai.glm-5": {
+    "CacheRead": null,
+    "CacheWrite": null,
+    "Context": 202752,
+    "Input": 1,
+    "Output": 3.2,
+    "Source": "models.dev v2 snapshot 2026-12-08",
+    "Tiers": []
+  }
+}

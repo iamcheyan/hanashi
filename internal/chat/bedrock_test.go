@@ -53,7 +53,7 @@ func TestBedrockVisionRequestAndTextEvents(t *testing.T) {
 	r := sdkEvents(nil, sdkText("one"), &types.ConverseStreamOutputMemberContentBlockDelta{Value: types.ContentBlockDeltaEvent{Delta: &types.ContentBlockDeltaMemberToolUse{Value: types.ToolUseBlockDelta{Input: aws.String("discard me")}}}},
 		&types.ConverseStreamOutputMemberContentBlockDelta{Value: types.ContentBlockDeltaEvent{Delta: &types.ContentBlockDeltaMemberReasoningContent{}}},
 		sdkText(" two"), &types.ConverseStreamOutputMemberMessageStop{Value: types.MessageStopEvent{StopReason: types.StopReasonEndTurn}},
-		&types.ConverseStreamOutputMemberMetadata{Value: types.ConverseStreamMetadataEvent{Usage: &types.TokenUsage{InputTokens: aws.Int32(12), OutputTokens: aws.Int32(2), TotalTokens: aws.Int32(14)}}},
+		&types.ConverseStreamOutputMemberMetadata{Value: types.ConverseStreamMetadataEvent{Usage: &types.TokenUsage{InputTokens: aws.Int32(12), OutputTokens: aws.Int32(2), TotalTokens: aws.Int32(29), CacheReadInputTokens: aws.Int32(5), CacheWriteInputTokens: aws.Int32(10), CacheDetails: []types.CacheDetail{{Ttl: types.CacheTTLOneHour, InputTokens: aws.Int32(4)}}}}},
 		&types.ConverseStreamOutputMemberMetadata{Value: types.ConverseStreamMetadataEvent{Usage: &types.TokenUsage{InputTokens: aws.Int32(-1)}}})
 	backend := NewBedrock("", "")
 	backend.client = func(_ context.Context, input *bedrockruntime.ConverseStreamInput) (*bedrockruntime.ConverseStreamEventStream, error) {
@@ -71,7 +71,7 @@ func TestBedrockVisionRequestAndTextEvents(t *testing.T) {
 	}
 	var chunks []string
 	got := backend.Send(context.Background(), req, func(chunk string) { chunks = append(chunks, chunk) })
-	if got.Err != nil || got.StopReason != "end_turn" || got.Text != "one two" || !reflect.DeepEqual(chunks, []string{"one", " two"}) || got.Usage == nil || *got.Usage != (Usage{InputTokens: 12, OutputTokens: 2, TotalTokens: 14}) || !r.closed {
+	if got.Err != nil || got.StopReason != "end_turn" || got.Text != "one two" || !reflect.DeepEqual(chunks, []string{"one", " two"}) || got.Usage == nil || *got.Usage != (Usage{InputTokens: 12, OutputTokens: 2, TotalTokens: 29, CacheReadTokens: 5, CacheWriteTokens: 10, CacheWrite1hTokens: 4}) || !r.closed {
 		t.Fatalf("result=%+v, chunks=%q, closed=%t", got, chunks, r.closed)
 	}
 }

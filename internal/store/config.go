@@ -38,9 +38,11 @@ type Settings struct {
 }
 
 type ModelInfo struct {
-	ID                                string
-	Vision                            *bool
-	InputPerMillion, OutputPerMillion *float64
+	ContextWindow                                                     int
+	CacheReadPerMillion, CacheWritePerMillion, CacheWrite1hPerMillion *float64
+	ID                                                                string
+	Vision                                                            *bool
+	InputPerMillion, OutputPerMillion                                 *float64
 }
 
 var (
@@ -312,7 +314,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		if !aliasRE.MatchString(alias) {
 			r.reject("model alias", "expected 1–64 letters, digits, dots, underscores, or hyphens")
 		}
-		m := r.table(v, "model", "id", "vision", "input_per_million", "output_per_million")
+		m := r.table(v, "model", "id", "vision", "context_window", "input_per_million", "output_per_million", "cache_read_per_million", "cache_write_per_million", "cache_write_1h_per_million")
 		info := ModelInfo{ID: r.text(m["id"], "model ID", true)}
 		if !validModel(info.ID) {
 			r.reject("model ID", "invalid model ID or ARN")
@@ -321,6 +323,9 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 			r.reject("models", "different aliases cannot have the same model ID")
 		}
 		seen[info.ID] = true
+		if v, ok := m["context_window"]; ok {
+			info.ContextWindow = r.integer(v, 1, 2147483647, "context_window")
+		}
 		if v, ok := m["vision"]; ok {
 			b := r.boolean(v, "vision")
 			info.Vision = &b
@@ -331,6 +336,14 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		}
 		if in != nil && out != nil {
 			info.InputPerMillion, info.OutputPerMillion = r.price(in), r.price(out)
+		}
+		for key, dest := range map[string]**float64{"cache_read_per_million": &info.CacheReadPerMillion, "cache_write_per_million": &info.CacheWritePerMillion, "cache_write_1h_per_million": &info.CacheWrite1hPerMillion} {
+			if v, ok := m[key]; ok {
+				if in == nil || out == nil {
+					r.reject("model price", "cache prices require input and output prices")
+				}
+				*dest = r.price(v)
+			}
 		}
 		s.Models[alias] = info
 	}
@@ -406,10 +419,25 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	s.setConversationDir()
+	return s, nil
+}
+
+// WithOpenAIEndpoint preserves current chat settings while switching providers.
+func (s Settings) WithOpenAIEndpoint(endpoint string) (Settings, error) {
+	canonical, err := canonicalEndpoint(endpoint)
+	if err != nil {
+		return Settings{}, err
+	}
+	s.Provider, s.Endpoint = "openai", canonical
+	s.setConversationDir()
+	return s, nil
+}
+
+func (s *Settings) setConversationDir() {
 	s.ConversationDir = s.StateDir
 	if s.Provider == "openai" {
 		scope := sha256.Sum256([]byte(s.Endpoint))
 		s.ConversationDir += fmt.Sprintf("-openai-%x", scope[:12])
 	}
-	return s, nil
 }

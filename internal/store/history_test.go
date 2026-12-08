@@ -34,7 +34,8 @@ func TestLegacySessionRoundTrip(t *testing.T) {
 	if err := st.State(&sess); err != nil {
 		t.Fatal(err)
 	}
-	next := Turn{Model: sess.Model, User: "new", Assistant: "reply", Timestamp: "2024-01-01T00:00:01.000000+00:00"}
+	cost := 0.0004
+	next := Turn{EstimatedCost: &cost, CostSource: "config", Usage: &chat.Usage{CacheReadTokens: 80, CacheWriteTokens: 10, CacheWrite1hTokens: 5}, Model: sess.Model, User: "new", Assistant: "reply", Timestamp: "2024-01-01T00:00:01.000000+00:00"}
 	for i := 0; i < 2; i++ {
 		if err := st.SaveTurn(&stale, next, nil); err != nil {
 			t.Fatal(err)
@@ -46,6 +47,10 @@ func TestLegacySessionRoundTrip(t *testing.T) {
 	}
 	if got.Name != sess.Name || got.Model != sess.Model || got.ContextStart != 1 || len(got.Turns) != 2 || got.Turns[1].Status != "complete" || len(stale.Turns) != 2 {
 		t.Fatalf("reloaded: %+v", got)
+	}
+	saved := got.Turns[1]
+	if saved.EstimatedCost == nil || *saved.EstimatedCost != cost || saved.CostSource != "config" || !reflect.DeepEqual(saved.Usage, next.Usage) || got.Turns[0].EstimatedCost != nil {
+		t.Fatalf("incorrect restored usage: %+v", saved)
 	}
 	listed, err := st.List("")
 	if err != nil || len(listed) != 1 || len(listed[0].Turns) != 0 {

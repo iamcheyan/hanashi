@@ -29,6 +29,9 @@ func (b *OpenAI) modelRequest(ctx context.Context, method, path string, body io.
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if b.apiKey != "" {
+		b.authenticate(req)
+	}
 	resp, err := b.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -47,6 +50,9 @@ func (b *OpenAI) modelRequest(ctx context.Context, method, path string, body io.
 func (b *OpenAI) ListModels(ctx context.Context) ([]string, error) {
 	if b.endpoint == nil {
 		return nil, errEndpoint
+	}
+	if b.anthropic {
+		return b.listAnthropicModels(ctx)
 	}
 	path := strings.TrimSuffix(b.endpoint.Path, "/chat/completions") + "/models"
 	if b.LocalOllama() {

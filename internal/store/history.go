@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -33,6 +34,8 @@ type Session struct {
 }
 
 type Turn struct {
+	EstimatedCost                  *float64
+	CostSource                     string
 	Model, User, Assistant, Status string
 	Usage                          *chat.Usage
 	Attachments                    []Attachment
@@ -94,13 +97,19 @@ func validateSession(s *Session) error {
 }
 
 func validateTurn(t Turn) error {
+	if t.EstimatedCost != nil && (math.IsNaN(*t.EstimatedCost) || math.IsInf(*t.EstimatedCost, 0) || *t.EstimatedCost < 0) {
+		return errors.New("invalid estimated cost")
+	}
+	if !singleLine(t.CostSource) {
+		return errors.New("invalid cost source")
+	}
 	if t.Model == "" || !singleLine(t.Model) || t.Timestamp == "" || !singleLine(t.Timestamp) || !statusRE.MatchString(t.Status) {
 		return errors.New("invalid turn model, timestamp, or status")
 	}
 	if !utf8.ValidString(t.User) || !utf8.ValidString(t.Assistant) {
 		return errors.New("turn text must be valid UTF-8")
 	}
-	if u := t.Usage; u != nil && (u.InputTokens < 0 || u.OutputTokens < 0 || u.TotalTokens < 0) {
+	if u := t.Usage; u != nil && (u.InputTokens < 0 || u.OutputTokens < 0 || u.TotalTokens < 0 || u.CacheReadTokens < 0 || u.CacheWriteTokens < 0 || u.CacheWrite1hTokens < 0 || u.CacheWrite1hTokens > u.CacheWriteTokens) {
 		return errors.New("token usage cannot be negative")
 	}
 	for _, a := range t.Attachments {

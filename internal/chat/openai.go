@@ -41,12 +41,14 @@ var (
 )
 
 type OpenAI struct {
-	endpoint *url.URL
-	client   *http.Client
-	stream   bool
+	endpoint  *url.URL
+	client    *http.Client
+	stream    bool
+	apiKey    string
+	anthropic bool
 }
 
-// NewOpenAI uses an explicit, unauthenticated Chat Completions endpoint.
+// NewOpenAI uses an explicit endpoint and its registered environment credential.
 // Invalid endpoints are reported as a safe error by Send, before any network I/O.
 func NewOpenAI(endpoint string, stream bool) *OpenAI {
 	return NewOpenAIWithReadTimeout(endpoint, stream, DefaultOpenAIReadTimeout)
@@ -60,6 +62,10 @@ func NewOpenAIWithReadTimeout(endpoint string, stream bool, readTimeout time.Dur
 	}
 	u := parseEndpoint(endpoint)
 	b := &OpenAI{endpoint: u, stream: stream}
+	if p, ok := ProviderForEndpoint(endpoint); ok {
+		b.apiKey = p.apiKey()
+		b.anthropic = p.Name == "Anthropic"
+	}
 	if u == nil {
 		return b
 	}
@@ -199,7 +205,7 @@ type oaPayload struct {
 	Messages        []oaMessage      `json:"messages"`
 	Tools           []map[string]any `json:"tools,omitempty"`
 	ToolChoice      string           `json:"tool_choice,omitempty"`
-	MaxTokens       int              `json:"max_tokens"`
+	MaxTokens       int              `json:"max_tokens,omitempty"`
 	Stream          bool             `json:"stream"`
 	StreamOptions   map[string]bool  `json:"stream_options,omitempty"`
 	ReasoningEffort string           `json:"reasoning_effort,omitempty"`
@@ -272,10 +278,10 @@ const (
 	maxToolCalls  = 3
 )
 
-func (b *OpenAI) SupportsTools() bool { return b != nil }
+func (b *OpenAI) SupportsTools() bool { return b != nil && !b.anthropic }
 
 func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Result {
-	if len(req.Tools) == 0 || req.ToolHandler == nil {
+	if len(req.Tools) == 0 || req.ToolHandler == nil || !b.SupportsTools() {
 		return b.sendOnce(ctx, req, onText)
 	}
 	var total Usage
@@ -287,6 +293,10 @@ func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Res
 			total.InputTokens += result.Usage.InputTokens
 			total.OutputTokens += result.Usage.OutputTokens
 			total.TotalTokens += result.Usage.TotalTokens
+			total.CacheReadTokens += result.Usage.CacheReadTokens
+			total.CacheWriteTokens += result.Usage.CacheWriteTokens
+			total.CacheWrite1hTokens += result.Usage.CacheWrite1hTokens
+			total.PromptIncludesCache = total.PromptIncludesCache || result.Usage.PromptIncludesCache
 			gotUsage = true
 		}
 		if result.StopReason != "tool_use" || len(result.ToolCalls) == 0 || result.Err != nil {
@@ -362,6 +372,9 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	if b.endpoint == nil {
 		return fail(errEndpoint)
 	}
+	if b.anthropic {
+		return b.sendAnthropic(ctx, req, onText)
+	}
 	if err := validateSend(req); err != nil {
 		return fail(err)
 	}
@@ -373,6 +386,16 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	payload, err := openAIPayload(req, b.stream, isOllamaEndpoint(b.endpoint))
 	if err != nil {
 		return fail(err)
+	}
+	if _, registered := ProviderForEndpoint(b.endpoint.String()); registered && !b.LocalOllama() {
+		// Let cloud services choose their own limit when the app ceiling is unset.
+		if req.MaxOutput == 256000 {
+			payload.MaxTokens = 0
+		}
+		// Most compatible providers reject "none". Auto/off use model defaults.
+		if req.Thinking == ThinkingOff {
+			payload.ReasoningEffort = ""
+		}
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -389,6 +412,9 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 		accept = "text/event-stream, " + accept
 	}
 	request.Header.Set("Accept", accept)
+	if b.apiKey != "" {
+		request.Header.Set("Authorization", "Bearer "+b.apiKey)
+	}
 	response, err := b.client.Do(request)
 	if err != nil {
 		return fail(openAIIoError(err))
@@ -535,14 +561,13 @@ func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onTex
 			Cached  *int `json:"cached_tokens"`
 			Hit     *int `json:"prompt_cache_hit_tokens"`
 			Details *struct {
-				Cached *int `json:"cached_tokens"`
-				Write  *int `json:"cache_write_tokens"`
+				Cached  *int `json:"cached_tokens"`
+				Write   *int `json:"cache_write_tokens"`
+				Write1h *int `json:"cache_write_1h_tokens"`
 			} `json:"prompt_tokens_details"`
 		}
 		if json.Unmarshal(rawUsage, &u) == nil {
 			if usage := readUsage(u.Input, u.Output, u.Total); usage != nil {
-				// OpenAI counts cached prompt tokens inside prompt_tokens.
-				// pi subtracts them so ↑ is the uncached input and R/W are separate.
 				switch {
 				case u.Details != nil && u.Details.Cached != nil:
 					usage.CacheReadTokens = max(0, *u.Details.Cached)
@@ -554,9 +579,11 @@ func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onTex
 				if u.Details != nil && u.Details.Write != nil {
 					usage.CacheWriteTokens = max(0, *u.Details.Write)
 				}
-				if usage.CacheReadTokens != 0 || usage.CacheWriteTokens != 0 {
-					usage.PromptIncludesCache = true
+				if u.Details != nil && u.Details.Write1h != nil {
+					usage.CacheWrite1hTokens = max(0, *u.Details.Write1h)
 				}
+				usage.CacheWrite1hTokens = min(usage.CacheWriteTokens, usage.CacheWrite1hTokens)
+				usage.PromptIncludesCache = usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0
 				reply.usage = usage
 			}
 		}

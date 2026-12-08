@@ -25,6 +25,7 @@ type Usage struct {
 	// counters, as in OpenAI prompt_tokens. Bedrock reports them separately.
 	CacheReadTokens     int
 	CacheWriteTokens    int
+	CacheWrite1hTokens  int
 	PromptIncludesCache bool
 }
 

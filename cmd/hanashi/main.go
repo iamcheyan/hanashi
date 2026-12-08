@@ -142,16 +142,25 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
 	if firstSetup && interactive {
 		ui := app{lang: lang}
-		idx, err := editor.Select(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), []string{
+		services := []string{
 			ui.tr("本机 Ollama · 选择或下载模型", "Local Ollama · Select or download a model", "ローカル Ollama · モデル選択・ダウンロード"),
 			ui.tr("AWS Bedrock · 使用已有配置", "AWS Bedrock · Use existing configuration", "AWS Bedrock · 既存の設定を使用"),
-		})
+		}
+		detected := chat.AvailableProviders()
+		for _, provider := range detected {
+			services = append(services, provider.Name)
+		}
+		idx, err := editor.Select(ui.tr("首次使用 · 选择模型服务", "First use · Choose a model service", "初回設定 · モデルサービスを選択"), services)
+
 		if err != nil || idx < 0 {
 			return 0
 		}
-		if idx == 0 {
+		if idx == 0 || idx >= 2 {
 			opt.Provider = "openai"
 			opt.Endpoint = "http://localhost:11434/v1/chat/completions"
+			if idx >= 2 {
+				opt.Endpoint = detected[idx-2].Endpoint
+			}
 			cfg, err = store.Load(opt)
 			if err != nil {
 				fmt.Fprintln(stderr, clean(err.Error()))
@@ -638,6 +647,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.line(a.tr("已达到输出上限。", "Output token limit reached.", "出力トークン上限に達しました。"))
 	}
 	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+	if price, ok := a.modelPrice(t.Model); ok {
+		if cost, ok := chat.EstimateCost(price, t.Usage); ok {
+			t.EstimatedCost, t.CostSource = &cost, price.Source
+		}
+	}
 	for _, img := range imgs {
 		t.Attachments = append(t.Attachments, store.Attachment{Name: img.Name, Format: img.Format, Width: img.Width, Height: img.Height, Size: len(img.Data)})
 	}
@@ -669,8 +683,10 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		summary := fmt.Sprintf("%.1fs", elapsed.Seconds())
 		if u := t.Usage; u != nil {
 			summary += fmt.Sprintf("  ·  ↑ %d  ↓ %d tok  ·  %.1f tok/s", u.InputTokens, u.OutputTokens, float64(u.OutputTokens)/elapsed.Seconds())
-			if v, ok := a.cost(t.Model, u); ok {
-				summary += fmt.Sprintf("  ·  $%.6f", v)
+			if t.EstimatedCost != nil {
+				summary += fmt.Sprintf("  ·  ≈$%.6f", *t.EstimatedCost)
+			} else {
+				summary += "  ·  $?"
 			}
 		}
 		a.line(summary)
@@ -694,33 +710,10 @@ func (a *app) tokens(usage *chat.Usage, model string, elapsed time.Duration) {
 			}
 		}
 	}
-	var tally chat.Usage
-	unknown, priced := 0, 0
-	total := 0.0
-	for _, t := range a.session.Turns {
-		if t.Usage == nil {
-			unknown++
-			continue
-		}
-		tally.InputTokens += t.Usage.InputTokens
-		tally.OutputTokens += t.Usage.OutputTokens
-		tally.TotalTokens += t.Usage.TotalTokens
-		if c, ok := a.cost(t.Model, t.Usage); ok {
-			total += c
-			priced++
-		}
-	}
+	tally, total, unknown, unpriced := a.sessionUsage()
 	a.line(fmt.Sprintf(a.tr("会话累计：输入 %d / 输出 %d / 总计 %d（未知 %d 次）", "Session tokens: input %d / output %d / total %d (%d unknown)", "累計トークン：入力 %d / 出力 %d / 合計 %d（不明 %d 回）"), tally.InputTokens, tally.OutputTokens, tally.TotalTokens, unknown))
-	if priced > 0 {
-		a.line(fmt.Sprintf(a.tr("已配置价格部分：US$%.8f", "Estimated cost for priced usage: US$%.8f", "価格設定分の推定費用：US$%.8f"), total))
-	}
-}
-func (a *app) cost(model string, u *chat.Usage) (float64, bool) {
-	m := a.cfg.ModelInfo(model)
-	if m.InputPerMillion == nil || m.OutputPerMillion == nil {
-		return 0, false
-	}
-	return (float64(u.InputTokens)**m.InputPerMillion + float64(u.OutputTokens)**m.OutputPerMillion) / 1e6, true
+	a.line(fmt.Sprintf(a.tr("缓存读取 %d / 写入 %d（其中 1h %d）", "Cache read %d / write %d (1h %d)", "キャッシュ読込 %d / 書込 %d（1h %d）"), tally.CacheReadTokens, tally.CacheWriteTokens, tally.CacheWrite1hTokens))
+	a.line(fmt.Sprintf(a.tr("已计价部分 ≈US$%.8f · %d 次费用未知", "Priced usage ≈US$%.8f · %d unpriced", "推定費用 ≈US$%.8f · 料金不明 %d 件"), total, unpriced))
 }
 
 func splitWords(s string) ([]string, error) {

@@ -332,6 +332,28 @@ func (f ollamaTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return f(r)
 }
 
+func TestListLocalOllamaModels(t *testing.T) {
+	b := NewOpenAI("http://127.0.0.1:11434"+completionPath, true)
+	b.client.Transport = ollamaTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/tags" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"models":[{"name":"qwen3:4b"},{"name":"llama3.2:latest"}]}`)),
+		}, nil
+	})
+	models, err := b.ListModels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"qwen3:4b", "llama3.2:latest"}
+	if !reflect.DeepEqual(models, want) {
+		t.Fatalf("models=%v, want %v", models, want)
+	}
+}
+
 func TestLocalQwen4BThinkingSelectsWeights(t *testing.T) {
 	for _, tc := range []struct {
 		mode          Thinking

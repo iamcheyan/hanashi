@@ -41,18 +41,21 @@ type diskUsage struct {
 	Total               *int  `json:"total_tokens"`
 	CacheRead           *int  `json:"cache_read_tokens,omitempty"`
 	CacheWrite          *int  `json:"cache_write_tokens,omitempty"`
+	CacheWrite1h        *int  `json:"cache_write_1h_tokens,omitempty"`
 	PromptIncludesCache *bool `json:"prompt_includes_cache,omitempty"`
 }
 
 type diskTurn struct {
-	Model       string          `json:"model_id"`
-	User        *string         `json:"user"`
-	Assistant   *string         `json:"assistant"`
-	Status      string          `json:"status"`
-	Timestamp   string          `json:"timestamp"`
-	Saved       string          `json:"saved_at"`
-	Attachments json.RawMessage `json:"attachments"`
-	Usage       *diskUsage      `json:"usage"`
+	EstimatedCost *float64        `json:"estimated_cost_usd,omitempty"`
+	CostSource    string          `json:"cost_source,omitempty"`
+	Model         string          `json:"model_id"`
+	User          *string         `json:"user"`
+	Assistant     *string         `json:"assistant"`
+	Status        string          `json:"status"`
+	Timestamp     string          `json:"timestamp"`
+	Saved         string          `json:"saved_at"`
+	Attachments   json.RawMessage `json:"attachments"`
+	Usage         *diskUsage      `json:"usage"`
 }
 
 func decodeJSON(data []byte, dest any) error {
@@ -121,7 +124,7 @@ func decodeTurn(data []byte) (Turn, error) {
 	if err := decodeJSON(data, &record); err != nil || record.User == nil || record.Assistant == nil || record.Saved == "" {
 		return Turn{}, bad
 	}
-	t := Turn{Model: record.Model, User: *record.User, Assistant: *record.Assistant, Status: record.Status, Timestamp: record.Timestamp}
+	t := Turn{EstimatedCost: record.EstimatedCost, CostSource: record.CostSource, Model: record.Model, User: *record.User, Assistant: *record.Assistant, Status: record.Status, Timestamp: record.Timestamp}
 	if u := record.Usage; u != nil {
 		if u.Input == nil || u.Output == nil || u.Total == nil {
 			return Turn{}, bad
@@ -132,6 +135,9 @@ func decodeTurn(data []byte) (Turn, error) {
 		}
 		if u.CacheWrite != nil {
 			t.Usage.CacheWriteTokens = *u.CacheWrite
+		}
+		if u.CacheWrite1h != nil {
+			t.Usage.CacheWrite1hTokens = *u.CacheWrite1h
 		}
 		if u.PromptIncludesCache != nil {
 			t.Usage.PromptIncludesCache = *u.PromptIncludesCache
@@ -176,7 +182,7 @@ func encodeTurn(t Turn) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := diskTurn{Model: t.Model, User: &t.User, Assistant: &t.Assistant, Status: t.Status, Timestamp: t.Timestamp, Saved: now(), Attachments: b}
+	r := diskTurn{EstimatedCost: t.EstimatedCost, CostSource: t.CostSource, Model: t.Model, User: &t.User, Assistant: &t.Assistant, Status: t.Status, Timestamp: t.Timestamp, Saved: now(), Attachments: b}
 	if u := t.Usage; u != nil {
 		r.Usage = &diskUsage{Input: &u.InputTokens, Output: &u.OutputTokens, Total: &u.TotalTokens}
 		if u.CacheReadTokens != 0 {
@@ -184,6 +190,9 @@ func encodeTurn(t Turn) ([]byte, error) {
 		}
 		if u.CacheWriteTokens != 0 {
 			r.Usage.CacheWrite = &u.CacheWriteTokens
+		}
+		if u.CacheWrite1hTokens != 0 {
+			r.Usage.CacheWrite1h = &u.CacheWrite1hTokens
 		}
 		if u.PromptIncludesCache {
 			r.Usage.PromptIncludesCache = &u.PromptIncludesCache

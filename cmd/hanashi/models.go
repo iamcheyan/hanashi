@@ -6,14 +6,17 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/store"
 )
 
 type modelChoice struct {
 	id, label string
 	ready     bool
+	endpoint  string
 }
 
 type modelPicker func(string, []string) (int, error)
@@ -30,6 +33,19 @@ func (a *app) chooseModel() (string, bool) {
 }
 
 func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
+	var ollama *chat.OpenAI
+	if current, ok := a.backend.(*chat.OpenAI); !ok || !current.LocalOllama() {
+		ollama = chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", a.cfg.Stream, a.cfg.ResponseTimeout)
+	}
+	choices, err := a.modelChoicesWithOllama(ctx, ollama)
+	discovered := a.providerModelChoices(ctx)
+	if len(discovered) != 0 {
+		err = nil
+	}
+	return append(choices, discovered...), err
+}
+
+func (a *app) modelChoicesWithOllama(ctx context.Context, ollama *chat.OpenAI) ([]modelChoice, error) {
 	choices := make(map[string]modelChoice)
 	b, compatible := a.backend.(*chat.OpenAI)
 	local := compatible && b.LocalOllama()
@@ -48,14 +64,18 @@ func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
 			add(a.session.Model, "", !local)
 		}
 	}
+	var listErr error
 	if compatible {
 		listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		installed, err := b.ListModels(listCtx)
 		if err != nil {
+			if provider, ok := chat.ProviderForEndpoint(a.cfg.Endpoint); ok && len(choices) == 0 {
+				add(provider.Model, a.tr(" · 列表不可用，建议 ID", " · index unavailable, suggested ID", " · 一覧取得不可・推奨 ID"), true)
+			}
 			// Configured remote IDs remain selectable when /models is unavailable.
 			if local || len(choices) == 0 {
-				return nil, err
+				listErr = err
 			}
 		} else {
 			available := make(map[string]bool, len(installed))
@@ -74,6 +94,24 @@ func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
 			}
 		}
 	}
+	var discovered []modelChoice
+	if ollama != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		installed, err := ollama.ListModels(probeCtx)
+		cancel()
+		if err == nil {
+			seen := make(map[string]bool)
+			for _, id := range installed {
+				if !seen[id] {
+					discovered = append(discovered, modelChoice{id: id, label: "Ollama", ready: true, endpoint: "http://localhost:11434/v1/chat/completions"})
+					seen[id] = true
+				}
+			}
+		}
+	}
+	if listErr != nil && len(discovered) == 0 {
+		return nil, listErr
+	}
 	keys := make([]string, 0, len(choices))
 	for id := range choices {
 		keys = append(keys, id)
@@ -83,7 +121,8 @@ func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
 	for _, id := range keys {
 		result = append(result, choices[id])
 	}
-	return result, nil
+	sort.Slice(discovered, func(i, j int) bool { return discovered[i].id < discovered[j].id })
+	return append(result, discovered...), nil
 }
 
 func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
@@ -101,17 +140,23 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		labels := make([]string, 0, len(choices)+1)
 		for _, c := range choices {
 			label := c.id
+			if c.endpoint == "" && a.cfg.Provider == "openai" {
+				if provider, ok := chat.ProviderForEndpoint(a.cfg.Endpoint); ok {
+					label += " · " + provider.Name
+				}
+			}
 			if c.label != "" {
 				label += " · " + c.label
 			}
-			if local {
+			if local && c.endpoint == "" {
+				label += " · Ollama"
 				status := a.tr("未下载", "not downloaded", "未ダウンロード")
 				if c.ready {
 					status = a.tr("已下载", "downloaded", "ダウンロード済み")
 				}
 				label += " · " + status
 			}
-			if c.id == a.session.Model {
+			if c.endpoint == "" && c.id == a.session.Model {
 				label += a.tr(" · 当前", " · current", " · 現在")
 			}
 			labels = append(labels, label)
@@ -134,6 +179,13 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			return id, true
 		}
 		c := choices[idx]
+		if c.endpoint != "" {
+			if err := a.useOpenAIEndpoint(c.endpoint, c.id); err != nil {
+				a.problem(err)
+				continue
+			}
+			return c.id, true
+		}
 		if !local || c.ready {
 			return c.id, true
 		}
@@ -179,4 +231,63 @@ func (a *app) selectModel(model string) error {
 	err := a.history.SaveModel(model)
 	a.showModel()
 	return err
+}
+
+// useOpenAIEndpoint starts a provider-scoped session so history from another service
+// is kept with its original provider. Persist the connection before changing state.
+func (a *app) useOpenAIEndpoint(endpoint, model string) error {
+	cfg, err := a.cfg.WithOpenAIEndpoint(endpoint)
+	if err != nil {
+		return err
+	}
+	if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+		p.Provider, p.Endpoint = "openai", cfg.Endpoint
+		return nil
+	}); err != nil {
+		return err
+	}
+	a.cfg = cfg
+	a.backend = chat.NewOpenAIWithReadTimeout(cfg.Endpoint, cfg.Stream, cfg.ResponseTimeout)
+	a.history = store.Store{Root: cfg.ConversationDir, Enabled: cfg.History, SaveImages: cfg.SaveImages}
+	a.session = a.history.New(a.tr("未命名", "Untitled", "無題"), model)
+	return nil
+}
+
+// providerModelChoices keeps discovery bounded even with several configured services.
+func (a *app) providerModelChoices(ctx context.Context) []modelChoice {
+	providers := chat.AvailableProviders()
+	results := make([][]modelChoice, len(providers))
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var pending sync.WaitGroup
+	for i, provider := range providers {
+		if a.cfg.Provider == "openai" && provider.Endpoint == a.cfg.Endpoint {
+			continue
+		}
+		pending.Add(1)
+		go func(i int, provider chat.Provider) {
+			defer pending.Done()
+			b := chat.NewOpenAIWithReadTimeout(provider.Endpoint, a.cfg.Stream, a.cfg.ResponseTimeout)
+			ids, err := b.ListModels(ctx)
+			label := provider.Name
+			if err != nil || len(ids) == 0 {
+				ids = []string{provider.Model}
+				label += a.tr(" · 列表不可用，建议 ID", " · index unavailable, suggested ID", " · 一覧取得不可・推奨 ID")
+			}
+			sort.Strings(ids)
+			seen := make(map[string]bool)
+			for _, id := range ids {
+				if !seen[id] {
+					results[i] = append(results[i], modelChoice{id: id, label: label, ready: true, endpoint: provider.Endpoint})
+					seen[id] = true
+				}
+			}
+		}(i, provider)
+	}
+	pending.Wait()
+	var choices []modelChoice
+	for _, result := range results {
+		choices = append(choices, result...)
+	}
+	return choices
 }

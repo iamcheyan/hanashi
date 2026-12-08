@@ -2,9 +2,16 @@
 
 面向 Linux / WSL2 的终端模型聊天工具。输入框只显示 `❯`，没有 `You` 标签和底部提示栏。启动时显示当前模型；聊天内用 `/model` 查看，或在脚本中运行 `hanashi --current-model`（不会调用模型）。支持颜色的终端会用灰色显示状态、用量和其他程序提示。回复边生成边渲染成多行 Markdown，超过一屏时预览跟随末尾，完成后在终端滚动记录中保留一份完整成稿。支持标题、列表、表格、引用和代码语法高亮。历史保留原始 Markdown，`/show` 用相同方式渲染。`NO_COLOR=1` 只关颜色，仍保留 Markdown 排版；重定向输出或在 `TERM=dumb` 下运行时，直接流式输出原始 Markdown。
 
+输入框下方第一行显示当前目录与 Git 分支。第二行左侧显示会话用量，CH 是最近一次请求的缓存命中率，右侧显示当前渠道和模型。上下文以“占比/窗口”显示，未知值显示为 ?。自定义模型可以在对应的 TOML 模型表中填写 context_window = 524288，数值应取服务实际启用的窗口。
+
+**Bedrock 费用**　输入框下方显示会话累计美元金额、输入 ↑、输出 ↓ 和缓存读写 R/W。有缓存命中时显示最近请求的命中比例，已知模型窗口时显示最近请求的上下文占比。用量取自 Bedrock 响应。计价沿用 Pi 的算法：先用普通输入、缓存读和缓存写之和选择长上下文价格档，再分别乘以各项单价。1 小时写入从普通写入中扣除，按该档输入价的两倍计费。内置 models.dev 价目按完整模型或推理配置 ID 匹配。区域、服务等级、协议折扣和税费会影响 AWS 实际账单。
+
+在模型的 TOML 配置中可用 `input_per_million` 和 `output_per_million` 覆盖价格（美元/百万 token），并按需填写 `cache_read_per_million`、`cache_write_per_million` 和 `cache_write_1h_per_million`。使用自定义价时，实际用到的每个计费项都需要对应单价。每轮费用随历史保存；缺少价格、用量或历史费用记录时显示 `?`，`/tokens` 可看已计价小计和未知次数。维护价目表时，从 [models.dev v2](https://models.dev/experimental/v2.0/api.json) 下载 JSON，再运行 `python3 scripts/update-bedrock-prices.py <下载文件>`。
+
+
 ## 会话界面
 
-启动时显示 hoshi、当前模型和命令入口。输入 `/` 打开命令菜单，`/session` 切换会话。`❯` 是你的输入，`✦ hoshi` 标出助手回复的起点。一次回复结束后，正文下方显示耗时；后端提供用量时，同时显示输入（↑）、输出（↓）、平均速度和已配置的费用。`/tokens` 可展开会话累计用量。`/show` 也用相同的角色标记重放对话。
+启动时显示 hoshi、当前模型和命令入口。输入 `/` 打开命令菜单，`/session` 切换会话。`❯` 是你的输入，`✦ hoshi` 标出助手回复的起点。一次回复结束后，正文下方显示耗时；后端提供用量时，同时显示输入（↑）、输出（↓）、平均速度和本次预估费用。`/tokens` 可展开会话累计用量。`/show` 也用相同的角色标记重放对话。
 
 ## 等待回复
 
@@ -58,7 +65,7 @@ hanashi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
 hanashi model --provider openai
 ```
 
-菜单会列出 Ollama 已下载的模型，并提供 Qwen 4B 和 1.5B 的下载选项。用方向键和 Enter 选择「下载并设为当前模型」或「仅下载」。下载期间显示进度，可用 Ctrl+C 取消。成功选择后才保存当前模型。要在菜单中加入其他 Ollama 标签，可用 `hanashi model --provider openai --model <标签>`。聊天内用 `/model` 打开同一个菜单。
+菜单会自动读取本机 Ollama（localhost:11434）当前已安装的模型，并以「Ollama」标记显示。已下载模型可直接选择，即使当前正在使用 Bedrock 或其他渠道。跨渠道选择 Ollama 模型会创建本机 Ollama 的新会话，并记住连接和所选模型。本机 Ollama 未启动或没有已安装模型时，自动发现不会增加额外选项。当前使用本机 Ollama 时，菜单还提供 Qwen 4B 和 1.5B 的下载选项。用方向键和 Enter 选择「下载并设为当前模型」或「仅下载」。下载期间显示进度，可用 Ctrl+C 取消。成功选择后才保存当前模型。要在菜单中加入其他 Ollama 标签，可用 `hanashi model --provider openai --model <标签>`。聊天内用 `/model` 打开同一个菜单。
 
 已知模型 ID 时，也可以直接进入聊天：
 
@@ -66,7 +73,7 @@ hanashi model --provider openai
 hanashi --provider openai --model qwen2.5:1.5b
 ```
 
-默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。兼容端点目前不支持需要 API Key 的服务。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
+默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。已登记的云端供应商会从进程环境读取 API Key。供应商自动发现、环境变量和协议说明见下文。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
 
 [配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认继续读取 `~/.config/hanashi/config.toml`，状态保存在 `~/.local/state/hanashi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。hoshi 提供 Go 版，当前命令和配置目录使用 hanashi。
 
@@ -88,6 +95,41 @@ hanashi --provider openai --model qwen2.5:1.5b
 
 不带参数时，聊天命令会打开选项菜单或提示输入所需信息。用方向键和 Enter 选择，Esc 退出菜单，Ctrl+C 取消文字输入。查看配置和用量等命令直接显示结果。熟悉命令后可以继续直接输入参数，例如 `/lang en` 或 `/new 项目讨论`。
 
+### 自动识别云端供应商
+
+首次引导和每次打开模型菜单（聊天内 /model，或 hanashi model）都会检查进程环境中的凭据。已配置的供应商会显示名称和模型列表。多个云端列表并行查询，共用 5 秒超时。列表获取失败或为空时显示「列表不可用，建议 ID」，可选择后用 /model <ID> 改为账号实际支持的模型。
+
+| 供应商 | API Key 环境变量 | 自定义 API 基址环境变量 |
+|---|---|---|
+| Anthropic | ANTHROPIC_API_KEY | ANTHROPIC_BASE_URL |
+| OpenAI | OPENAI_API_KEY | OPENAI_BASE_URL |
+| Gemini | GEMINI_API_KEY | GEMINI_BASE_URL |
+| DeepSeek | DEEPSEEK_API_KEY | DEEPSEEK_BASE_URL |
+| OpenRouter | OPENROUTER_API_KEY | OPENROUTER_BASE_URL |
+| Groq | GROQ_API_KEY | GROQ_BASE_URL |
+| Mistral | MISTRAL_API_KEY | MISTRAL_BASE_URL |
+| xAI | XAI_API_KEY | XAI_BASE_URL |
+| Moonshot | MOONSHOT_API_KEY | MOONSHOT_BASE_URL |
+| Together | TOGETHER_API_KEY | TOGETHER_BASE_URL |
+| Fireworks | FIREWORKS_API_KEY | FIREWORKS_BASE_URL |
+| Cerebras | CEREBRAS_API_KEY | CEREBRAS_BASE_URL |
+| NVIDIA | NVIDIA_API_KEY | NVIDIA_BASE_URL |
+| SiliconFlow | SILICONFLOW_API_KEY | SILICONFLOW_BASE_URL |
+| DashScope | DASHSCOPE_API_KEY | DASHSCOPE_BASE_URL |
+| Z.AI | ZAI_API_KEY | ZAI_BASE_URL |
+
+先通过 shell 的 export 或 direnv 将相应变量提供给 hoshi，再打开模型菜单。保存在 ~/.env 的变量需要先由启动环境加载。基址保留服务要求的版本路径，例如 https://api.openai.com/v1；也接受完整 /chat/completions 地址。Moonshot 默认国际站，DashScope 默认中国站，可通过对应基址变量选择其他区域。HTTP 仅允许回环地址。
+
+选择其他渠道的模型后会新建对应端点的会话，保存连接和模型选择。API Key 只用于该供应商登记的完整端点的请求鉴权，保存在进程内存中。重新启动时重新读取环境。多个供应商配置相同完整端点时，仅显示登记顺序中首个有凭据的渠道，上表即优先顺序。为各渠道使用独立端点可分别选择。
+
+Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，支持文本、PNG/JPEG、流式与非流式回复。其余登记渠道使用 OpenAI 兼容接口和 Bearer 鉴权。所有这些渠道在内部统一使用 provider=openai，AWS Bedrock 继续使用已有 AWS 凭据链，Ollama 继续自动发现本机模型。
+
+云端登记渠道在默认输出上限 256000 时，兼容接口省略 max_tokens 以使用服务默认值，Anthropic 使用 4096。用 --max-output-tokens 指定其他值可明确控制上限。兼容云端的 /think off 使用模型默认推理行为并过滤回复中的推理标记，/think on 仍要求模型支持 reasoning_effort=low。Anthropic 显式 /think on 暂未支持，可用 /think auto 或 /think off。各服务的图片能力、推理参数和可用模型由实际账号决定。
+
+识别依据是环境变量名称和登记端点。任意裸 Token、订阅账号 OAuth、AWS 以外的云平台凭据链仍需各自适配。自动发现覆盖凭据存在性与模型目录查询，实际发送时由服务验证授权。
+
+实现参考 Pi 的环境凭据映射、可用模型过滤，以及 Go 项目 Mister Morph 的供应商协议适配。常用源码已保存在 ~/development/pi-mono 和 ~/development/mistermorph，分别可查看 packages/ai/src/env-api-keys.ts、packages/coding-agent/src/core/model-registry.ts，以及 providers/uniai/client.go、internal/agentsettings/llm.go。[Pi 源码](https://github.com/badlogic/pi-mono) · [Mister Morph 源码](https://github.com/quailyquaily/mistermorph)
+
 ### 记住最后的设置
 
 正常启动时会记住显式传入的后端、端点、AWS Region/Profile、推理模式、Token 上限、兼容后端超时和流式输出，以及是否保存图片。`/think off`、`/model` 和 `/lang` 的选择立即保存，不必先发送消息；重新启动会继续使用最后的选择。
@@ -102,7 +144,7 @@ hanashi --provider openai --model qwen2.5:1.5b
 
 ### 模型按需读取工作区文件
 
-OpenAI 兼容后端可在回答需要源码或项目上下文时调用 `read_file`。它只读取当前工作目录内的 UTF-8 普通文本文件；支持 `path`、从 1 开始的 `offset` 和 `limit`。单文件最多 1 MiB、最多返回 500 行和 8 KiB 文本，每轮最多 3 次读取。绝对路径、工作区外路径、`.git`、`.env`、密钥/证书文件会拒绝读取。读取结果会回传给模型继续回答；不会执行命令、写文件或自动扫描仓库。
+OpenAI 兼容后端可在回答需要源码或项目上下文时调用 `read_file`。它只读取当前工作目录内的 UTF-8 普通文本文件；支持 `path`、从 1 开始的 `offset` 和 `limit`。单文件最多 1 MiB、最多返回 500 行和 8 KiB 文本，每轮最多 3 次读取。绝对路径、工作区外路径、`.git`、`.env`、密钥/证书文件会拒绝读取。读取结果会回传给模型继续回答；不会执行命令、写文件或自动扫描仓库。`@` 仍可用于手动附加文件。
 
 ### 用 @ 附上本地文件
 
