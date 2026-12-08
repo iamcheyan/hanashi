@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
-	"github.com/iamcheyan/hanashi/internal/store"
-	"github.com/iamcheyan/hanashi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 type testBackend struct{ requests []chat.Request }

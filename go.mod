@@ -1,4 +1,4 @@
-module github.com/iamcheyan/hanashi
+module github.com/iamcheyan/hoshi
 
 go 1.26.0
 

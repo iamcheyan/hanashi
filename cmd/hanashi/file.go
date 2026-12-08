@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/iamcheyan/hanashi/internal/images"
-	"github.com/iamcheyan/hanashi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/images"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 func (a *app) readFile(name string) (terminal.Part, error) {

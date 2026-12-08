@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'iamcheyan/hanashi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'iamcheyan/hoshi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -34,7 +34,7 @@ jobs:
         env:
           BUMP: ${{ inputs.bump }}
         run: |
-          git ls-remote --refs --tags https://github.com/iamcheyan/hanashi.git 'refs/tags/v*' | LC_ALL=C sort > "$RUNNER_TEMP/release-refs"
+          git ls-remote --refs --tags https://github.com/iamcheyan/hoshi.git 'refs/tags/v*' | LC_ALL=C sort > "$RUNNER_TEMP/release-refs"
           python3 - "$BUMP" "$RUNNER_TEMP/release-refs" <<'PY' >> "$GITHUB_OUTPUT"
           import hashlib
           import pathlib
@@ -56,7 +56,7 @@ jobs:
 
   build:
     needs: prepare
-    if: github.repository == 'iamcheyan/hanashi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'iamcheyan/hoshi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -109,7 +109,7 @@ jobs:
 
   release:
     needs: [prepare, build]
-    if: github.repository == 'iamcheyan/hanashi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'iamcheyan/hoshi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -150,7 +150,7 @@ jobs:
           TAG_SNAPSHOT: ${{ needs.prepare.outputs.tag_snapshot }}
         run: |
           set -euo pipefail
-          repo=iamcheyan/hanashi
+          repo=iamcheyan/hoshi
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$(gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha')" == "$GITHUB_SHA" ]]
           snapshot=$(git ls-remote --refs --tags "https://github.com/$repo.git" 'refs/tags/v*' | LC_ALL=C sort | sha256sum)

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/iamcheyan/hanashi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/store"
 )
 
 // rememberStartup saves only explicit, validated choices, not config defaults

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
 // The wire types preserve Python's field names, nulls and required fields

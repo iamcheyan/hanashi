@@ -43,10 +43,10 @@ func fixtureELF(machine elf.Machine) []byte {
 	return b
 }
 
-const fixtureReleaseURL = "https://api.github.com/repos/iamcheyan/hanashi/releases/latest"
+const fixtureReleaseURL = "https://api.github.com/repos/iamcheyan/hoshi/releases/latest"
 
 func fixtureAssetURL(tag, name string) string {
-	return "https://github.com/iamcheyan/hanashi/releases/download/" + tag + "/" + name
+	return "https://github.com/iamcheyan/hoshi/releases/download/" + tag + "/" + name
 }
 
 type transportFunc func(*http.Request) (*http.Response, error)

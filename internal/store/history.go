@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"golang.org/x/text/cases"
 )
 

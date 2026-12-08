@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
 type modelChoice struct {

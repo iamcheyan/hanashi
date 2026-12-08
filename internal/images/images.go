@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"golang.org/x/image/draw"
 )
 

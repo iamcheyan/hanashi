@@ -14,7 +14,7 @@
 
 ## 安装与升级
 
-从 [GitHub Releases](https://github.com/iamcheyan/hanashi/releases/latest) 下载与你的系统和架构匹配的二进制，以及 `SHA256SUMS`。当前发布 Linux、Windows、macOS 的 amd64 和 arm64 构建。在下载目录中先验证文件，再安装到用户目录，例如：
+从 [GitHub Releases](https://github.com/iamcheyan/hoshi/releases/latest) 下载与你的系统和架构匹配的二进制，以及 `SHA256SUMS`。当前发布 Linux、Windows、macOS 的 amd64 和 arm64 构建。在下载目录中先验证文件，再安装到用户目录，例如：
 
 ```bash
 asset=hanashi-linux-amd64 # 按系统选择 hanashi-{linux,windows,darwin}-{amd64,arm64}[.exe]
@@ -29,7 +29,7 @@ hanashi update
 从源码构建：
 
 ```bash
-git clone -b main https://github.com/iamcheyan/hanashi.git
+git clone -b main https://github.com/iamcheyan/hoshi.git
 cd hanashi
 go test ./...
 go build -o ./dist/hanashi ./cmd/hanashi

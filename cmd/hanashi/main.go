@@ -16,11 +16,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/glamour"
-	"github.com/iamcheyan/hanashi/internal/chat"
-	"github.com/iamcheyan/hanashi/internal/images"
-	"github.com/iamcheyan/hanashi/internal/store"
-	"github.com/iamcheyan/hanashi/internal/terminal"
-	"github.com/iamcheyan/hanashi/internal/update"
+	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/images"
+	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/update"
 	"golang.org/x/term"
 )
 

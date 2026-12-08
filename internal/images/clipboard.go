@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
 const clipboardTimeout = 15 * time.Second

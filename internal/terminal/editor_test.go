@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iamcheyan/hanashi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
 func withKeys(t *testing.T, keys string) (*Editor, *bytes.Buffer) {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/iamcheyan/hanashi/internal/store"
-	"github.com/iamcheyan/hanashi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 func TestFileSnapshotAndDispatch(t *testing.T) {
