@@ -36,7 +36,7 @@ func TestStreamRendersMarkdownWithoutRepeatingFullScreenClear(t *testing.T) {
 	})
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	output := out.String()
-	if strings.Count(output, "✦ Hanashi") != 1 || !strings.Contains(output, "tok/s") {
+	if strings.Count(output, "✦ hoshi") != 1 || !strings.Contains(output, "tok/s") {
 		t.Fatalf("missing assistant heading or usage summary: %q", output)
 	}
 	if !strings.Contains(output, clearPreview) || strings.Contains(output, "```go") || strings.Contains(output, "| --- | --- |") || !strings.Contains(output, "│") {

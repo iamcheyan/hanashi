@@ -32,7 +32,7 @@ func (a *app) commandMenu() bool {
 		a.tr("切换推理模式", "Change thinking mode", "思考モードを変更"),
 		a.tr("查看 Token 用量", "Show token usage", "トークン使用量を表示"),
 		a.tr("查看当前配置", "Show configuration", "現在の設定を表示"),
-		a.tr("退出 Hanashi", "Exit Hanashi", "Hanashi を終了"),
+		a.tr("退出 hoshi", "Exit hoshi", "hoshi を終了"),
 	}
 	for i, name := range names {
 		labels[i] = name + " · " + labels[i]
@@ -152,7 +152,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		return nil, a.confirm(a.tr("清空发送给模型的上下文？", "Clear the context sent to the model?", "モデルに送る文脈を消去しますか？"),
 			a.tr("清空上下文", "Clear context", "文脈を消去"))
 	case "/exit":
-		return nil, a.confirm(a.tr("退出 Hanashi？", "Exit Hanashi?", "Hanashi を終了しますか？"), a.tr("退出", "Exit", "終了"))
+		return nil, a.confirm(a.tr("退出 hoshi？", "Exit hoshi?", "hoshi を終了しますか？"), a.tr("退出", "Exit", "終了"))
 	case "/image":
 		return a.imageOptions()
 	case "/editor":

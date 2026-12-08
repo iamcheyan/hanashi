@@ -1,10 +1,10 @@
-# hanashi · Go 版
+# hoshi · Go 版
 
 面向 Linux / WSL2 的终端模型聊天工具。输入框只显示 `❯`，没有 `You` 标签和底部提示栏。启动时显示当前模型；聊天内用 `/model` 查看，或在脚本中运行 `hanashi --current-model`（不会调用模型）。支持颜色的终端会用灰色显示状态、用量和其他程序提示。回复边生成边渲染成多行 Markdown，超过一屏时预览跟随末尾，完成后在终端滚动记录中保留一份完整成稿。支持标题、列表、表格、引用和代码语法高亮。历史保留原始 Markdown，`/show` 用相同方式渲染。`NO_COLOR=1` 只关颜色，仍保留 Markdown 排版；重定向输出或在 `TERM=dumb` 下运行时，直接流式输出原始 Markdown。
 
 ## 会话界面
 
-启动时显示 Hanashi、当前模型和命令入口。输入 `/` 打开命令菜单，`/session` 切换会话。`❯` 是你的输入，`✦ Hanashi` 标出助手回复的起点。一次回复结束后，正文下方显示耗时；后端提供用量时，同时显示输入（↑）、输出（↓）、平均速度和已配置的费用。`/tokens` 可展开会话累计用量。`/show` 也用相同的角色标记重放对话。
+启动时显示 hoshi、当前模型和命令入口。输入 `/` 打开命令菜单，`/session` 切换会话。`❯` 是你的输入，`✦ hoshi` 标出助手回复的起点。一次回复结束后，正文下方显示耗时；后端提供用量时，同时显示输入（↑）、输出（↓）、平均速度和已配置的费用。`/tokens` 可展开会话累计用量。`/show` 也用相同的角色标记重放对话。
 
 ## 等待回复
 
@@ -52,7 +52,7 @@ hanashi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
 
 如果提示 `AWS profile not found`，可用 `aws configure list-profiles` 核对名称，并用 `--profile <名称>` 明确选择。未明确设置时，若 `AWS_DEFAULT_PROFILE` 和 `AWS_PROFILE` 同时存在，普通 profile 选择沿用 Python 版的优先级，先取 `AWS_DEFAULT_PROFILE`。显式指定的 profile 不存在时会报错，不会回退到其他 profile。
 
-首次打开且尚未设置模型时，Hanashi 会引导选择。如果已经启动本机 Ollama，可在提示中选择 Ollama，也可以随时打开模型菜单：
+首次打开且尚未设置模型时，hoshi 会引导选择。如果已经启动本机 Ollama，可在提示中选择 Ollama，也可以随时打开模型菜单：
 
 ```bash
 hanashi model --provider openai
@@ -68,7 +68,7 @@ hanashi --provider openai --model qwen2.5:1.5b
 
 默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。兼容端点目前不支持需要 API Key 的服务。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
 
-[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认继续读取 `~/.config/hanashi/config.toml`，状态保存在 `~/.local/state/hanashi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。Hanashi 只有 Go 版，命令、配置、会话和更新器统一使用 Hanashi 名称。
+[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认继续读取 `~/.config/hanashi/config.toml`，状态保存在 `~/.local/state/hanashi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。hoshi 提供 Go 版，当前命令和配置目录使用 hanashi。
 
 | 操作 | 命令或按键 |
 |---|---|
@@ -154,7 +154,7 @@ ollama pull qwen3:4b
 ollama list
 ```
 
-只想在 Ollama 中试用，可以直接运行 `ollama run qwen3:4b-instruct`。在包含此修复的 Hanashi（hx90 上为 `v0.0.15-dev`）中，从本机默认 Ollama 端点启动：
+只想在 Ollama 中试用，可以直接运行 `ollama run qwen3:4b-instruct`。在包含此修复的 hoshi（hx90 上为 `v0.0.15-dev`）中，从本机默认 Ollama 端点启动：
 
 ```bash
 hanashi --provider openai --model qwen3:4b --thinking off

@@ -373,7 +373,7 @@ func (a *app) welcome() {
 	}
 	width, _ := a.replySize()
 	fmt.Fprintln(a.out)
-	a.accent("✦ Hanashi  " + strings.Repeat("─", max(0, min(width-12, 34))))
+	a.accent("✦ hoshi  " + strings.Repeat("─", max(0, min(width-12, 34))))
 	a.showModel()
 	a.line(a.tr("/ 帮助与命令   ·   /session 会话", "/ Commands   ·   /session Sessions", "/ コマンド   ·   /session 会話"))
 	fmt.Fprintln(a.out)
@@ -507,7 +507,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
-		a.accent("✦ Hanashi")
+		a.accent("✦ hoshi")
 		a.line(fmt.Sprintf(a.tr("预计输入约 %d Token", "Estimated input: about %d tokens", "入力推定：約 %d トークン"), estimated))
 		if dropped > 0 {
 			a.line(fmt.Sprintf(a.tr("上下文已略去 %d 轮", "%d earlier turns omitted", "以前の %d ターンを省略"), dropped))
@@ -903,7 +903,7 @@ func (a *app) command(msg string) bool {
 				a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
 			}
 			if a.replySize != nil {
-				a.accent("✦ Hanashi")
+				a.accent("✦ hoshi")
 			}
 			a.renderReply(t.Assistant)
 		}
