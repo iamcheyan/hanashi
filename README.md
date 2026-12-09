@@ -62,6 +62,8 @@ hoshi update
 
 确保 `~/.local/bin` 在 `PATH` 中。`update` 在 Linux、macOS 和 Windows 的 amd64/arm64 上仅于主动运行时联网，从本仓库最新正式 Release 选择当前平台架构，校验 SHA-256 与 ELF、Mach-O 或 PE 格式后替换当前 Go 可执行文件。Windows 会在当前进程退出后由隐藏 helper 完成替换。不要用它更新 Python 版或包管理器托管的文件；首次迁移时请先安装上述 Go 二进制。
 
+交互会话中也可输入 `/update`：先检查当前平台和最新稳定版，发现新版本后询问是否下载安装；当前已是最新时只显示版本信息，不会修改文件。不支持自更新的平台会直接提示，不会尝试下载。
+
 从源码构建：
 
 ```bash
@@ -112,6 +114,12 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 发送 / 换行 / 中断 | Enter / Esc 后按 Enter / Ctrl+C |
 | 查看或切换模型 | `/model`（↑↓ + Enter 选择）、`/model <ID 或别名>` |
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
+| 省 Token 模式 | `/eco`、`/eco on`、`/eco off`（也可用 `--eco` / `--eco=false`） |
+| 回答详略风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`（也可用 `--style`） |
+| 开关只读工作区工具 | `/tools`、`/tools on`、`/tools off`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
+| 语义索引（RAG） | `/index`、`/index build`、`/index status`、`/index clear`（需在 `[index]` 配置 embedding） |
+| 联网搜索 | 跟随 `/eco`；配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
+| 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
 | 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hoshi --check-clipboard` |
 | 删除指定待发图片或文本块 | 对占位符用 Backspace 或 Delete |
 | 多行或长文本粘贴 | 终端普通粘贴；超过 10 行或 1000 字符会折叠 |
@@ -161,7 +169,7 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 ### 记住最后的设置
 
-正常启动时会记住显式传入的后端、端点、AWS Region/Profile、推理模式、Token 上限、兼容后端超时和流式输出，以及是否保存图片。`/think off`、`/model` 和 `/lang` 的选择立即保存，不必先发送消息；重新启动会继续使用最后的选择。
+正常启动时会记住显式传入的后端、端点、AWS Region/Profile、推理模式、Token 上限、兼容后端超时和流式输出、工具开关、省 Token 模式、回答风格，以及是否保存图片。`/think off`、`/model` 和 `/lang` 的选择立即保存，不必先发送消息；重新启动会继续使用最后的选择。
 
 优先级是 **本次命令行参数 → 上次保存的选择 → TOML 配置 → 默认值**。模型按后端/端点分别记忆；语言与其他运行偏好在本机共享。图片缩放、系统提示词、价格等配置仍直接保存在 TOML 中，不复制聊天内容或 AWS 凭证。
 
@@ -169,11 +177,93 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
-只在发送时才请求模型。默认不发送系统提示词，不重发历史图片，不自动总结、自动重试或后台检查更新。OpenAI 兼容模型可按需调用唯一的 `read_file` 工具读取当前工作区文本文件。输入预算按完整轮次裁剪，模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
+只在发送时才请求模型。关闭工具时不发送额外系统提示词，不重发历史图片，不自动总结、自动重试或后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/tools off` 或 `--no-tools` 切换为纯聊天模式。输入预算按完整轮次裁剪，模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
 
-### 模型按需读取工作区文件
+### 省 Token 模式（`/eco`）
 
-OpenAI 兼容后端可在回答需要源码或项目上下文时调用 `read_file`。它只读取当前工作目录内的 UTF-8 普通文本文件；支持 `path`、从 1 开始的 `offset` 和 `limit`。单文件最多 1 MiB、最多返回 500 行和 8 KiB 文本，每轮最多 3 次读取。绝对路径、工作区外路径、`.git`、`.env`、密钥/证书文件会拒绝读取。读取结果会回传给模型继续回答；不会执行命令、写文件或自动扫描仓库。`@` 仍可用于手动附加文件。
+`/eco on` 会同时从历史、上下文、工具、图片和输出五个方向收紧用量，适合按 Token 计费的在线模型；`/eco off` 或 `--eco=false` 恢复普通预算。开启后底栏显示 `• eco`。
+
+- 历史只发送最近 4 轮，输入预算软上限 12000 Token。
+- 跳过自动注入的 `AGENTS.md`，顶层目录列表从 32 项降到 16 项。
+- 工具返回量收紧：`read` 默认 80 行 / 4 KiB，`grep` 默认 20 条，搜索和列目录上限同步降低。
+- 每轮最多 4 次工具轮次 / 8 次调用，达到上限后让模型基于已有内容收尾。
+- 图片最长边压到 1024 px、编码后不超过 500 KiB。
+- 输出上限压到 1024 Token；未单独指定风格时默认按简洁风格回答。
+
+前缀在会话内保持稳定，仍可继续利用服务端的 Prompt Cache 折扣。显式设置的 `max_input_tokens`、`max_output_tokens` 和图片上限不会被提高，只会在此基础上收紧。
+
+### 回答详略风格（`/style`）
+
+`/style` 支持 `brief`、`normal` 和 `detailed` 三档，默认 `normal` 不注入任何额外风格词。选择会立即保存：
+
+- `brief`：短英文指令要求先给结论、只保留必要细节、答完即止，禁止开场白、重复和结束语；未显式设置输出上限时，兜底限制为 768 Token。对 4B 小模型比“请回答简单一点”这类抽象措辞更有效。
+- `detailed`：要求展开推理、关键细节、边界条件和具体示例；涉及代码时给出准确的文件与行号。
+- 回复语言始终跟随用户提问，不会因为指令是英文而改成英文回答。
+
+推理过程已由 `/think` 单独控制；`/style` 只影响最终回答的详略。
+
+### 语义索引（RAG，可选）
+
+默认关闭。只要填写了 `endpoint` 和 `model`，索引就会自动启用；`enabled = false` 可显式关闭。启用后，**`/eco` 是唯一运行时开关**：`/eco on` 完全禁用 RAG（不加载索引、不调用 embedding、不把 `semantic_search` 暴露给模型），`/eco off` 恢复 RAG。这样省 Token 模式不会因为索引和检索悄悄增加输入和费用。`/tools off` 同样会关闭该工具，因为 RAG 通过工具调用接入。
+
+严格说，RAG 不是省 Token 技术：embedding 调用很小，但检索出的代码片段会进入上下文。它的价值是用相近或更多 Token 找到更相关的代码。因此 hoshi 不把 RAG 结果自动塞进每轮请求，而是做成按需工具：模型先 `semantic_search` 定位，再用 `read` 精读。精确符号、定义和调用关系仍优先用 `grep` / `find`；语义索引只补“知道大概逻辑但不知道关键词”的场景。
+
+```toml
+[index]
+# endpoint 和 model 同时填写时自动启用；enabled = false 可显式关闭。
+endpoint = "http://localhost:11434/v1/embeddings"
+model = "nomic-embed-text"
+# api_key_env = "OPENAI_API_KEY"  # 需要鉴权的云端 embedding 填这里
+top_k = 6                         # 每次最多返回的片段数
+max_chars = 6000                  # 检索结果总字符预算
+max_files = 2000                  # 最多索引的文件数
+max_file_bytes = 262144           # 单文件上限，超过则跳过
+```
+
+本地 Ollama 示例：先 `ollama pull nomic-embed-text`，再用上面的配置。索引文件保存在状态目录的 `index/rag-*.gob`，权限 `0600`，按工作区、embedding 端点和模型分开。首次 `semantic_search` 或 `/index build` 会懒构建索引；之后按文件大小和修改时间增量更新。索引遵守 `.gitignore`，跳过 `.git`、密钥/证书、`.env`、二进制文件、超大文件和符号链接。
+
+`/index` 查看状态，`/index build` 主动构建/刷新，`/index clear` 删除当前工作区索引。切换 `/eco on` 后 RAG 立即停用，但磁盘上的索引保留；关掉 eco 后继续可用。
+
+隐私与成本：开启后，被索引的代码文本会发送到你配置的 embedding 端点。使用本机 Ollama 时不出本机；使用云端时按该服务计费。当前实现按行切块，没有 AST、LSP 或跨仓库语义图，因此不应期待它替代 grep 或符号索引。
+
+### 联网搜索（可选）
+
+和 RAG 一样跟随 `/eco`：`/eco on` 时完全禁用联网搜索（不暴露 `web_search`、不发请求），`/eco off` 时如果配置了搜索供应商就默认提供给智能体。`/tools off` 也会关闭它，因为搜索通过工具调用接入。
+
+支持三种供应商：
+
+| 供应商 | 免费额度/条件 | 说明 |
+|---|---|---|
+| [Tavily](https://www.tavily.com/pricing) | 每月 1000 credits，无需信用卡 | AI 优化搜索，返回标题、URL 和内容片段；设置 `TAVILY_API_KEY` 后自动启用 |
+| [Brave Search](https://brave.com/search/api/) | 每月 $5 免费额度，约 1000 次请求 | 自有索引，响应快；设置 `BRAVE_API_KEY` 后自动启用 |
+| [SearXNG](https://docs.searxng.org/dev/search_api.html) | 自建免费 | 需要自己的实例并开启 `format=json`；公共实例通常关闭 JSON，不建议依赖 |
+
+[Google Custom Search JSON API](https://developers.google.com/custom-search/v1/overview) 已对新增用户关闭，并将在 2027-01-01 停止服务；DuckDuckGo HTML 没有正式 API，实测会触发反爬验证，因此没有作为默认方案。
+
+```toml
+[search]
+provider = "tavily"       # brave / tavily / searxng
+endpoint = "https://api.tavily.com/search"
+api_key_env = "TAVILY_API_KEY"
+max_results = 5
+timeout = "20s"           # 5s–2m
+# enabled = false         # 可选；显式关闭
+```
+
+也可以完全不写 `[search]`：检测到 `TAVILY_API_KEY` 或 `BRAVE_API_KEY` 时会自动使用对应供应商。自建 SearXNG 必须显式填写 `provider = "searxng"` 和 `endpoint`。
+
+`web_search` 只返回标题、URL 和短片段，不自动抓取网页正文；模型可以据 URL 继续向你确认或再结合本地文件。查询会发送到所选供应商，注意隐私和额度。当前 Pi 的 coding-agent 没有内置的通用客户端搜索工具，它主要映射 Claude Code 的 `WebSearch` / `WebFetch` 工具名，或通过 MCP/扩展接入；这里的实现是 hoshi 自己的纯 Go 适配层。
+
+### 模型按需只读本地文件（Pi 同款精简工具集）
+
+OpenAI 兼容、Anthropic 与 AWS Bedrock 后端默认可在需要代码或文档上下文时按需调用四个纯 Go 只读工具：
+
+- `ls`：按字母顺序列出目录项（目录带 `/` 后缀），默认最多 150 项。
+- `find`：按 glob 模式查找文件（尊重 `.gitignore`），默认最多 100 项。
+- `grep`：按正则或字面量搜索 UTF-8 文本文件（尊重 `.gitignore`、单行截断 240 字符），默认最多 50 条匹配。
+- `read`：按 1-based `offset` 与 `limit` 流式读取 UTF-8 文本片段，默认最多 200 行 / 12 KiB。若模型把目录传给 `read`，会返回该目录的受限列表并提示优先使用 `ls`，不再直接报错。
+
+所有工具只读，默认允许用绝对路径或 `~/` 访问其他本地目录（例如 `~/development/pi-mono`），方便跨仓库查资料；相对路径仍以当前工作目录为基准。仍会屏蔽 `.git`、`.ssh`、`.aws`、`.gnupg`、`.kube`、`secrets`、`.env`（`.env.example` 除外）及密钥/证书文件，拒绝 `/proc`、`/sys`、`/dev`，并拒绝工作区内相对路径通过符号链接逃逸。用 `[chat] read_outside = false` 或 `--no-read-outside` 可恢复为仅限当前工作区。不会执行命令或修改任何文件。达到单轮工具预算时会自动让模型基于已读取的内容收尾作答。纯聊天时可用 `/tools off` 或 `--no-tools` 关闭工具以获得零工具开销。`@` 仍可用于手动附加文件。
 
 ### 用 @ 附上本地文件
 
