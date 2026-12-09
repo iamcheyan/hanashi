@@ -229,3 +229,135 @@ func TestLoadKeepsExistingLegacyDirectories(t *testing.T) {
 		t.Fatalf("legacy config model = %q", settings.Model)
 	}
 }
+
+func TestIndexConfigAndValidation(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, `
+[index]
+enabled = true
+endpoint = "https://example.com/v1/embeddings"
+model = "text-embedding-3-small"
+api_key_env = "TEST_EMBEDDING_KEY"
+top_k = 3
+max_chars = 4000
+max_files = 50
+max_file_bytes = 131072
+`)
+	got, err := Load(Options{ConfigPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Index.Enabled || got.Index.Endpoint != "https://example.com/v1/embeddings" || got.Index.Model != "text-embedding-3-small" ||
+		got.Index.APIKeyEnv != "TEST_EMBEDDING_KEY" || got.Index.TopK != 3 || got.Index.MaxChars != 4000 ||
+		got.Index.MaxFiles != 50 || got.Index.MaxFileBytes != 131072 {
+		t.Fatalf("index settings: %+v", got.Index)
+	}
+
+	writeTestFile(t, path, "")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Index.Enabled || got.Index.Endpoint != "" || got.Index.Model != "" || got.Index.TopK != 6 ||
+		got.Index.MaxChars != 6000 || got.Index.MaxFiles != 2000 || got.Index.MaxFileBytes != 262144 {
+		t.Fatalf("index defaults: %+v", got.Index)
+	}
+
+	writeTestFile(t, path, "[index]\nendpoint = 'https://example.com/v1/embeddings'\nmodel = 'm'")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || !got.Index.Enabled {
+		t.Fatalf("endpoint and model should enable index: %+v, %v", got.Index, err)
+	}
+	writeTestFile(t, path, "[index]\nenabled = false\nendpoint = 'https://example.com/v1/embeddings'\nmodel = 'm'")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || got.Index.Enabled {
+		t.Fatalf("explicit enabled=false was ignored: %+v, %v", got.Index, err)
+	}
+
+	for _, text := range []string{
+		"[index]\nenabled = true",
+		"[index]\nenabled = true\nendpoint = 'https://example.com/v1/chat/completions'\nmodel = 'm'",
+		"[index]\nenabled = true\nendpoint = 'http://example.com/v1/embeddings'\nmodel = 'm'",
+		"[index]\nenabled = true\nendpoint = 'https://example.com/v1/embeddings'\nmodel = 'm'\napi_key_env = 'not valid'",
+		"[index]\ntop_k = 0",
+		"[index]\nmax_chars = 500",
+		"[index]\nmax_files = 0",
+		"[index]\nmax_file_bytes = 1000",
+	} {
+		writeTestFile(t, path, text)
+		if _, err := Load(Options{ConfigPath: path}); err == nil {
+			t.Fatalf("accepted invalid index config %q", text)
+		}
+	}
+}
+
+func TestReadOutsideDefaultAndOverride(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "")
+	got, err := Load(Options{ConfigPath: path})
+	if err != nil || !got.ReadOutside {
+		t.Fatalf("read_outside default: %+v, %v", got.ReadOutside, err)
+	}
+	got, err = Load(Options{ConfigPath: path, NoReadOutside: true})
+	if err != nil || got.ReadOutside {
+		t.Fatalf("--no-read-outside was ignored: %+v, %v", got.ReadOutside, err)
+	}
+	writeTestFile(t, path, "[chat]\nread_outside = false")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || got.ReadOutside {
+		t.Fatalf("chat.read_outside=false was ignored: %+v, %v", got.ReadOutside, err)
+	}
+}
+
+func TestSearchConfigDefaultsAndValidation(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("TAVILY_API_KEY", "")
+	t.Setenv("BRAVE_API_KEY", "")
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "")
+	got, err := Load(Options{ConfigPath: path})
+	if err != nil || got.Search.Enabled || got.Search.Provider != "" || got.Search.MaxResults != 5 || got.Search.Timeout != 20*time.Second {
+		t.Fatalf("search defaults: %+v, %v", got.Search, err)
+	}
+
+	writeTestFile(t, path, "[search]\nprovider = 'tavily'")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || !got.Search.Enabled || got.Search.Endpoint != "https://api.tavily.com/search" ||
+		got.Search.APIKeyEnv != "TAVILY_API_KEY" || got.Search.MaxResults != 5 {
+		t.Fatalf("tavily defaults: %+v, %v", got.Search, err)
+	}
+
+	writeTestFile(t, path, "[search]\nprovider = 'searxng'\nendpoint = 'https://search.example.com/search'\nmax_results = 3\ntimeout = '30s'")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || !got.Search.Enabled || got.Search.Provider != "searxng" || got.Search.Endpoint != "https://search.example.com/search" ||
+		got.Search.MaxResults != 3 || got.Search.Timeout != 30*time.Second {
+		t.Fatalf("searxng config: %+v, %v", got.Search, err)
+	}
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	writeTestFile(t, path, "")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || !got.Search.Enabled || got.Search.Provider != "tavily" {
+		t.Fatalf("env auto-detect: %+v, %v", got.Search, err)
+	}
+	t.Setenv("TAVILY_API_KEY", "")
+
+	for _, text := range []string{
+		"[search]\nenabled = true",
+		"[search]\nprovider = 'google'",
+		"[search]\nprovider = 'tavily'\ntimeout = '2s'",
+		"[search]\nprovider = 'tavily'\nmax_results = 0",
+		"[search]\nprovider = 'tavily'\nendpoint = 'https://user@example.com/search'",
+		"[search]\nprovider = 'searxng'",
+	} {
+		writeTestFile(t, path, text)
+		if _, err := Load(Options{ConfigPath: path}); err == nil {
+			t.Fatalf("accepted invalid search config %q", text)
+		}
+	}
+}

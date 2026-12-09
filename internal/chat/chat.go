@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Image is a prepared inline attachment. Only Data and Format go on the wire.
@@ -60,12 +61,19 @@ type ToolCall struct {
 	ID, Name, Arguments string
 }
 
+type ToolOutput struct {
+	Text   string
+	Images []Image
+}
+
 type ToolHandler func(context.Context, ToolCall) (string, error)
+type ToolRichHandler func(context.Context, ToolCall) (ToolOutput, error)
 
 type ToolTurn struct {
-	Text    string
-	Calls   []ToolCall
-	Results map[string]string
+	Text         string
+	Calls        []ToolCall
+	Results      map[string]string
+	ResultImages map[string][]Image
 }
 
 type Request struct {
@@ -75,10 +83,18 @@ type Request struct {
 	Tools               []ToolDefinition
 	ToolChoice          string
 	ToolHandler         ToolHandler
+	ToolRichHandler     ToolRichHandler
 	OnToolCall          func(ToolCall)
+	OnToolResult        func(ToolCall, time.Duration, ToolOutput, error)
 	ToolTurns           []ToolTurn
+	MaxToolRounds       int
+	MaxToolCalls        int
 	MaxOutput           int
 	Thinking            Thinking
+}
+
+func (r Request) hasToolHandler() bool {
+	return r.ToolHandler != nil || r.ToolRichHandler != nil
 }
 
 // Result retains text and any valid usage even if the request fails.
@@ -228,6 +244,92 @@ func stripThinkingText(raw string) string {
 		return strings.TrimSpace(text)
 	}
 	return strings.TrimSpace(text)
+}
+
+// thinkStripper filters <think>...</think> blocks on the fly during streaming
+// so normal text reaches the terminal on the very first token while split
+// reasoning tags are never leaked.
+type thinkStripper struct {
+	onText      func(string)
+	buf         string
+	inThink     bool
+	emittedText bool
+}
+
+func newThinkStripper(onText func(string)) *thinkStripper {
+	return &thinkStripper{onText: onText}
+}
+
+func (s *thinkStripper) emit(text string) {
+	if text == "" || s.onText == nil {
+		return
+	}
+	if !s.emittedText {
+		text = strings.TrimLeft(text, " \t\r\n")
+		if text == "" {
+			return
+		}
+		s.emittedText = true
+	}
+	s.onText(text)
+}
+
+func (s *thinkStripper) Write(chunk string) {
+	if chunk == "" || s.onText == nil {
+		return
+	}
+	s.buf += chunk
+	for len(s.buf) > 0 {
+		if s.inThink {
+			if idx := strings.Index(s.buf, "</think>"); idx >= 0 {
+				s.buf = s.buf[idx+len("</think>"):]
+				s.inThink = false
+				continue
+			}
+			// Keep only the longest suffix that could be a prefix of "</think>".
+			keep := partialTagSuffix(s.buf, "</think>")
+			s.buf = s.buf[len(s.buf)-keep:]
+			return
+		}
+		if !s.emittedText {
+			s.buf = strings.TrimLeft(s.buf, " \t\r\n")
+			if s.buf == "" {
+				return
+			}
+		}
+		if idx := strings.Index(s.buf, "<think>"); idx >= 0 {
+			s.emit(s.buf[:idx])
+			s.buf = s.buf[idx+len("<think>"):]
+			s.inThink = true
+			continue
+		}
+		keep := partialTagSuffix(s.buf, "<think>")
+		safe := len(s.buf) - keep
+		if safe > 0 {
+			s.emit(s.buf[:safe])
+			s.buf = s.buf[safe:]
+		}
+		return
+	}
+}
+
+func (s *thinkStripper) Flush() {
+	if s.inThink || s.buf == "" {
+		s.buf = ""
+		return
+	}
+	s.emit(s.buf)
+	s.buf = ""
+}
+
+func partialTagSuffix(s, tag string) int {
+	maxLen := min(len(s), len(tag)-1)
+	for n := maxLen; n > 0; n-- {
+		if strings.HasSuffix(s, tag[:n]) {
+			return n
+		}
+	}
+	return 0
 }
 
 func (r *reply) result(ctx context.Context, stop string, err error) Result {

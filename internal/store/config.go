@@ -20,21 +20,40 @@ import (
 
 // Options holds command-line overrides. Empty strings and zero limits are unset.
 type Options struct {
-	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language string
-	MaxInput, MaxOutput                                              int
-	NoHistory, NoSaveImages                                          bool
-	Thinking, ResponseTimeout                                        string
-	SaveImages, Stream                                               *bool
+	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language, Style string
+	MaxInput, MaxOutput                                                     int
+	NoHistory, NoSaveImages, NoTools, NoReadOutside                         bool
+	Thinking, ResponseTimeout                                               string
+	SaveImages, Stream, Tools, Eco                                          *bool
 }
 
 type Settings struct {
-	Provider, Endpoint, Region, Profile, Model, Language, System, StateDir, ConversationDir string
-	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                  int
-	Stream, History, SaveImages                                                             bool
-	ProviderConfigured                                                                      bool
-	Models                                                                                  map[string]ModelInfo
-	Thinking                                                                                chat.Thinking
-	ResponseTimeout                                                                         time.Duration
+	Provider, Endpoint, Region, Profile, Model, Language, Style, System, StateDir, ConversationDir string
+	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
+	Stream, History, SaveImages, Tools, Eco, ReadOutside                                           bool
+	ProviderConfigured                                                                             bool
+	Models                                                                                         map[string]ModelInfo
+	Thinking                                                                                       chat.Thinking
+	ResponseTimeout                                                                                time.Duration
+	Index                                                                                          IndexSettings
+	Search                                                                                         SearchSettings
+}
+
+// SearchSettings configures optional web search. It is used only while
+// token-saver mode is off and never stores credentials.
+type SearchSettings struct {
+	Enabled                       bool
+	Provider, Endpoint, APIKeyEnv string
+	MaxResults                    int
+	Timeout                       time.Duration
+}
+
+// IndexSettings configures the optional local semantic index. It is used only
+// while token-saver mode is off and never stores credentials.
+type IndexSettings struct {
+	Enabled                                bool
+	Endpoint, Model, APIKeyEnv             string
+	TopK, MaxChars, MaxFiles, MaxFileBytes int
 }
 
 type ModelInfo struct {
@@ -50,6 +69,7 @@ var (
 	aliasRE     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 	regionRE    = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$`)
 	authorityRE = regexp.MustCompile(`^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]+)?$`)
+	envNameRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 func validModel(id string) bool {
@@ -57,6 +77,14 @@ func validModel(id string) bool {
 }
 
 func validLanguage(code string) bool { return code == "zh" || code == "en" || code == "ja" }
+
+func validStyle(mode string) bool {
+	return mode == "normal" || mode == "brief" || mode == "detailed"
+}
+
+func validSearchProvider(provider string) bool {
+	return provider == "brave" || provider == "tavily" || provider == "searxng"
+}
 
 func (s Settings) ResolveModel(choice string) (string, error) {
 	if m, ok := s.Models[choice]; ok {
@@ -78,7 +106,19 @@ func (s Settings) ModelInfo(id string) ModelInfo {
 }
 
 func canonicalEndpoint(value string) (string, error) {
-	bad := errors.New("endpoint must be a full /chat/completions URL without credentials, query, or fragment; HTTP is allowed only on loopback")
+	return canonicalServiceURL(value, "/chat/completions", "endpoint must be a full /chat/completions URL without credentials, query, or fragment; HTTP is allowed only on loopback")
+}
+
+func canonicalEmbeddingEndpoint(value string) (string, error) {
+	return canonicalServiceURL(value, "/embeddings", "index.endpoint must be a full /embeddings URL without credentials, query, or fragment; HTTP is allowed only on loopback")
+}
+
+func canonicalSearchEndpoint(value string) (string, error) {
+	return canonicalServiceURL(value, "", "search.endpoint must be a full URL without credentials, query, or fragment; HTTP is allowed only on loopback")
+}
+
+func canonicalServiceURL(value, suffix, message string) (string, error) {
+	bad := errors.New(message)
 	for _, c := range value {
 		if c < '!' || c > '~' || strings.ContainsRune(`\?#`, c) {
 			return "", bad
@@ -91,7 +131,7 @@ func canonicalEndpoint(value string) (string, error) {
 	// Preserve the raw path (including escape spelling), as Python does when hashing the namespace.
 	_, rest, ok := strings.Cut(value, "://")
 	i := strings.IndexByte(rest, '/')
-	if !ok || i < 0 || !strings.HasSuffix(rest[i:], "/chat/completions") {
+	if !ok || i < 0 || !strings.HasSuffix(rest[i:], suffix) {
 		return "", bad
 	}
 	host := strings.ToLower(u.Hostname())
@@ -306,13 +346,15 @@ func prefer[T comparable](override T, configured any) any {
 func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	var r configReader
 	var s Settings
-	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "models", "ui")
+	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui")
 	table := func(name string, keys ...string) map[string]any {
 		return r.table(fallback(raw, name, map[string]any{}), "["+name+"]", keys...)
 	}
 	aws := table("aws", "region", "profile", "model_id")
 	openai := table("openai", "endpoint", "model_id", "stream", "response_timeout")
-	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking")
+	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style")
+	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
+	search := table("search", "enabled", "provider", "endpoint", "api_key_env", "max_results", "timeout")
 	s.Thinking = chat.Thinking(r.text(prefer(o.Thinking, fallback(conversation, "thinking", "off")), "chat.thinking", true))
 	if !s.Thinking.Valid() {
 		r.reject("chat.thinking", "expected auto, on, or off")
@@ -416,8 +458,120 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	s.MaxInput = r.integer(prefer(int64(o.MaxInput), fallback(conversation, "max_input_tokens", int64(4000000))), 64, 4000000, "max_input_tokens")
 	s.MaxOutput = r.integer(prefer(int64(o.MaxOutput), fallback(conversation, "max_output_tokens", int64(256000))), 1, 256000, "max_output_tokens")
 	s.System = r.text(fallback(conversation, "system_prompt", ""), "system_prompt", false)
+	s.Tools = r.boolean(fallback(conversation, "tools", true), "chat.tools")
+	if o.Tools != nil {
+		s.Tools = *o.Tools
+	}
+	if o.NoTools {
+		s.Tools = false
+	}
+	s.ReadOutside = r.boolean(fallback(conversation, "read_outside", true), "chat.read_outside")
+	if o.NoReadOutside {
+		s.ReadOutside = false
+	}
+	s.Eco = r.boolean(fallback(conversation, "eco", false), "chat.eco")
+	if o.Eco != nil {
+		s.Eco = *o.Eco
+	}
+	s.Style = r.text(prefer(o.Style, fallback(conversation, "style", "normal")), "chat.style", true)
+	if !validStyle(s.Style) {
+		r.reject("chat.style", "expected brief, normal, or detailed")
+	}
 	s.MaxEdge = r.integer(fallback(images, "max_edge", int64(1568)), 64, 8000, "images.max_edge")
 	s.MaxBytes = r.integer(fallback(images, "max_bytes", int64(1500000)), 1024, 3750000, "images.max_bytes")
+	if rawEndpoint := r.text(fallback(index, "endpoint", ""), "index.endpoint", false); rawEndpoint != "" {
+		s.Index.Endpoint, err = canonicalEmbeddingEndpoint(rawEndpoint)
+		if err != nil {
+			r.reject("index.endpoint", err.Error())
+		}
+	}
+	s.Index.Model = r.text(fallback(index, "model", ""), "index.model", false)
+	if s.Index.Model != "" && !validModel(s.Index.Model) {
+		r.reject("index.model", "invalid embedding model name")
+	}
+	// Configuring both endpoint and model enables the index unless disabled
+	// explicitly. Only /eco controls it at runtime.
+	_, enabledSet := index["enabled"]
+	enabledByDefault := !enabledSet && s.Index.Endpoint != "" && s.Index.Model != ""
+	s.Index.Enabled = r.boolean(fallback(index, "enabled", enabledByDefault), "index.enabled")
+	if s.Index.Enabled && s.Index.Endpoint == "" {
+		r.reject("index.endpoint", "required when index is enabled")
+	}
+	if s.Index.Enabled && s.Index.Model == "" {
+		r.reject("index.model", "required when index is enabled")
+	}
+	s.Index.APIKeyEnv = r.text(fallback(index, "api_key_env", ""), "index.api_key_env", false)
+	if s.Index.APIKeyEnv != "" && !envNameRE.MatchString(s.Index.APIKeyEnv) {
+		r.reject("index.api_key_env", "expected an environment variable name")
+	}
+	s.Index.TopK = r.integer(fallback(index, "top_k", int64(6)), 1, 20, "index.top_k")
+	s.Index.MaxChars = r.integer(fallback(index, "max_chars", int64(6000)), 1000, 40000, "index.max_chars")
+	s.Index.MaxFiles = r.integer(fallback(index, "max_files", int64(2000)), 1, 20000, "index.max_files")
+	s.Index.MaxFileBytes = r.integer(fallback(index, "max_file_bytes", int64(262144)), 1024, 16777216, "index.max_file_bytes")
+	s.Search.Provider = strings.ToLower(strings.TrimSpace(r.text(fallback(search, "provider", ""), "search.provider", false)))
+	if s.Search.Provider == "" {
+		if os.Getenv("TAVILY_API_KEY") != "" {
+			s.Search.Provider = "tavily"
+		} else if os.Getenv("BRAVE_API_KEY") != "" {
+			s.Search.Provider = "brave"
+		}
+	}
+	rawSearchEndpoint := r.text(fallback(search, "endpoint", ""), "search.endpoint", false)
+	searchEndpointSet := rawSearchEndpoint != ""
+	if searchEndpointSet {
+		s.Search.Endpoint, err = canonicalSearchEndpoint(rawSearchEndpoint)
+		if err != nil {
+			r.reject("search.endpoint", err.Error())
+		}
+	}
+	if s.Search.Provider == "" && searchEndpointSet {
+		s.Search.Provider = "searxng"
+	}
+	if s.Search.Provider != "" && !validSearchProvider(s.Search.Provider) {
+		r.reject("search.provider", "expected brave, tavily, or searxng")
+	}
+	_, searchEnabledSet := search["enabled"]
+	searchEnabledByDefault := !searchEnabledSet && (s.Search.Provider != "" || searchEndpointSet)
+	s.Search.Enabled = r.boolean(fallback(search, "enabled", searchEnabledByDefault), "search.enabled")
+	if s.Search.Enabled && s.Search.Provider == "" {
+		r.reject("search.provider", "required when search is enabled")
+	}
+	switch s.Search.Provider {
+	case "brave":
+		if !searchEndpointSet {
+			s.Search.Endpoint = "https://api.search.brave.com/res/v1/web/search"
+		}
+		if s.Search.APIKeyEnv == "" {
+			s.Search.APIKeyEnv = "BRAVE_API_KEY"
+		}
+	case "tavily":
+		if !searchEndpointSet {
+			s.Search.Endpoint = "https://api.tavily.com/search"
+		}
+		if s.Search.APIKeyEnv == "" {
+			s.Search.APIKeyEnv = "TAVILY_API_KEY"
+		}
+	case "searxng":
+		if s.Search.Enabled && !searchEndpointSet {
+			r.reject("search.endpoint", "required for searxng")
+		}
+	}
+	if s.Search.Endpoint != "" {
+		s.Search.Endpoint, err = canonicalSearchEndpoint(s.Search.Endpoint)
+		if err != nil {
+			r.reject("search.endpoint", err.Error())
+		}
+	}
+	s.Search.APIKeyEnv = r.text(fallback(search, "api_key_env", s.Search.APIKeyEnv), "search.api_key_env", false)
+	if s.Search.APIKeyEnv != "" && !envNameRE.MatchString(s.Search.APIKeyEnv) {
+		r.reject("search.api_key_env", "expected an environment variable name")
+	}
+	s.Search.MaxResults = r.integer(fallback(search, "max_results", int64(5)), 1, 20, "search.max_results")
+	searchTimeout := r.text(fallback(search, "timeout", "20s"), "search.timeout", true)
+	s.Search.Timeout, err = time.ParseDuration(searchTimeout)
+	if err != nil || s.Search.Timeout < 5*time.Second || s.Search.Timeout > 2*time.Minute {
+		r.reject("search.timeout", "expected a duration from 5s to 2m")
+	}
 	s.History = r.boolean(fallback(history, "enabled", true), "history.enabled") && !o.NoHistory
 	s.SaveImages = r.boolean(fallback(history, "save_images", false), "history.save_images")
 	if o.SaveImages != nil {
