@@ -1,6 +1,6 @@
 # hoshi · Go 版
 
-面向 Linux / WSL2 的终端模型聊天工具。输入框只显示 `❯`，没有 `You` 标签和底部提示栏。启动时显示当前模型；聊天内用 `/model` 查看，或在脚本中运行 `hanashi --current-model`（不会调用模型）。支持颜色的终端会用灰色显示状态、用量和其他程序提示。回复边生成边渲染成多行 Markdown，超过一屏时预览跟随末尾，完成后在终端滚动记录中保留一份完整成稿。支持标题、列表、表格、引用和代码语法高亮。历史保留原始 Markdown，`/show` 用相同方式渲染。`NO_COLOR=1` 只关颜色，仍保留 Markdown 排版；重定向输出或在 `TERM=dumb` 下运行时，直接流式输出原始 Markdown。
+面向 Linux / WSL2 的终端模型聊天工具。输入框只显示 `❯`，没有 `You` 标签和底部提示栏。启动时显示当前模型；聊天内用 `/model` 查看，或在脚本中运行 `hoshi --current-model`（不会调用模型）。支持颜色的终端会用灰色显示状态、用量和其他程序提示。回复边生成边渲染成多行 Markdown，超过一屏时预览跟随末尾，完成后在终端滚动记录中保留一份完整成稿。支持标题、列表、表格、引用和代码语法高亮。历史保留原始 Markdown，`/show` 用相同方式渲染。`NO_COLOR=1` 只关颜色，仍保留 Markdown 排版；重定向输出或在 `TERM=dumb` 下运行时，直接流式输出原始 Markdown。
 
 输入框下方第一行显示当前目录与 Git 分支。第二行左侧显示会话用量，CH 是最近一次请求的缓存命中率，右侧显示当前渠道和模型。上下文以“占比/窗口”显示，未知值显示为 ?。自定义模型可以在对应的 TOML 模型表中填写 context_window = 524288，数值应取服务实际启用的窗口。
 
@@ -24,11 +24,11 @@
 从 [GitHub Releases](https://github.com/iamcheyan/hoshi/releases/latest) 下载与你的系统和架构匹配的二进制，以及 `SHA256SUMS`。当前发布 Linux、Windows、macOS 的 amd64 和 arm64 构建。在下载目录中先验证文件，再安装到用户目录，例如：
 
 ```bash
-asset=hanashi-linux-amd64 # 按系统选择 hanashi-{linux,windows,darwin}-{amd64,arm64}[.exe]
+asset=hoshi-linux-amd64 # 按系统选择 hoshi-{linux,windows,darwin}-{amd64,arm64}[.exe]
 awk -v f="$asset" '$2 == f { print }' SHA256SUMS | sha256sum --check - &&
-  install -D -m 755 "$asset" "$HOME/.local/bin/hanashi"
-hanashi --version
-hanashi update
+  install -D -m 755 "$asset" "$HOME/.local/bin/hoshi"
+hoshi --version
+hoshi update
 ```
 
 确保 `~/.local/bin` 在 `PATH` 中。`update` 在 Linux、macOS 和 Windows 的 amd64/arm64 上仅于主动运行时联网，从本仓库最新正式 Release 选择当前平台架构，校验 SHA-256 与 ELF、Mach-O 或 PE 格式后替换当前 Go 可执行文件。Windows 会在当前进程退出后由隐藏 helper 完成替换。不要用它更新 Python 版或包管理器托管的文件；首次迁移时请先安装上述 Go 二进制。
@@ -37,16 +37,16 @@ hanashi update
 
 ```bash
 git clone -b main https://github.com/iamcheyan/hoshi.git
-cd hanashi
+cd hoshi
 go test ./...
-go build -o ./dist/hanashi ./cmd/hanashi
+go build -o ./dist/hoshi ./cmd/hoshi
 ```
 
 ## 使用
 
 脚本中可使用 --prompt（简写 -p）发送单条消息并退出，也可使用 --stdin - 从标准输入读取完整消息。标准输入为管道时会自动进入单次模式，同时提供 --prompt 和 --stdin - 时会用换行拼接。非交互模式要求已配置模型，不会打开交互式模型菜单，输入上限为 16 MiB，请求失败时返回非零状态码。
 
-示例：hanashi --provider openai --model qwen2.5:1.5b --prompt "解释这段日志"。也可用 cat source.go | hanashi --provider openai --model qwen2.5:1.5b --stdin - 将文件作为消息发送。
+示例：hoshi --provider openai --model qwen2.5:1.5b --prompt "解释这段日志"。也可用 cat source.go | hoshi --provider openai --model qwen2.5:1.5b --stdin - 将文件作为消息发送。
 
 交互会话的首条成功消息会自动成为会话标题，手动命名的会话不会被覆盖。发送前显示输入 Token 估算及因预算限制省略的历史轮数。请求失败或被中断后，完整文字和图片附件会保留在输入草稿中，可编辑后重试。输入 /editor 可用 VISUAL（优先）或 EDITOR 编写长消息，编辑内容会载入输入框，确认后再按 Enter 发送。
 
@@ -54,7 +54,7 @@ Bedrock 仍是默认后端。已有 AWS 配置时，例如：
 
 ```bash
 aws sso login --profile work-sso
-hanashi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
+hoshi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
 ```
 
 如果提示 `AWS profile not found`，可用 `aws configure list-profiles` 核对名称，并用 `--profile <名称>` 明确选择。未明确设置时，若 `AWS_DEFAULT_PROFILE` 和 `AWS_PROFILE` 同时存在，普通 profile 选择沿用 Python 版的优先级，先取 `AWS_DEFAULT_PROFILE`。显式指定的 profile 不存在时会报错，不会回退到其他 profile。
@@ -62,20 +62,20 @@ hanashi --profile work-sso --region us-east-1 --model amazon.nova-lite-v1:0
 首次打开且尚未设置模型时，hoshi 会引导选择。如果已经启动本机 Ollama，可在提示中选择 Ollama，也可以随时打开模型菜单：
 
 ```bash
-hanashi model --provider openai
+hoshi model --provider openai
 ```
 
-菜单会自动读取本机 Ollama（localhost:11434）当前已安装的模型，并以「Ollama」标记显示。已下载模型可直接选择，即使当前正在使用 Bedrock 或其他渠道。跨渠道选择 Ollama 模型会创建本机 Ollama 的新会话，并记住连接和所选模型。本机 Ollama 未启动或没有已安装模型时，自动发现不会增加额外选项。当前使用本机 Ollama 时，菜单还提供 Qwen 4B 和 1.5B 的下载选项。用方向键和 Enter 选择「下载并设为当前模型」或「仅下载」。下载期间显示进度，可用 Ctrl+C 取消。成功选择后才保存当前模型。要在菜单中加入其他 Ollama 标签，可用 `hanashi model --provider openai --model <标签>`。聊天内用 `/model` 打开同一个菜单。
+菜单会自动读取本机 Ollama（localhost:11434）当前已安装的模型，并以「Ollama」标记显示。已下载模型可直接选择，即使当前正在使用 Bedrock 或其他渠道。跨渠道选择 Ollama 模型会创建本机 Ollama 的新会话，并记住连接和所选模型。本机 Ollama 未启动或没有已安装模型时，自动发现不会增加额外选项。当前使用本机 Ollama 时，菜单还提供 Qwen 4B 和 1.5B 的下载选项。用方向键和 Enter 选择「下载并设为当前模型」或「仅下载」。下载期间显示进度，可用 Ctrl+C 取消。成功选择后才保存当前模型。要在菜单中加入其他 Ollama 标签，可用 `hoshi model --provider openai --model <标签>`。聊天内用 `/model` 打开同一个菜单。
 
 已知模型 ID 时，也可以直接进入聊天：
 
 ```bash
-hanashi --provider openai --model qwen2.5:1.5b
+hoshi --provider openai --model qwen2.5:1.5b
 ```
 
 默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。已登记的云端供应商会从进程环境读取 API Key。供应商自动发现、环境变量和协议说明见下文。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
 
-[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认继续读取 `~/.config/hanashi/config.toml`，状态保存在 `~/.local/state/hanashi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。hoshi 提供 Go 版，当前命令和配置目录使用 hanashi。
+[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认继续读取 `~/.config/hanashi/config.toml`，状态保存在 `~/.local/state/hanashi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。hoshi 当前命令名为 `hoshi`，配置和状态目录暂沿用旧路径以兼容已有数据。
 
 | 操作 | 命令或按键 |
 |---|---|
@@ -83,7 +83,7 @@ hanashi --provider openai --model qwen2.5:1.5b
 | 发送 / 换行 / 中断 | Enter / Esc 后按 Enter / Ctrl+C |
 | 查看或切换模型 | `/model`（↑↓ + Enter 选择）、`/model <ID 或别名>` |
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
-| 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hanashi --check-clipboard` |
+| 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hoshi --check-clipboard` |
 | 删除指定待发图片或文本块 | 对占位符用 Backspace 或 Delete |
 | 多行或长文本粘贴 | 终端普通粘贴；超过 10 行或 1000 字符会折叠 |
 | 展开粘贴文本继续编辑 | 光标放在文本块前或后，按 Ctrl+X 再 Ctrl+E |
@@ -97,7 +97,7 @@ hanashi --provider openai --model qwen2.5:1.5b
 
 ### 自动识别云端供应商
 
-首次引导和每次打开模型菜单（聊天内 /model，或 hanashi model）都会检查进程环境中的凭据。已配置的供应商会显示名称和模型列表。多个云端列表并行查询，共用 5 秒超时。列表获取失败或为空时显示「列表不可用，建议 ID」，可选择后用 /model <ID> 改为账号实际支持的模型。
+首次引导和每次打开模型菜单（聊天内 /model，或 hoshi model）都会检查进程环境中的凭据。已配置的供应商会显示名称和模型列表。多个云端列表并行查询，共用 5 秒超时。列表获取失败或为空时显示「列表不可用，建议 ID」，可选择后用 /model <ID> 改为账号实际支持的模型。
 
 | 供应商 | API Key 环境变量 | 自定义 API 基址环境变量 |
 |---|---|---|
@@ -169,14 +169,14 @@ Qwen3-VL 等本地模型可能需要较长时间加载权重或编码图片。�
 例如，在 Ollama 已运行并下载模型后：
 
 ```bash
-hanashi --provider openai --model qwen3-vl:4b --response-timeout 10m
+hoshi --provider openai --model qwen3-vl:4b --response-timeout 10m
 ```
 
 也可在配置文件 `[openai]` 下设置 `response_timeout = "10m"`（支持 1 秒至 1 小时）；`/config` 会显示有效值。命令行参数优先。若仍超时，检查 Ollama 服务是否仍在加载或推理，以及内存、显存是否足够；先试一张较小的图片，或在服务支持时用 `/think off` 降低推理耗时。当前开发环境没有运行真实 Qwen3-VL，慢响应路径使用本地 HTTP 模拟服务验证。
 
 ### 模型推理开关
 
-`/think on` 请求开启扩展推理，`/think off` 请求关闭，`/think auto` 恢复模型默认行为。默认值现在是 **off**，首次启动和没有 `[chat] thinking` 配置时不会主动请求思考。切换立即影响后续请求并保存到本地偏好，重启后继续使用；不改写 TOML 配置文件。`/think` 或 `/config` 可查看当前模式。启动时用 `hanashi --thinking off`，或在配置的 `[chat]` 中设置 `thinking = "off"` 来固定启动模式；命令行参数优先。
+`/think on` 请求开启扩展推理，`/think off` 请求关闭，`/think auto` 恢复模型默认行为。默认值现在是 **off**，首次启动和没有 `[chat] thinking` 配置时不会主动请求思考。切换立即影响后续请求并保存到本地偏好，重启后继续使用；不改写 TOML 配置文件。`/think` 或 `/config` 可查看当前模式。启动时用 `hoshi --thinking off`，或在配置的 `[chat]` 中设置 `thinking = "off"` 来固定启动模式；命令行参数优先。
 
 - **AWS Bedrock**：支持识别出的 Claude 推理模型，包括 `jp.anthropic.claude-haiku-5-5`。旧版手动推理模型使用 1024 Token 的思考预算，开启时 `--max-output-tokens` 必须大于 1024，例如 2048。不能关闭推理的模型或未识别的模型 ID 会报提示，可用 `auto` 恢复兼容模式。
 - **Ollama / OpenAI 兼容端点**：分别发送 `reasoning_effort: "low"` 或 `"none"`。端点和模型必须支持相应值；例如 Ollama 的 GPT-OSS 会把 `none` 当作低推理而不是完全关闭。端点拒绝参数时，请用 `auto`，程序不会自动重发请求。
@@ -203,18 +203,18 @@ ollama list
 只想在 Ollama 中试用，可以直接运行 `ollama run qwen3:4b-instruct`。在包含此修复的 hoshi（hx90 上为 `v0.0.15-dev`）中，从本机默认 Ollama 端点启动：
 
 ```bash
-hanashi --provider openai --model qwen3:4b --thinking off
+hoshi --provider openai --model qwen3:4b --thinking off
 ```
 
 - `/think off` 将 `qwen3:4b`、`qwen3:4b-thinking` 和 `qwen3:4b-thinking-2507-q4_K_M` 的后续请求发给 `qwen3:4b-instruct`，正文随生成流式显示。缺少 Instruct 权重时会提示下载。
-- `/think on` 或 `/think auto` 恢复使用原选模型。`/config` 和 `hanashi --current-model` 可查看实际请求使用的模型。
-- 只下载了 Instruct，或仍使用 GitHub Release `v0.0.14` 时，可直接运行 `hanashi --provider openai --model qwen3:4b-instruct --thinking auto`。旧版没有自动切换能力。
+- `/think on` 或 `/think auto` 恢复使用原选模型。`/config` 和 `hoshi --current-model` 可查看实际请求使用的模型。
+- 只下载了 Instruct，或仍使用 GitHub Release `v0.0.14` 时，可直接运行 `hoshi --provider openai --model qwen3:4b-instruct --thinking auto`。旧版没有自动切换能力。
 
 hx90 实测提问「你是谁？只用一句话回答」，模型已加载时约 **0.13 秒显示首字、1.91 秒答完**。首次加载模型会增加等待时间。
 
 ## 发布
 
-推送 `main` 会运行 Go 测试、构建 Linux、Windows、macOS 的 `amd64` / `arm64`，并自动创建一个新的稳定 patch 版本。这样安装的二进制可以直接运行 `hanashi update` 获取。需要提高版本号的 minor 或 major 时，在 GitHub Actions 手动运行 **Go build and release**，选择 `main` 和对应的 bump 类型，或用：
+推送 `main` 会运行 Go 测试、构建 Linux、Windows、macOS 的 `amd64` / `arm64`，并自动创建一个新的稳定 patch 版本。这样安装的二进制可以直接运行 `hoshi update` 获取。需要提高版本号的 minor 或 major 时，在 GitHub Actions 手动运行 **Go build and release**，选择 `main` 和对应的 bump 类型，或用：
 
 ```bash
 gh workflow run go-release.yml --ref main -f bump=patch

@@ -32,7 +32,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Usage: hanashi update")
+			fmt.Fprintln(stderr, "Usage: hoshi update")
 			return 2
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -51,7 +51,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	var showVersion, clipboard, current bool
 	var saveImages, stream bool
 	var prompt, stdinFlag string
-	flags := flag.NewFlagSet("hanashi", flag.ContinueOnError)
+	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opt.ConfigPath, "config", "", "TOML config file")
 	flags.StringVar(&opt.Provider, "provider", "", "bedrock or openai")
@@ -75,7 +75,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&current, "current-model", false, "print the effective model and exit")
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: hanashi [options] [--prompt TEXT] [--stdin -] | hanashi model [options] | hanashi update")
+		fmt.Fprintln(stderr, "Usage: hoshi [options] [--prompt TEXT] [--stdin -] | hoshi model [options] | hoshi update")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -97,7 +97,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return 2
 	}
 	if showVersion {
-		fmt.Fprintln(out, "hanashi", version)
+		fmt.Fprintln(out, "hoshi", version)
 		return 0
 	}
 	cfg, err := store.Load(opt)
@@ -134,7 +134,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		stdinFlag = "-"
 	}
 	if !current && !interactive && prompt == "" && stdinFlag == "" {
-		fmt.Fprintln(stderr, "hanashi requires an interactive terminal or --prompt/--stdin")
+		fmt.Fprintln(stderr, "hoshi requires an interactive terminal or --prompt/--stdin")
 		return 1
 	}
 	editor := terminal.New(in, out)
@@ -985,7 +985,7 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		p := "hanashi-" + a.session.ID[:min(len(a.session.ID), 12)] + ".md"
+		p := "hoshi-" + a.session.ID[:min(len(a.session.ID), 12)] + ".md"
 		if len(args) == 1 {
 			p = expandPath(args[0])
 		}

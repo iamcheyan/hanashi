@@ -58,7 +58,7 @@ func TestUpdate(t *testing.T) {
 	if machine == elf.EM_NONE {
 		t.Skip("updater supports amd64 and arm64")
 	}
-	name := "hanashi-linux-" + runtime.GOARCH
+	name := "hoshi-linux-" + runtime.GOARCH
 	for _, tc := range []struct {
 		name, current, tag    string
 		draft, prerelease     bool
@@ -138,7 +138,7 @@ func TestUpdate(t *testing.T) {
 			if err := os.Chmod(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join(dir, "hanashi")
+			path := filepath.Join(dir, "hoshi")
 			if err := os.WriteFile(path, []byte("old"), 0750); err != nil {
 				t.Fatal(err)
 			}
@@ -213,6 +213,18 @@ func TestUpdate(t *testing.T) {
 			entriesAfter, err := os.ReadDir(filepath.Dir(path))
 			if err != nil || len(entriesAfter) != len(entriesBefore) {
 				t.Errorf("left staging files: %v (%v)", entriesAfter, err)
+			}
+		})
+	}
+}
+
+func TestFindPlatformAssetPrefersHoshiAndAcceptsLegacyRelease(t *testing.T) {
+	for _, name := range []string{"hoshi-linux-amd64", "hanashi-linux-amd64"} {
+		t.Run(name, func(t *testing.T) {
+			r := release{Tag: "v1.2.3", Assets: []asset{{Name: name, URL: fixtureAssetURL("v1.2.3", name), Size: minBinarySize}}}
+			got, err := r.findPlatformAsset("linux", "amd64", "")
+			if err != nil || got.Name != name {
+				t.Fatalf("findPlatformAsset() = %q, %v", got.Name, err)
 			}
 		})
 	}

@@ -244,7 +244,7 @@ func (a *app) editMessage(initial string) {
 		a.problem(errors.New("invalid VISUAL or EDITOR command"))
 		return
 	}
-	file, err := os.CreateTemp("", "hanashi-message-*.txt")
+	file, err := os.CreateTemp("", "hoshi-message-*.txt")
 	if err != nil {
 		a.problem(err)
 		return

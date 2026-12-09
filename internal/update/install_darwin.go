@@ -61,7 +61,7 @@ func runDarwin(ctx context.Context, current string, out io.Writer, client *http.
 		status(out, "Already up to date (%s; latest stable: %s).\n", current, rel.Tag)
 		return nil
 	}
-	binary, err := rel.findAsset("hanashi-darwin-"+runtime.GOARCH, minBinarySize, maxBinarySize)
+	binary, err := rel.findPlatformAsset("darwin", runtime.GOARCH, "")
 	if err != nil {
 		return err
 	}

@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: hanashi-go-publish
+  group: hoshi-go-publish
   queue: max
   cancel-in-progress: false
 
@@ -92,17 +92,17 @@ jobs:
             go vet ./...
           fi
           mkdir dist
-          asset="hanashi-${TARGET_OS}-${TARGET_ARCH}${TARGET_EXT}"
+          asset="hoshi-${TARGET_OS}-${TARGET_ARCH}${TARGET_EXT}"
           GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" go build -mod=readonly -trimpath \
-            -ldflags="-s -w -X main.version=$VERSION" -o "dist/$asset" ./cmd/hanashi
+            -ldflags="-s -w -X main.version=$VERSION" -o "dist/$asset" ./cmd/hoshi
           size=$(stat -c %s "dist/$asset")
           test "$size" -ge 4096 && test "$size" -le $((128 * 1024 * 1024))
           if [[ "$TARGET_OS/$TARGET_ARCH" == linux/amd64 ]]; then
-            test "$(dist/$asset --version)" = "hanashi $VERSION"
+            test "$(dist/$asset --version)" = "hoshi $VERSION"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: hanashi-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
+          name: hoshi-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           overwrite: true
@@ -117,7 +117,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: hanashi-*-${{ github.sha }}
+          pattern: hoshi-*-${{ github.sha }}
           path: dist
           merge-multiple: true
       - name: Verify and create checksums
@@ -126,21 +126,27 @@ jobs:
         run: |
           set -euo pipefail
           expected=(
-            hanashi-linux-amd64
-            hanashi-linux-arm64
-            hanashi-windows-amd64.exe
-            hanashi-windows-arm64.exe
-            hanashi-darwin-amd64
-            hanashi-darwin-arm64
+            hoshi-linux-amd64
+            hoshi-linux-arm64
+            hoshi-windows-amd64.exe
+            hoshi-windows-arm64.exe
+            hoshi-darwin-amd64
+            hoshi-darwin-arm64
           )
           for asset in "${expected[@]}"; do
             test -f "$asset"
             size=$(stat -c %s "$asset")
             test "$size" -ge 4096 && test "$size" -le $((128 * 1024 * 1024))
           done
-          test "$(find . -maxdepth 1 -type f -name 'hanashi-*' | wc -l)" -eq "${#expected[@]}"
-          chmod 755 hanashi-linux-amd64 hanashi-linux-arm64
-          sha256sum "${expected[@]}" > SHA256SUMS
+          test "$(find . -maxdepth 1 -type f -name 'hoshi-*' | wc -l)" -eq "${#expected[@]}"
+          chmod 755 hoshi-linux-amd64 hoshi-linux-arm64
+          legacy=()
+          for asset in "${expected[@]}"; do
+            alias="${asset/hoshi-/hanashi-}"
+            cp "$asset" "$alias"
+            legacy+=("$alias")
+          done
+          sha256sum "${expected[@]}" "${legacy[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Reserve exact-SHA tag and publish as latest
         shell: bash
@@ -159,6 +165,9 @@ jobs:
           test "$created" = "$GITHUB_SHA"
           gh release create "$VERSION" --repo "$repo" --verify-tag --target "$GITHUB_SHA" --latest \
             --title "$VERSION" --notes "Linux, Windows, and macOS amd64/arm64 builds from commit $GITHUB_SHA." \
+            dist/hoshi-linux-amd64 dist/hoshi-linux-arm64 \
+            dist/hoshi-windows-amd64.exe dist/hoshi-windows-arm64.exe \
+            dist/hoshi-darwin-amd64 dist/hoshi-darwin-arm64 \
             dist/hanashi-linux-amd64 dist/hanashi-linux-arm64 \
             dist/hanashi-windows-amd64.exe dist/hanashi-windows-arm64.exe \
             dist/hanashi-darwin-amd64 dist/hanashi-darwin-arm64 dist/SHA256SUMS

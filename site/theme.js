@@ -1,7 +1,7 @@
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
 let preferredTheme;
 try {
-  preferredTheme = localStorage.getItem('hanashi-theme');
+  preferredTheme = localStorage.getItem('hoshi-theme') || localStorage.getItem('hanashi-theme');
 } catch {}
 
 function applyTheme() {
@@ -19,7 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelector('#theme').addEventListener('click', () => {
     preferredTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     try {
-      localStorage.setItem('hanashi-theme', preferredTheme);
+      localStorage.setItem('hoshi-theme', preferredTheme);
     } catch {}
     applyTheme();
   });

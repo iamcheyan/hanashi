@@ -131,7 +131,7 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		if err != nil {
 			a.problem(err)
 			if b, ok := a.backend.(*chat.OpenAI); ok && b.LocalOllama() {
-				a.line(a.tr("启动 Ollama 后再运行 hanashi model。", "Start Ollama, then run hanashi model.", "Ollama を起動してから hanashi model を実行してください。"))
+				a.line(a.tr("启动 Ollama 后再运行 hoshi model。", "Start Ollama, then run hoshi model.", "Ollama を起動してから hoshi model を実行してください。"))
 			}
 			return "", false
 		}

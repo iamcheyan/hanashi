@@ -167,6 +167,16 @@ func (r release) findAsset(name string, min, max int64) (asset, error) {
 	return *match, nil
 }
 
+func (r release) findPlatformAsset(platform, arch, ext string) (asset, error) {
+	name := "hoshi-" + platform + "-" + arch + ext
+	for _, a := range r.Assets {
+		if a.Name == name {
+			return r.findAsset(name, minBinarySize, maxBinarySize)
+		}
+	}
+	return r.findAsset("hanashi-"+platform+"-"+arch+ext, minBinarySize, maxBinarySize)
+}
+
 func validSHA256(s string) bool {
 	if len(s) != sha256.Size*2 {
 		return false

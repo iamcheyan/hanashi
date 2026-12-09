@@ -58,7 +58,7 @@ func runWindows(ctx context.Context, current string, out io.Writer, client *http
 		status(out, "Already up to date (%s; latest stable: %s).\n", current, rel.Tag)
 		return nil
 	}
-	binary, err := rel.findAsset("hanashi-windows-"+runtime.GOARCH+".exe", minBinarySize, maxBinarySize)
+	binary, err := rel.findPlatformAsset("windows", runtime.GOARCH, ".exe")
 	if err != nil {
 		return err
 	}

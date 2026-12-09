@@ -1,4 +1,4 @@
-// Package update installs verified binaries from the latest stable hanashi release.
+// Package update installs verified binaries from the latest stable hoshi release.
 package update
 
 import (

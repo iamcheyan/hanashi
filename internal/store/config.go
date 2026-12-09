@@ -399,7 +399,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if v := prefer(o.Profile, aws["profile"]); v != nil {
 		s.Profile = r.text(v, "aws.profile", true)
 	}
-	// Keep the default budgets at the supported ceiling so Hanashi does not
+	// Keep the default budgets at the supported ceiling so Hoshi does not
 	// impose an artificial input or output cap when the user leaves them unset.
 	s.MaxInput = r.integer(prefer(int64(o.MaxInput), fallback(conversation, "max_input_tokens", int64(4000000))), 64, 4000000, "max_input_tokens")
 	s.MaxOutput = r.integer(prefer(int64(o.MaxOutput), fallback(conversation, "max_output_tokens", int64(256000))), 1, 256000, "max_output_tokens")

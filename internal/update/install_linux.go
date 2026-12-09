@@ -51,7 +51,7 @@ func run(ctx context.Context, current string, out io.Writer, client *http.Client
 		status(out, "Already up to date (%s; latest stable: %s).\n", current, rel.Tag)
 		return nil
 	}
-	binary, err := rel.findAsset("hanashi-linux-"+runtime.GOARCH, minBinarySize, maxBinarySize)
+	binary, err := rel.findPlatformAsset("linux", runtime.GOARCH, "")
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func run(ctx context.Context, current string, out io.Writer, client *http.Client
 	if err := install(ctx, path, running, binary, want, client); err != nil {
 		return fmt.Errorf("install %s: %w", rel.Tag, err)
 	}
-	status(out, "Updated hanashi from %s to %s.\n", current, rel.Tag)
+	status(out, "Updated hoshi from %s to %s.\n", current, rel.Tag)
 	return nil
 }
 
@@ -128,7 +128,7 @@ func install(ctx context.Context, path string, running os.FileInfo, binary asset
 		return err
 	}
 
-	stage := ".hanashi-update-" + rand.Text()
+	stage := ".hoshi-update-" + rand.Text()
 	f, err := root.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return err
