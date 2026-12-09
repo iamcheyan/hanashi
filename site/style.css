@@ -91,3 +91,9 @@ header { padding-block:1rem; }
 @media(max-width:740px) { .folio { grid-template-columns:minmax(0,1fr); gap:1.25rem; } .sky { height:132px; } .mast h1 { margin:.4rem 0; } }
 @media(max-width:520px) { .sky label { flex-direction:column; gap:0; justify-content:center; text-align:center; left:0; width:32%; } .sky label:nth-of-type(2) { left:31%; top:16%; } .sky label:nth-of-type(3) { left:61%; } header { padding:.65rem 0; } }
 @media(prefers-reduced-motion:reduce) { .sky label b { transition:none; } }
+
+.benchmark { min-width: 0; overflow-x: auto; margin-block: 1.5rem; }
+.benchmark table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.benchmark caption { text-align: left; padding-bottom: .75rem; }
+.benchmark th, .benchmark td { padding: .65rem .8rem; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.benchmark th:first-child { text-align: left; padding-left: 0; }

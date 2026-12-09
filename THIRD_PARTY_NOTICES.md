@@ -2,6 +2,8 @@
 
 The Bedrock usage display and cost calculation follow Pi at commit 902cd683f234766a8c5e47266b5036de06d4898b.
 
+The terminal Markdown block layout also follows Pi at the same revision.
+
 MIT License
 
 Copyright (c) 2026 Earendil Inc.

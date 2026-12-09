@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -20,14 +18,6 @@ const (
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
-func newReplyRenderer(width int) (*glamour.TermRenderer, error) {
-	style := styles.DarkStyleConfig
-	for _, prefix := range []*string{&style.H2.Prefix, &style.H3.Prefix, &style.H4.Prefix, &style.H5.Prefix, &style.H6.Prefix} {
-		*prefix = ""
-	}
-	return glamour.NewTermRenderer(glamour.WithStyles(style), glamour.WithWordWrap(max(1, min(width-1, 100))))
-}
 
 // Reparse the accumulated Markdown so newly completed tables and fences can
 // change how earlier text looks. Only a screenful is repainted; the final

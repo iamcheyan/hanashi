@@ -140,13 +140,7 @@ jobs:
           done
           test "$(find . -maxdepth 1 -type f -name 'hoshi-*' | wc -l)" -eq "${#expected[@]}"
           chmod 755 hoshi-linux-amd64 hoshi-linux-arm64
-          legacy=()
-          for asset in "${expected[@]}"; do
-            alias="${asset/hoshi-/hanashi-}"
-            cp "$asset" "$alias"
-            legacy+=("$alias")
-          done
-          sha256sum "${expected[@]}" "${legacy[@]}" > SHA256SUMS
+          sha256sum "${expected[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Reserve exact-SHA tag and publish as latest
         shell: bash
@@ -167,7 +161,4 @@ jobs:
             --title "$VERSION" --notes "Linux, Windows, and macOS amd64/arm64 builds from commit $GITHUB_SHA." \
             dist/hoshi-linux-amd64 dist/hoshi-linux-arm64 \
             dist/hoshi-windows-amd64.exe dist/hoshi-windows-arm64.exe \
-            dist/hoshi-darwin-amd64 dist/hoshi-darwin-arm64 \
-            dist/hanashi-linux-amd64 dist/hanashi-linux-arm64 \
-            dist/hanashi-windows-amd64.exe dist/hanashi-windows-arm64.exe \
-            dist/hanashi-darwin-amd64 dist/hanashi-darwin-arm64 dist/SHA256SUMS
+            dist/hoshi-darwin-amd64 dist/hoshi-darwin-arm64 dist/SHA256SUMS

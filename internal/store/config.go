@@ -1,4 +1,4 @@
-// Package store manages local settings and conversations in the legacy hanashi layout.
+// Package store manages local settings and conversations with fallback to the legacy layout.
 package store
 
 import (
@@ -128,7 +128,17 @@ func xdgDir(key, fallback string) (string, error) {
 		}
 		base = filepath.Join(home, fallback)
 	}
-	return filepath.Join(base, "hanashi"), nil
+	return filepath.Join(base, "hoshi"), nil
+}
+
+// preferExisting keeps an existing legacy location in use without moving data.
+func preferExisting(current, legacy string) string {
+	if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(legacy); !errors.Is(err, os.ErrNotExist) {
+			return legacy
+		}
+	}
+	return current
 }
 
 func readConfig(path string) (map[string]any, error) {
@@ -157,7 +167,7 @@ func Load(o Options) (Settings, error) {
 		if err != nil {
 			return s, err
 		}
-		path = filepath.Join(dir, "config.toml")
+		path = preferExisting(filepath.Join(dir, "config.toml"), filepath.Join(filepath.Dir(dir), "hanashi", "config.toml"))
 	} else if path == "~" || strings.HasPrefix(path, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -419,6 +429,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	s.StateDir = preferExisting(s.StateDir, filepath.Join(filepath.Dir(s.StateDir), "hanashi"))
 	s.setConversationDir()
 	return s, nil
 }
@@ -438,6 +449,8 @@ func (s *Settings) setConversationDir() {
 	s.ConversationDir = s.StateDir
 	if s.Provider == "openai" {
 		scope := sha256.Sum256([]byte(s.Endpoint))
-		s.ConversationDir += fmt.Sprintf("-openai-%x", scope[:12])
+		suffix := fmt.Sprintf("-openai-%x", scope[:12])
+		root := filepath.Dir(s.StateDir)
+		s.ConversationDir = preferExisting(filepath.Join(root, "hoshi"+suffix), filepath.Join(root, "hanashi"+suffix))
 	}
 }

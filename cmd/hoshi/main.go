@@ -15,8 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
 	"github.com/iamcheyan/hoshi/internal/store"
@@ -223,7 +221,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			return width, height
 		}
 		width, _ := a.replySize()
-		a.markdown, _ = newReplyRenderer(width)
+		a.markdown = newReplyRenderer(width)
 	}
 	a.editor.ReadFile = a.readFile
 	a.editor.ImageLabel = func(img chat.Image) string {
@@ -272,7 +270,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		defer a.editor.ReleaseBottom()
 		a.editor.PaintBottom()
 	}
-	a.welcome()
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
 		if errors.Is(e, io.EOF) {
@@ -302,7 +299,7 @@ type app struct {
 	out            io.Writer
 	editor         *terminal.Editor
 	draft          []terminal.Part
-	markdown       *glamour.TermRenderer
+	markdown       *replyMarkdown
 	replySize      func() (int, int)
 	color          bool
 	requestFailed  bool
@@ -391,50 +388,6 @@ func (a *app) accent(text string) {
 	}
 }
 
-func (a *app) welcome() {
-	if a.replySize == nil {
-		a.line("✦ hoshi · /help · /model")
-		a.showModel()
-		return
-	}
-	width, _ := a.replySize()
-	art := []string{"       ✦", "    ╱  │  ╲", "✦ ── ✦ ── ✦", "    ╲  │  ╱", "       ✦"}
-	model := a.effectiveModel()
-	right := []string{
-		a.tr("欢迎使用 hoshi", "Welcome to hoshi", "hoshi へようこそ"),
-		a.tr("轻量终端 harness · 选好上下文，直接问模型。", "A light terminal harness · choose context, ask directly.", "軽量ターミナル harness · 文脈を選んで、モデルに直接聞く。"),
-		"https://hoshi.iamcheyan.com",
-		fmt.Sprintf(a.tr("版本 %s · 模型：%s", "Version %s · Model: %s", "バージョン %s · モデル：%s"), version, model),
-		a.tr("/help 命令 · /session 会话", "/help commands · /session conversations", "/help コマンド · /session 会話"),
-	}
-	fmt.Fprintln(a.out)
-	leftWidth := 17
-	if width < 68 {
-		for _, line := range art {
-			if a.color {
-				fmt.Fprintf(a.out, "\x1b[1;35m%s\x1b[0m\n", line)
-			} else {
-				fmt.Fprintln(a.out, line)
-			}
-		}
-		for _, line := range right {
-			a.line(ansi.Truncate(line, width-2, "…"))
-		}
-	} else {
-		for i, line := range right {
-			line = ansi.Truncate(line, width-leftWidth-2, "…")
-			padding := max(1, leftWidth-ansi.StringWidth(art[i])+2)
-			if a.color {
-				fmt.Fprintf(a.out, "\x1b[1;35m%s\x1b[0m%s%s\n", art[i], strings.Repeat(" ", padding), line)
-			} else {
-				fmt.Fprintf(a.out, "%s%s%s\n", art[i], strings.Repeat(" ", padding), line)
-			}
-		}
-	}
-	a.accent(strings.Repeat("─", min(width, 54)))
-	fmt.Fprintln(a.out)
-}
-
 func (a *app) problem(e error) {
 	if e != nil {
 		a.line(a.tr("错误：", "Error: ", "エラー：") + e.Error())
@@ -468,13 +421,11 @@ func (a *app) showThinking() {
 func (a *app) formatReply(s string) string {
 	s = clean(s)
 	if a.markdown != nil {
-		if rendered, err := a.markdown.Render(s); err == nil {
-			rendered = safeMarkdownOutput(rendered)
-			if !a.color {
-				rendered = sgr.ReplaceAllString(rendered, "")
-			}
-			return rendered
+		width := a.markdown.width
+		if a.replySize != nil {
+			width, _ = a.replySize()
 		}
+		return safeMarkdownOutput(a.markdown.render(s, width, a.color))
 	}
 	return s + "\n"
 }
@@ -580,8 +531,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
-		a.accent("✦ hoshi")
-		a.line(fmt.Sprintf(a.tr("预计输入约 %d Token", "Estimated input: about %d tokens", "入力推定：約 %d トークン"), estimated))
 		if dropped > 0 {
 			a.line(fmt.Sprintf(a.tr("上下文已略去 %d 轮", "%d earlier turns omitted", "以前の %d ターンを省略"), dropped))
 		}
@@ -851,7 +800,6 @@ func (a *app) command(msg string) bool {
 		a.draft = nil
 		if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 			fmt.Fprint(a.out, "\x1b[2J\x1b[H")
-			a.welcome()
 		}
 		a.line(s.ID + " · " + s.Name)
 	case "/session", "/resume", "/switch":
@@ -968,9 +916,6 @@ func (a *app) command(msg string) bool {
 			fmt.Fprintln(a.out, clean(t.User))
 			for j, img := range t.Attachments {
 				a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
-			}
-			if a.replySize != nil {
-				a.accent("✦ hoshi")
 			}
 			a.renderReply(t.Assistant)
 		}

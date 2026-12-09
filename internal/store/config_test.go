@@ -125,8 +125,8 @@ language = "ja"
 	if got.Provider != "openai" || got.Endpoint != "https://example.com/v1/chat/completions" || got.Stream ||
 		got.Region != "us-west-2" || got.Profile != "work" || got.Model != "example/model:latest" || got.Language != "ja" ||
 		got.System != "hello" || got.MaxInput != 314 || got.MaxOutput != 200 || got.MaxEdge != 1568 || got.MaxBytes != 1500000 ||
-		!got.History || !got.SaveImages || got.StateDir != filepath.Join(state, "hanashi") ||
-		got.ConversationDir != filepath.Join(state, "hanashi-openai-23269077e6e4e6e463ef9118") {
+		!got.History || !got.SaveImages || got.StateDir != filepath.Join(state, "hoshi") ||
+		got.ConversationDir != filepath.Join(state, "hoshi-openai-23269077e6e4e6e463ef9118") {
 		t.Fatalf("settings: %+v", got)
 	}
 	m := got.ModelInfo(got.Model)
@@ -168,5 +168,33 @@ func writeTestFile(t *testing.T, path, contents string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoadKeepsExistingPreferencesAndEndpointHistory(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const endpoint = "https://example.com/v1/chat/completions"
+	legacy := filepath.Join(state, "hanashi")
+	history := filepath.Join(state, "hanashi-openai-23269077e6e4e6e463ef9118")
+	for _, dir := range []string{legacy, history} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, err := Load(Options{Provider: "openai", Endpoint: endpoint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.StateDir != legacy || settings.ConversationDir != history {
+		t.Fatalf("lost legacy paths: %q, %q", settings.StateDir, settings.ConversationDir)
+	}
+	settings, err = settings.WithOpenAIEndpoint("https://another.example.com/v1/chat/completions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filepath.Base(settings.ConversationDir), "hoshi-openai-") {
+		t.Fatalf("unexpected new path: %q", settings.ConversationDir)
 	}
 }

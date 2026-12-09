@@ -1,6 +1,6 @@
 # hoshi · Go 版
 
-面向 Linux / WSL2 的终端模型聊天工具。输入框只显示 `❯`，没有 `You` 标签和底部提示栏。启动时显示当前模型；聊天内用 `/model` 查看，或在脚本中运行 `hoshi --current-model`（不会调用模型）。支持颜色的终端会用灰色显示状态、用量和其他程序提示。回复边生成边渲染成多行 Markdown，超过一屏时预览跟随末尾，完成后在终端滚动记录中保留一份完整成稿。支持标题、列表、表格、引用和代码语法高亮。历史保留原始 Markdown，`/show` 用相同方式渲染。`NO_COLOR=1` 只关颜色，仍保留 Markdown 排版；重定向输出或在 `TERM=dumb` 下运行时，直接流式输出原始 Markdown。
+适用于 Linux、macOS 和 Windows 的终端模型聊天工具。启动后直接进入输入框，状态栏显示当前模型。交互回复随生成流式渲染 Markdown，完成后在终端滚动记录中保留完整回复。历史保留原始 Markdown，/show 用同样的排版重放。设置 NO_COLOR=1 可关闭颜色。重定向输出或使用 TERM=dumb 时，直接流式输出原始文本。
 
 输入框下方第一行显示当前目录与 Git 分支。第二行左侧显示会话用量，CH 是最近一次请求的缓存命中率，右侧显示当前渠道和模型。上下文以“占比/窗口”显示，未知值显示为 ?。自定义模型可以在对应的 TOML 模型表中填写 context_window = 524288，数值应取服务实际启用的窗口。
 
@@ -11,7 +11,34 @@
 
 ## 会话界面
 
-启动时显示 hoshi、当前模型和命令入口。输入 `/` 打开命令菜单，`/session` 切换会话。`❯` 是你的输入，`✦ hoshi` 标出助手回复的起点。一次回复结束后，正文下方显示耗时；后端提供用量时，同时显示输入（↑）、输出（↓）、平均速度和本次预估费用。`/tokens` 可展开会话累计用量。`/show` 也用相同的角色标记重放对话。
+输入 / 打开命令菜单，/session 切换会话。回复完成后，正文下方显示耗时。后端提供用量时，还会显示输入（↑）、输出（↓）、平均速度和本次预估费用。/tokens 可展开累计用量。
+
+## HX90 实测 · Qwen4
+
+HX90 上的 Hoshi 与 Pi 1.4.0 调用同一台 MacBook M1 Max 上的 mlx-community/Qwen4-35B-A3B-6bit。每类任务各运行三次，轮换客户端顺序。两边使用同样的系统指令和用户提示，关闭思考、工具及历史，将输出上限设为 8192 token。
+
+表中按 Hoshi / Pi 排列，数值为三轮中位数。
+
+| 任务 | 输入 token | 输出 token | 总耗时（秒） | 端到端输出 token/s |
+| --- | ---: | ---: | ---: | ---: |
+| 日常对话 | 57 / 75 | 69 / 75 | 1.72 / 2.15 | 39.46 / 34.86 |
+| 解释文档 | 84 / 102 | 127 / 167 | 2.37 / 3.58 | 55.59 / 45.62 |
+| 解释代码 | 92 / 110 | 212 / 303 | 3.54 / 4.54 | 61.70 / 66.70 |
+
+这组测试中，Hoshi 每次少用 18 个输入 token，三类任务的总耗时中位数都较短。答复长度也有差异，解释代码时 Pi 的端到端输出速度更高。端到端速度按每次请求的输出 token 数除以整个命令的运行时间计算，包含进程启动及网络耗时。首 token 延迟未做对比。
+
+<details>
+<summary>复现提示词与客户端设置</summary>
+
+系统指令：Answer in Chinese. Use at most five lines. Use the supplied context and do not call tools.
+
+- 日常对话：用两句话解释为什么夜空是黑的。
+- 解释文档：用三条要点解释这段手册：服务只监听 127.0.0.1，Tailscale Serve 提供仅限 tailnet 的 HTTPS 访问。
+- 解释代码：解释这个 Go 函数是否会修改调用者切片的长度或底层数组，并给出隔离底层数组的最小改法。func add(s []int, v int) []int { return append(s, v) }
+
+Hoshi 使用 --prompt --no-history --thinking off --max-input-tokens 6000 --max-output-tokens 8192，6000 的输入预算低于这一构建注册读文件工具的门槛。Pi 使用 --print --mode json --no-session --no-tools --no-extensions --no-mcp --no-skills --no-prompt-templates --no-context-files --offline --thinking off，模型配置的 maxTokens 为 8192。
+
+</details>
 
 ## 等待回复
 
@@ -22,6 +49,8 @@
 ## 安装与升级
 
 从 [GitHub Releases](https://github.com/iamcheyan/hoshi/releases/latest) 下载与你的系统和架构匹配的二进制，以及 `SHA256SUMS`。当前发布 Linux、Windows、macOS 的 amd64 和 arm64 构建。在下载目录中先验证文件，再安装到用户目录，例如：
+
+从 v0.0.44 或更早的版本升级时，先通过 [v0.0.45](https://github.com/iamcheyan/hoshi/releases/tag/v0.0.45) 安装 Hoshi，再运行 hoshi update。v0.0.45 是旧资产名到 Hoshi 资产名的过渡版本。
 
 ```bash
 asset=hoshi-linux-amd64 # 按系统选择 hoshi-{linux,windows,darwin}-{amd64,arm64}[.exe]
@@ -75,7 +104,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 
 默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。已登记的云端供应商会从进程环境读取 API Key。供应商自动发现、环境变量和协议说明见下文。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
 
-[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认继续读取 `~/.config/hanashi/config.toml`，状态保存在 `~/.local/state/hanashi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。hoshi 当前命令名为 `hoshi`，配置和状态目录暂沿用旧路径以兼容已有数据。
+[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认读取 `~/.config/hoshi/config.toml`，状态保存在 `~/.local/state/hoshi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。已有旧配置及会话时，Hoshi 会按位置回退到旧目录。
 
 | 操作 | 命令或按键 |
 |---|---|
@@ -136,7 +165,7 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 优先级是 **本次命令行参数 → 上次保存的选择 → TOML 配置 → 默认值**。模型按后端/端点分别记忆；语言与其他运行偏好在本机共享。图片缩放、系统提示词、价格等配置仍直接保存在 TOML 中，不复制聊天内容或 AWS 凭证。
 
-运行偏好位于状态目录的 `runtime-preferences.json`（默认 `~/.local/state/hanashi/runtime-preferences.json`），权限为 `0600`；不会改写配置文件。删除这个文件即可恢复为 TOML/默认设置，模型和语言仍使用各自的旧偏好文件。`--help`、`--version`、`--current-model`、`--check-clipboard` 和 `update` 不会保存本次选项。
+运行偏好位于状态目录的 `runtime-preferences.json`（默认 `~/.local/state/hoshi/runtime-preferences.json`），权限为 `0600`；不会改写配置文件。删除这个文件即可恢复为 TOML/默认设置，模型和语言仍使用各自的旧偏好文件。`--help`、`--version`、`--current-model`、`--check-clipboard` 和 `update` 不会保存本次选项。
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 

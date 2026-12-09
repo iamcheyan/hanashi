@@ -1,4 +1,4 @@
-# 复制到 ~/.config/hanashi/config.toml 后按需修改。
+# 复制到 ~/.config/hoshi/config.toml 后按需修改。
 # 不要在这里填写 AWS 密钥、SSO Token 或密码。
 [aws]
 # region = "us-east-1"
