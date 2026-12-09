@@ -128,7 +128,9 @@ func xdgDir(key, fallback string) (string, error) {
 		}
 		base = filepath.Join(home, fallback)
 	}
-	return filepath.Join(base, "hoshi"), nil
+	current := filepath.Join(base, "hoshi")
+	legacy := filepath.Join(base, "hanashi")
+	return preferExisting(current, legacy), nil
 }
 
 // preferExisting keeps an existing legacy location in use without moving data.
@@ -429,7 +431,6 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s.StateDir = preferExisting(s.StateDir, filepath.Join(filepath.Dir(s.StateDir), "hanashi"))
 	s.setConversationDir()
 	return s, nil
 }
@@ -450,7 +451,6 @@ func (s *Settings) setConversationDir() {
 	if s.Provider == "openai" {
 		scope := sha256.Sum256([]byte(s.Endpoint))
 		suffix := fmt.Sprintf("-openai-%x", scope[:12])
-		root := filepath.Dir(s.StateDir)
-		s.ConversationDir = preferExisting(filepath.Join(root, "hoshi"+suffix), filepath.Join(root, "hanashi"+suffix))
+		s.ConversationDir = preferExisting(s.StateDir+suffix, filepath.Join(filepath.Dir(s.StateDir), "hanashi"+suffix))
 	}
 }

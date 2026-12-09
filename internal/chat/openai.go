@@ -274,8 +274,8 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 }
 
 const (
-	maxToolRounds = 3
-	maxToolCalls  = 3
+	maxToolRounds = 8
+	maxToolCalls  = 8
 )
 
 func (b *OpenAI) SupportsTools() bool { return b != nil && !b.anthropic }

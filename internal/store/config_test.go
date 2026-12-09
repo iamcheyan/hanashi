@@ -194,7 +194,38 @@ func TestLoadKeepsExistingPreferencesAndEndpointHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(filepath.Base(settings.ConversationDir), "hoshi-openai-") {
+	if !strings.HasPrefix(filepath.Base(settings.ConversationDir), "hanashi-openai-") {
 		t.Fatalf("unexpected new path: %q", settings.ConversationDir)
+	}
+}
+
+func TestLoadKeepsExistingLegacyDirectories(t *testing.T) {
+	state := t.TempDir()
+	config := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	legacyState := filepath.Join(state, "hanashi")
+	legacyConfig := filepath.Join(config, "hanashi")
+	for _, dir := range []string{legacyState, legacyConfig} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, err := Load(Options{Provider: "openai", Endpoint: "https://example.com/v1/chat/completions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.StateDir != legacyState {
+		t.Fatalf("state dir = %q", settings.StateDir)
+	}
+	if err := os.WriteFile(filepath.Join(legacyConfig, "config.toml"), []byte("[chat]\nprovider = \"openai\"\n[openai]\nmodel_id = \"legacy-model\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Model != "legacy-model" {
+		t.Fatalf("legacy config model = %q", settings.Model)
 	}
 }
