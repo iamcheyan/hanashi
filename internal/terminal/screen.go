@@ -14,12 +14,14 @@ import (
 const prompt = "❯ "
 
 type screen struct {
-	out    io.Writer
-	fd     int
-	rows   int
-	row    int
-	bottom func(int) []string
-	anchor *bottomAnchor
+	out         io.Writer
+	fd          int
+	rows        int
+	row         int
+	bottom      func(int) []string
+	anchor      *bottomAnchor
+	color       bool
+	placeholder string
 }
 
 // bottomAnchor remembers the scroll region so the footer stays under the transcript.
@@ -47,7 +49,19 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		}
 		b.WriteString("\x1b[2K")
 		if i < len(rows) {
-			b.WriteString(rows[i])
+			line := rows[i]
+			if i == 0 && start == 0 && s.color && lead == prompt && strings.HasPrefix(line, prompt) {
+				line = "\x1b[1;35m" + prompt + "\x1b[0m" + line[len(prompt):]
+			}
+			b.WriteString(line)
+			if i == 0 && start == 0 && len(cells) == 0 && lead == prompt && s.placeholder != "" && width > 4 {
+				ph := truncatePlain(s.placeholder, width-3)
+				if s.color {
+					b.WriteString("\x1b[90m" + ph + "\x1b[39m")
+				} else {
+					b.WriteString(ph)
+				}
+			}
 		}
 	}
 	moveUp(&b, max(len(rows), min(s.rows, height))-1-row)
@@ -122,7 +136,7 @@ func (s *screen) clear() error {
 func (s *screen) submit(cells []cell, label func(cell) string, interactive bool) error {
 	if interactive {
 		hasPaste := slices.ContainsFunc(cells, func(c cell) bool { return c.Paste != nil })
-		if !hasPaste {
+		if !hasPaste && !(len(cells) == 0 && s.placeholder != "") {
 			return s.finish()
 		}
 		if err := s.clear(); err != nil {
@@ -132,7 +146,11 @@ func (s *screen) submit(cells []cell, label func(cell) string, interactive bool)
 
 	var b strings.Builder
 	if interactive {
-		b.WriteString(prompt)
+		if s.color {
+			b.WriteString("\x1b[1;35m" + prompt + "\x1b[0m")
+		} else {
+			b.WriteString(prompt)
+		}
 	}
 	for _, c := range cells {
 		switch {

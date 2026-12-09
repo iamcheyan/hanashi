@@ -80,3 +80,27 @@ func TestFooterDimsAndWarnsOnContext(t *testing.T) {
 		t.Fatalf("overflow: %#v", narrow)
 	}
 }
+
+func TestRenderHeaderAlignsTitleLeftAndWorkspaceRight(t *testing.T) {
+	line := RenderHeader("✦ hoshi", "~/development/hoshi (main) • 未命名", 60, false)
+	if !strings.HasPrefix(line, "✦ hoshi") || !strings.HasSuffix(line, "~/development/hoshi (main) • 未命名") {
+		t.Fatalf("header = %q", line)
+	}
+	if got := visibleWidth(line); got != 60 {
+		t.Fatalf("visibleWidth = %d, want 60: %q", got, line)
+	}
+}
+
+func TestRenderStatusBarShowsEcoAndStyleBadges(t *testing.T) {
+	bar := RenderStatusBar(Footer{
+		Provider:      "openai",
+		Model:         "qwen3:4b",
+		Thinking:      "off",
+		ContextWindow: 32000,
+		Eco:           true,
+		Style:         "brief",
+	}, 96)
+	if !strings.Contains(bar, "• eco") || !strings.Contains(bar, "• brief") {
+		t.Fatalf("expected eco and brief badges in status bar: %q", bar)
+	}
+}

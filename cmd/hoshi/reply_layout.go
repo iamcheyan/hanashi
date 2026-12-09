@@ -30,8 +30,9 @@ func newReplyRenderer(width int) *replyMarkdown {
 }
 
 type markdownLayout struct {
-	source []byte
-	color  bool
+	source    []byte
+	color     bool
+	highlight bool
 }
 
 const (
@@ -43,7 +44,15 @@ const (
 )
 
 func (r *replyMarkdown) render(source string, width int, color bool) string {
-	layout := markdownLayout{source: []byte(strings.ReplaceAll(source, "\t", "   ")), color: color}
+	return r.renderWithOptions(source, width, color, true)
+}
+
+func (r *replyMarkdown) renderPreview(source string, width int, color bool) string {
+	return r.renderWithOptions(source, width, color, false)
+}
+
+func (r *replyMarkdown) renderWithOptions(source string, width int, color, highlight bool) string {
+	layout := markdownLayout{source: []byte(strings.ReplaceAll(source, "\t", "   ")), color: color, highlight: highlight}
 	doc := r.parser.Parser().Parse(text.NewReader(layout.source))
 	rows := layout.blocks(doc, max(1, width-2), 0)
 	if len(rows) == 0 {
@@ -304,31 +313,33 @@ func (m markdownLayout) code(node ast.Node, lang string, width int) []string {
 	if m.color {
 		code = m.style(source, green)
 		language, _, _ := strings.Cut(strings.TrimSpace(lang), " ")
-		if lexer := lexers.Get(language); language != "" && lexer != nil {
-			if tokens, err := lexer.Tokenise(nil, source); err == nil {
-				var highlighted strings.Builder
-				for token := tokens(); token != chroma.EOF; token = tokens() {
-					style := green
-					switch token.Type.Category() {
-					case chroma.Keyword:
-						style = blue
-					case chroma.Name:
-						style = yellow
-					case chroma.Comment, chroma.Operator, chroma.Punctuation:
-						style = muted
-					case chroma.Literal:
-						if token.Type.SubCategory() == chroma.LiteralString {
-							style = "38;5;186"
+		if m.highlight && language != "" {
+			if lexer := lexers.Get(language); lexer != nil {
+				if tokens, err := lexer.Tokenise(nil, source); err == nil {
+					var highlighted strings.Builder
+					for token := tokens(); token != chroma.EOF; token = tokens() {
+						style := green
+						switch token.Type.Category() {
+						case chroma.Keyword:
+							style = blue
+						case chroma.Name:
+							style = yellow
+						case chroma.Comment, chroma.Operator, chroma.Punctuation:
+							style = muted
+						case chroma.Literal:
+							if token.Type.SubCategory() == chroma.LiteralString {
+								style = "38;5;186"
+							}
+						}
+						for i, line := range strings.Split(token.Value, "\n") {
+							if i > 0 {
+								highlighted.WriteByte('\n')
+							}
+							highlighted.WriteString(m.style(line, style))
 						}
 					}
-					for i, line := range strings.Split(token.Value, "\n") {
-						if i > 0 {
-							highlighted.WriteByte('\n')
-						}
-						highlighted.WriteString(m.style(line, style))
-					}
+					code = highlighted.String()
 				}
-				code = highlighted.String()
 			}
 		}
 	}

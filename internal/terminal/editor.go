@@ -18,6 +18,9 @@ import (
 // ErrInterrupted is returned when Ctrl+C cancels the draft.
 var ErrInterrupted = errors.New("input interrupted")
 
+// ErrInterruptedEmpty wraps ErrInterrupted when Ctrl+C is pressed on an empty prompt.
+var ErrInterruptedEmpty = fmt.Errorf("%w: empty", ErrInterrupted)
+
 // Part is ordinary text, an atomic image, or an atomic pasted text block.
 // Read returns draft order without display labels. Expand Paste to its actual
 // text before building a request; it must never be interpreted as a command.
@@ -40,6 +43,17 @@ type Editor struct {
 	// PasteLabel receives the stable paste number and the line count.
 	PasteLabel func(number, lines, chars int) string
 	ReadFile   func(string) (Part, error)
+	// Complete optionally handles Tab completion on a single-line plain text draft.
+	// Return a non-empty replacement to update the input directly, or multiple
+	// candidates to let the user choose interactively.
+	Complete func(current string) (replacement string, candidates []string)
+	// OnHotkey optionally handles Ctrl+O (15) or Ctrl+T (20) live mode toggles
+	// without clearing the current draft.
+	OnHotkey func(key byte) (status string, handled bool)
+	// Color enables subtle ANSI styling on interactive prompts and selectors.
+	Color bool
+	// Placeholder is faint hint text displayed when the interactive draft is empty.
+	Placeholder string
 
 	in      *os.File
 	out     io.Writer
@@ -113,7 +127,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, anchor: &e.anchor}
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder}
 	if interactive {
 		state, err := term.MakeRaw(fd)
 		if err != nil {
@@ -201,10 +215,14 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			return nil, err
 		}
 		if k == 3 { // Ctrl+C
-			if interactive {
-				return nil, errors.Join(ErrInterrupted, s.finish())
+			intErr := ErrInterrupted
+			if len(d.cells) == 0 {
+				intErr = ErrInterruptedEmpty
 			}
-			return nil, ErrInterrupted
+			if interactive {
+				return nil, errors.Join(intErr, s.finish())
+			}
+			return nil, intErr
 		}
 		if search != nil {
 			switch k {
@@ -274,6 +292,30 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		case keyPaste:
 			d.insertPaste(text)
 		case '\t':
+			if e.Complete != nil && d.plainSingleLine() {
+				cur := d.plainText()
+				if rep, candidates := e.Complete(cur); rep != "" {
+					d.recall(rep)
+					h = len(e.history)
+					continue
+				} else if interactive && len(candidates) > 1 {
+					if err := s.clear(); err != nil {
+						return nil, err
+					}
+					idx, selErr := e.Select("Complete", candidates)
+					if selErr == nil && idx >= 0 && idx < len(candidates) {
+						choice := candidates[idx]
+						if left, _, ok := strings.Cut(choice, " · "); ok {
+							choice = left
+						} else if left, _, ok := strings.Cut(choice, "  "); ok {
+							choice = left
+						}
+						d.recall(strings.TrimSpace(choice))
+						h = len(e.history)
+					}
+					continue
+				}
+			}
 			d.insertText("\t")
 		case keyNewline:
 			d.insertText("\n")
@@ -313,6 +355,24 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 					d = saved
 				} else {
 					d.recall(e.history[h])
+				}
+			}
+		case 15, 20: // Ctrl+O / Ctrl+T live mode toggles
+			if e.OnHotkey != nil {
+				if status, handled := e.OnHotkey(byte(k)); handled {
+					if interactive {
+						if err := s.clear(); err != nil {
+							return nil, err
+						}
+						if status != "" {
+							if e.Color {
+								fmt.Fprintf(e.out, "\r\x1b[2K\x1b[90m%s\x1b[39m\r\n", singleLine(status))
+							} else {
+								fmt.Fprintf(e.out, "\r\x1b[2K%s\r\n", singleLine(status))
+							}
+						}
+					}
+					continue
 				}
 			}
 		case 18: // Ctrl+R

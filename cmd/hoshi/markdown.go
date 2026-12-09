@@ -13,7 +13,7 @@ import (
 
 const (
 	clearPreview    = "\r\x1b[2K"
-	previewInterval = 80 * time.Millisecond
+	previewInterval = 50 * time.Millisecond
 	spinnerInterval = 120 * time.Millisecond
 )
 
@@ -23,13 +23,14 @@ var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 // change how earlier text looks. Only a screenful is repainted; the final
 // render writes the whole reply to normal terminal scrollback.
 type replyPreview struct {
-	out    io.Writer
-	size   func() (int, int)
-	render func(string) string
-	text   strings.Builder
-	last   time.Time
-	rows   int
-	color  bool
+	out       io.Writer
+	size      func() (int, int)
+	render    func(string) string
+	text      strings.Builder
+	last      time.Time
+	rows      int
+	color     bool
+	immediate bool
 }
 
 // showSpinner updates a single status line until the first response chunk
@@ -40,23 +41,44 @@ func (p *replyPreview) showSpinner(label string) func() {
 	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
+	started := time.Now()
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(spinnerInterval)
 		defer ticker.Stop()
 		frame := 0
 		write := func() {
-			text := spinnerFrames[frame%len(spinnerFrames)] + " " + label
-			if p.size != nil {
-				width, _ := p.size()
-				text = ansi.Truncate(text, max(0, width-1), "")
+			status := label
+			if p.immediate {
+				if elapsed := time.Since(started); elapsed >= 500*time.Millisecond {
+					status = fmt.Sprintf("%s · %.1fs", label, elapsed.Seconds())
+				}
 			}
-			if p.color {
-				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[90m%s\x1b[39m", text)
+			glyph := spinnerFrames[frame%len(spinnerFrames)]
+			if p.immediate && p.color {
+				text := "  " + glyph + " " + status
+				if p.size != nil {
+					width, _ := p.size()
+					text = ansi.Truncate(text, max(0, width-1), "")
+				}
+				rest := strings.TrimPrefix(text, "  "+glyph)
+				fmt.Fprintf(p.out, "\r\x1b[2K  \x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, rest)
 			} else {
-				fmt.Fprint(p.out, "\r\x1b[2K", text)
+				text := glyph + " " + status
+				if p.size != nil {
+					width, _ := p.size()
+					text = ansi.Truncate(text, max(0, width-1), "")
+				}
+				if p.color {
+					fmt.Fprintf(p.out, "\r\x1b[2K\x1b[90m%s\x1b[39m", text)
+				} else {
+					fmt.Fprint(p.out, "\r\x1b[2K", text)
+				}
 			}
 			frame++
+		}
+		if p.immediate {
+			write()
 		}
 		for {
 			select {
@@ -89,7 +111,8 @@ func (p *replyPreview) feed(chunk string) {
 	if p.size != nil {
 		width, height = p.size()
 	}
-	rows := previewRows(p.render(p.text.String()), width, height)
+	source := tailPreviewText(p.text.String(), width, height)
+	rows := previewRows(p.render(source), width, height)
 	if p.rows == 0 && len(rows) == 0 {
 		return
 	}
@@ -131,6 +154,36 @@ func (p *replyPreview) clear() {
 		io.WriteString(p.out, frame.String())
 	}
 	p.rows = 0
+}
+
+func (p *replyPreview) reset() {
+	p.clear()
+	p.text.Reset()
+	p.last = time.Time{}
+}
+
+// tailPreviewText bounds live streaming Markdown parsing to the trailing
+// screenfuls so very long replies stay <1ms per frame without stutter.
+func tailPreviewText(s string, width, height int) string {
+	budget := max(3072, width*height*3)
+	if len(s) <= budget {
+		return s
+	}
+	cut := len(s) - budget
+	// Move forward to a clean newline boundary (and valid UTF-8 boundary).
+	if nl := strings.IndexByte(s[cut:], '\n'); nl >= 0 {
+		cut += nl + 1
+	}
+	if cut >= len(s) {
+		return s
+	}
+	prefix := s[:cut]
+	tail := s[cut:]
+	// If the cut lands inside an open fenced code block, reopen it for preview.
+	if strings.Count(prefix, "```")%2 == 1 {
+		return "```\n" + tail
+	}
+	return tail
 }
 
 func previewRows(text string, width, height int) []string {

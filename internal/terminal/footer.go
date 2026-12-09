@@ -24,6 +24,9 @@ type Footer struct {
 	ContextWindow                   int
 	Auto                            bool
 	Color                           bool
+	ToolsOff                        bool
+	Eco                             bool
+	Style                           string
 }
 
 // FormatTokens prints compact counts the same way pi's formatTokens does.
@@ -51,6 +54,18 @@ func RenderFooter(f Footer, width int) []string {
 		return nil
 	}
 	path := truncatePlain(f.Path, width)
+	if f.Color {
+		path = dimText(path)
+	}
+	return []string{path, RenderStatusBar(f, width)}
+}
+
+// RenderStatusBar returns the single pinned bottom line with context/usage on
+// the left and provider/model/mode on the right.
+func RenderStatusBar(f Footer, width int) string {
+	if width < 1 {
+		return ""
+	}
 	left, percentAt := footerStats(f)
 	right := f.Model
 	if right == "" {
@@ -63,6 +78,15 @@ func RenderFooter(f Footer, width int) []string {
 			right += " • " + f.Thinking
 		}
 	}
+	if f.ToolsOff {
+		right += " • no-tools"
+	}
+	if f.Eco {
+		right += " • eco"
+	}
+	if f.Style == "brief" || f.Style == "detailed" {
+		right += " • " + f.Style
+	}
 	if f.Provider != "" {
 		withProvider := "(" + f.Provider + ") " + right
 		if visibleWidth(left)+2+visibleWidth(withProvider) <= width {
@@ -71,10 +95,40 @@ func RenderFooter(f Footer, width int) []string {
 	}
 	line := placeFooter(left, right, width)
 	if f.Color {
-		path = dimText(path)
 		line = colorizeStats(line, left, percentAt, f)
 	}
-	return []string{path, line}
+	return line
+}
+
+// RenderHeader formats a single top line with title on the left and context
+// info (such as directory, branch, and session) right-aligned on the right.
+func RenderHeader(title, right string, width int, color bool) string {
+	if width < 1 {
+		return ""
+	}
+	left := truncatePlain(title, width)
+	leftWidth := visibleWidth(left)
+	const gap = 2
+	room := width - leftWidth - gap
+	var rightText string
+	if room > 0 && right != "" {
+		rightText = truncatePlain(right, room)
+	}
+	pad := 0
+	if rightText != "" {
+		pad = max(gap, width-leftWidth-visibleWidth(rightText))
+	}
+	if color {
+		styledLeft := "\x1b[1;35m" + left + "\x1b[0m"
+		if rightText == "" {
+			return styledLeft
+		}
+		return styledLeft + strings.Repeat(" ", pad) + dimText(rightText)
+	}
+	if rightText == "" {
+		return left
+	}
+	return left + strings.Repeat(" ", pad) + rightText
 }
 
 func footerStats(f Footer) (string, int) {

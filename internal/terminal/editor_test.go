@@ -155,3 +155,39 @@ func TestPasteErrorPreservesDraft(t *testing.T) {
 		t.Fatalf("callback error = %v, want %v", seen, want)
 	}
 }
+
+func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
+	ed, _ := withKeys(t, "/to\t\r")
+	ed.Complete = func(cur string) (string, []string) {
+		if cur == "/to" {
+			return "/tools ", nil
+		}
+		return "", nil
+	}
+	parts, err := ed.Read(nil, nil, nil)
+	requireParts(t, parts, err, Part{Text: "/tools "})
+
+	ed2, _ := withKeys(t, "\x03")
+	_, err = ed2.Read(nil, nil, nil)
+	if !errors.Is(err, ErrInterruptedEmpty) || !errors.Is(err, ErrInterrupted) {
+		t.Fatalf("expected ErrInterruptedEmpty wrapping ErrInterrupted, got %v", err)
+	}
+
+	got := filterOptionIndices([]string{"Qwen4-35B-A3B", "Claude Sonnet 4.5", "DeepSeek V3"}, "qwen 35")
+	if !reflect.DeepEqual(got, []int{0}) {
+		t.Fatalf("filterOptionIndices = %v, want [0]", got)
+	}
+
+	// Ctrl+O / Ctrl+T hotkey fires without discarding the typed draft.
+	ed3, _ := withKeys(t, "hel\x0f\x14lo\r")
+	var hotkeys []byte
+	ed3.OnHotkey = func(k byte) (string, bool) {
+		hotkeys = append(hotkeys, k)
+		return "toggled", true
+	}
+	parts, err = ed3.Read(nil, nil, nil)
+	requireParts(t, parts, err, Part{Text: "hello"})
+	if !reflect.DeepEqual(hotkeys, []byte{15, 20}) {
+		t.Fatalf("hotkeys = %v, want [15 20]", hotkeys)
+	}
+}

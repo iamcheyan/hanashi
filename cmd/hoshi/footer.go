@@ -1,9 +1,7 @@
 package main
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,10 +11,18 @@ import (
 )
 
 func (a *app) footerLines(width int) []string {
-	return terminal.RenderFooter(a.footerView(), width)
+	line := terminal.RenderStatusBar(a.footerView(), width)
+	if line == "" {
+		return nil
+	}
+	return []string{line}
 }
 
-func (a *app) footerView() terminal.Footer {
+func (a *app) headerLine(width int) string {
+	return terminal.RenderHeader("✦ hoshi", a.workspaceLabel(), width, a.color)
+}
+
+func (a *app) workspaceLabel() string {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = ""
@@ -29,14 +35,21 @@ func (a *app) footerView() terminal.Footer {
 	if name := strings.TrimSpace(a.session.Name); name != "" {
 		path += " • " + name
 	}
+	return oneLine(path)
+}
+
+func (a *app) footerView() terminal.Footer {
 	view := terminal.Footer{
-		Path:          oneLine(path),
+		Path:          a.workspaceLabel(),
 		Provider:      oneLine(a.cfg.Provider),
 		Model:         oneLine(a.effectiveModel()),
 		Thinking:      oneLine(string(a.cfg.Thinking)),
 		ContextWindow: a.cfg.MaxInput,
 		Auto:          a.cfg.MaxInput > 0,
 		Color:         a.color,
+		ToolsOff:      !a.cfg.Tools,
+		Eco:           a.cfg.Eco,
+		Style:         a.cfg.Style,
 	}
 	if view.Thinking == "" {
 		view.Thinking = string(chat.ThinkingAuto)
@@ -90,19 +103,48 @@ func (a *app) currentBranch() string {
 }
 
 func gitBranch() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
-	if err != nil {
+	dir, err := os.Getwd()
+	if err != nil || dir == "" {
 		return ""
 	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "" || branch == "HEAD" {
-		return ""
+	return gitBranchFromDir(dir)
+}
+
+func gitBranchFromDir(start string) string {
+	dir := start
+	for {
+		gitPath := filepath.Join(dir, ".git")
+		info, err := os.Stat(gitPath)
+		if err == nil {
+			var headPath string
+			if info.IsDir() {
+				headPath = filepath.Join(gitPath, "HEAD")
+			} else if raw, err := os.ReadFile(gitPath); err == nil {
+				line := strings.TrimSpace(string(raw))
+				if target, ok := strings.CutPrefix(line, "gitdir:"); ok {
+					target = strings.TrimSpace(target)
+					if !filepath.IsAbs(target) {
+						target = filepath.Join(dir, target)
+					}
+					headPath = filepath.Join(target, "HEAD")
+				}
+			}
+			if headPath != "" {
+				if raw, err := os.ReadFile(headPath); err == nil {
+					head := strings.TrimSpace(string(raw))
+					if ref, ok := strings.CutPrefix(head, "ref: refs/heads/"); ok {
+						return oneLine(strings.TrimSpace(ref))
+					}
+				}
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
 	}
-	return oneLine(branch)
 }
 
 func formatCwd(cwd, home string) string {

@@ -198,3 +198,22 @@ func (d *draft) lineEnd() {
 		d.pos++
 	}
 }
+
+func (d *draft) plainSingleLine() bool {
+	for _, c := range d.cells {
+		if c.atomic() || c.Text == "\n" {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *draft) plainText() string {
+	var b strings.Builder
+	for _, c := range d.cells {
+		if !c.atomic() {
+			b.WriteString(c.Text)
+		}
+	}
+	return b.String()
+}
