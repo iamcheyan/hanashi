@@ -162,8 +162,12 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 	if fields != nil {
 		input.AdditionalModelRequestFields = document.NewLazyDocument(fields)
 	}
+	cachePoints := bedrockSupportsPromptCaching(req.Model)
 	if req.System != "" {
 		input.System = []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: req.System}}
+		if cachePoints {
+			input.System = append(input.System, &types.SystemContentBlockMemberCachePoint{Value: types.CachePointBlock{Type: types.CachePointTypeDefault}})
+		}
 	}
 	textMessage := func(role types.ConversationRole, text string) types.Message {
 		return types.Message{Role: role, Content: []types.ContentBlock{&types.ContentBlockMemberText{Value: text}}}
@@ -181,10 +185,90 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 		current.Content = append(current.Content, &types.ContentBlockMemberText{Value: req.Text})
 	}
 	input.Messages = append(input.Messages, current)
+	for i, turn := range req.ToolTurns {
+		assistant := types.Message{Role: types.ConversationRoleAssistant}
+		if hasText(turn.Text) {
+			assistant.Content = append(assistant.Content, &types.ContentBlockMemberText{Value: turn.Text})
+		}
+		for _, call := range turn.Calls {
+			assistant.Content = append(assistant.Content, &types.ContentBlockMemberToolUse{Value: types.ToolUseBlock{
+				ToolUseId: aws.String(call.ID),
+				Name:      aws.String(call.Name),
+				Input:     document.NewLazyDocument(parseToolInputMap(call.Arguments)),
+			}})
+		}
+		input.Messages = append(input.Messages, assistant)
+		user := types.Message{Role: types.ConversationRoleUser}
+		for _, call := range turn.Calls {
+			content := []types.ToolResultContentBlock{
+				&types.ToolResultContentBlockMemberText{Value: turn.Results[call.ID]},
+			}
+			for _, img := range turn.ResultImages[call.ID] {
+				content = append(content, &types.ToolResultContentBlockMemberImage{Value: types.ImageBlock{
+					Format: types.ImageFormat(img.Format),
+					Source: &types.ImageSourceMemberBytes{Value: img.Data},
+				}})
+			}
+			user.Content = append(user.Content, &types.ContentBlockMemberToolResult{Value: types.ToolResultBlock{
+				ToolUseId: aws.String(call.ID),
+				Content:   content,
+			}})
+		}
+		if cachePoints && i == len(req.ToolTurns)-1 {
+			user.Content = append(user.Content, &types.ContentBlockMemberCachePoint{Value: types.CachePointBlock{Type: types.CachePointTypeDefault}})
+		}
+		input.Messages = append(input.Messages, user)
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]types.Tool, 0, len(req.Tools)+1)
+		for _, tool := range req.Tools {
+			tools = append(tools, &types.ToolMemberToolSpec{Value: types.ToolSpecification{
+				Name:        aws.String(tool.Name),
+				Description: aws.String(tool.Description),
+				InputSchema: &types.ToolInputSchemaMemberJson{Value: document.NewLazyDocument(tool.Parameters)},
+			}})
+		}
+		if cachePoints {
+			tools = append(tools, &types.ToolMemberCachePoint{Value: types.CachePointBlock{Type: types.CachePointTypeDefault}})
+		}
+		cfg := &types.ToolConfiguration{Tools: tools}
+		switch req.ToolChoice {
+		case "":
+		case "auto":
+			cfg.ToolChoice = &types.ToolChoiceMemberAuto{Value: types.AutoToolChoice{}}
+		case "required":
+			cfg.ToolChoice = &types.ToolChoiceMemberAny{Value: types.AnyToolChoice{}}
+		default:
+			return nil, errors.New("invalid tool choice")
+		}
+		input.ToolConfig = cfg
+	}
 	return input, nil
 }
 
+func bedrockSupportsPromptCaching(model string) bool {
+	lower := strings.ToLower(model)
+	if !strings.Contains(lower, "anthropic.claude-") {
+		return false
+	}
+	for _, family := range []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-3-7-sonnet", "claude-3-5-haiku"} {
+		if strings.Contains(lower, family) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Bedrock) SupportsTools() bool { return b != nil }
+
 func (b *Bedrock) Send(ctx context.Context, req Request, onText func(string)) Result {
+	if len(req.Tools) == 0 || !req.hasToolHandler() {
+		return b.sendOnce(ctx, req, onText)
+	}
+	return runToolLoop(ctx, req, onText, b.sendOnce)
+}
+
+func (b *Bedrock) sendOnce(ctx context.Context, req Request, onText func(string)) Result {
 	var reply reply
 	fail := func(err error) Result { return reply.result(ctx, "error", err) }
 	if err := ctx.Err(); err != nil {
@@ -212,6 +296,7 @@ func (b *Bedrock) Send(ctx context.Context, req Request, onText func(string)) Re
 		return fail(errBedrockIncomplete)
 	}
 	defer stream.Close()
+	toolsEnabled := len(req.Tools) > 0 && req.hasToolHandler()
 	var reason types.StopReason
 	events := stream.Events()
 	for {
@@ -226,13 +311,29 @@ func (b *Bedrock) Send(ctx context.Context, req Request, onText func(string)) Re
 				if err := stream.Err(); err != nil {
 					return fail(bedrockError(err, len(req.Images) > 0))
 				}
+				if reason == types.StopReasonToolUse && toolsEnabled && len(reply.toolOrder) > 0 {
+					return reply.result(ctx, "tool_use", nil)
+				}
 				stop, err := bedrockStop(reason)
 				return reply.result(ctx, stop, err)
 			}
 			switch e := event.(type) {
+			case *types.ConverseStreamOutputMemberContentBlockStart:
+				if toolsEnabled {
+					if start, ok := e.Value.Start.(*types.ContentBlockStartMemberToolUse); ok {
+						idx := int(aws.ToInt32(e.Value.ContentBlockIndex))
+						reply.appendToolCall(idx, aws.ToString(start.Value.ToolUseId), aws.ToString(start.Value.Name), "")
+					}
+				}
 			case *types.ConverseStreamOutputMemberContentBlockDelta:
-				if delta, ok := e.Value.Delta.(*types.ContentBlockDeltaMemberText); ok {
+				switch delta := e.Value.Delta.(type) {
+				case *types.ContentBlockDeltaMemberText:
 					reply.append(delta.Value, onText)
+				case *types.ContentBlockDeltaMemberToolUse:
+					if toolsEnabled {
+						idx := int(aws.ToInt32(e.Value.ContentBlockIndex))
+						reply.appendToolCall(idx, "", "", aws.ToString(delta.Value.Input))
+					}
 				}
 			case *types.ConverseStreamOutputMemberMetadata:
 				if u := e.Value.Usage; u != nil {

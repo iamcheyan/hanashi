@@ -82,8 +82,14 @@ func NewOpenAIWithReadTimeout(endpoint string, stream bool, readTimeout time.Dur
 	}
 	b.client = &http.Client{
 		Transport: &http.Transport{
-			DialContext: dialWithReadTimeout(dialer, readTimeout), TLSHandshakeTimeout: connectTimeout,
-			DisableKeepAlives: true, DisableCompression: true,
+			DialContext:           dialWithReadTimeout(dialer, readTimeout),
+			TLSHandshakeTimeout:   connectTimeout,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          8,
+			MaxIdleConnsPerHost:   4,
+			IdleConnTimeout:       90 * time.Second,
+			ExpectContinueTimeout: time.Second,
+			DisableCompression:    true,
 		},
 		CheckRedirect: noRedirect,
 	}
@@ -255,8 +261,23 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 			calls = append(calls, oaToolCall{ID: call.ID, Type: "function", Function: oaFunction{Name: call.Name, Arguments: call.Arguments}})
 		}
 		p.Messages = append(p.Messages, oaMessage{Role: "assistant", Content: turn.Text, ToolCalls: calls})
+		var toolImages []Image
 		for _, call := range turn.Calls {
 			p.Messages = append(p.Messages, oaMessage{Role: "tool", ToolCallID: call.ID, Content: turn.Results[call.ID]})
+			toolImages = append(toolImages, turn.ResultImages[call.ID]...)
+		}
+		if len(toolImages) > 0 {
+			parts := make([]oaPart, 0, len(toolImages)+1)
+			for _, img := range toolImages {
+				if img.Format != "png" && img.Format != "jpeg" {
+					return oaPayload{}, errors.New("the OpenAI-compatible backend accepts PNG and JPEG images only")
+				}
+				parts = append(parts, oaPart{Type: "image_url", Image: map[string]string{
+					"url": "data:image/" + img.Format + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
+				}})
+			}
+			parts = append(parts, oaPart{Type: "text", Text: "Image(s) returned by the read tool."})
+			p.Messages = append(p.Messages, oaMessage{Role: "user", Content: parts})
 		}
 	}
 	for _, tool := range req.Tools {
@@ -265,7 +286,7 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 		}})
 	}
 	if len(p.Tools) > 0 {
-		if req.ToolChoice != "" && req.ToolChoice != "auto" && req.ToolChoice != "required" {
+		if req.ToolChoice != "" && req.ToolChoice != "auto" && req.ToolChoice != "required" && req.ToolChoice != "none" {
 			return oaPayload{}, errors.New("invalid tool choice")
 		}
 		p.ToolChoice = req.ToolChoice
@@ -273,94 +294,13 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 	return p, nil
 }
 
-const (
-	maxToolRounds = 8
-	maxToolCalls  = 8
-)
-
-func (b *OpenAI) SupportsTools() bool { return b != nil && !b.anthropic }
+func (b *OpenAI) SupportsTools() bool { return b != nil }
 
 func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Result {
-	if len(req.Tools) == 0 || req.ToolHandler == nil || !b.SupportsTools() {
+	if len(req.Tools) == 0 || !req.hasToolHandler() || !b.SupportsTools() {
 		return b.sendOnce(ctx, req, onText)
 	}
-	var total Usage
-	gotUsage := false
-	usedCalls := 0
-	for round := 0; round < maxToolRounds; round++ {
-		result := b.sendOnce(ctx, req, onText)
-		if result.Usage != nil {
-			total.InputTokens += result.Usage.InputTokens
-			total.OutputTokens += result.Usage.OutputTokens
-			total.TotalTokens += result.Usage.TotalTokens
-			total.CacheReadTokens += result.Usage.CacheReadTokens
-			total.CacheWriteTokens += result.Usage.CacheWriteTokens
-			total.CacheWrite1hTokens += result.Usage.CacheWrite1hTokens
-			total.PromptIncludesCache = total.PromptIncludesCache || result.Usage.PromptIncludesCache
-			gotUsage = true
-		}
-		if result.StopReason != "tool_use" || len(result.ToolCalls) == 0 || result.Err != nil {
-			if gotUsage {
-				result.Usage = &total
-			}
-			return result
-		}
-		if usedCalls+len(result.ToolCalls) > maxToolCalls {
-			return Result{StopReason: "error", Err: errors.New("read_file call limit reached"), Usage: usageIfAny(gotUsage, total)}
-		}
-		turn := ToolTurn{Text: result.Text, Calls: result.ToolCalls, Results: make(map[string]string, len(result.ToolCalls))}
-		for _, call := range result.ToolCalls {
-			usedCalls++
-			if req.OnToolCall != nil {
-				req.OnToolCall(call)
-			}
-			if err := ctx.Err(); err != nil {
-				return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
-			}
-			if call.ID == "" || !hasTool(req.Tools, call.Name) {
-				return Result{StopReason: "error", Err: errors.New("model requested an unsupported tool"), Usage: usageIfAny(gotUsage, total)}
-			}
-			value, err := req.ToolHandler(ctx, call)
-			if err != nil {
-				value = "Tool error: " + safeToolError(err)
-			}
-			turn.Results[call.ID] = value
-		}
-		req.ToolTurns = append(req.ToolTurns, turn)
-		// Explicit file requests require a tool on the first turn only. After
-		// the result is returned, let the model produce its answer normally.
-		req.ToolChoice = "auto"
-	}
-	return Result{StopReason: "error", Err: errors.New("tool call limit reached"), Usage: usageIfAny(gotUsage, total)}
-}
-
-func usageIfAny(ok bool, usage Usage) *Usage {
-	if ok {
-		return &usage
-	}
-	return nil
-}
-
-func hasTool(tools []ToolDefinition, name string) bool {
-	for _, tool := range tools {
-		if tool.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func safeToolError(err error) string {
-	text := strings.Map(func(r rune) rune {
-		if r < 0x20 && r != '\n' && r != '\t' {
-			return -1
-		}
-		return r
-	}, err.Error())
-	if len(text) > 500 {
-		text = text[:500]
-	}
-	return text
+	return runToolLoop(ctx, req, onText, b.sendOnce)
 }
 
 func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string)) Result {
@@ -436,10 +376,15 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	isSSE := mediaType == "text/event-stream"
 	var reason string
 	deliver := onText
+	var stripper *thinkStripper
 	if req.Thinking == ThinkingOff {
-		// Qwen-style hidden reasoning may be emitted in content; buffer it
-		// until the complete response can be sanitized.
-		deliver = nil
+		if isSSE && onText != nil {
+			// Stream non-reasoning text immediately while suppressing <think>...</think> blocks.
+			stripper = newThinkStripper(onText)
+			deliver = stripper.Write
+		} else {
+			deliver = nil
+		}
 	}
 	consume := func(raw []byte) error { return readOpenAIEvent(raw, isSSE, &reply, &reason, deliver) }
 	reader := &io.LimitedReader{R: response.Body, N: maxResponse + 1}
@@ -457,6 +402,9 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 			err = consume(raw)
 		}
 	}
+	if stripper != nil {
+		stripper.Flush()
+	}
 	if req.Thinking == ThinkingOff {
 		reply.stripThinking(nil)
 	}
@@ -465,11 +413,14 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	}
 	switch reason {
 	case "stop":
+		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.hasToolHandler() {
+			return reply.result(ctx, "tool_use", nil)
+		}
 		return reply.result(ctx, "end_turn", nil)
 	case "length":
 		return reply.result(ctx, "max_tokens", nil)
 	case "tool_calls", "function_call":
-		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.ToolHandler != nil {
+		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.hasToolHandler() {
 			return reply.result(ctx, "tool_use", nil)
 		}
 		return reply.result(ctx, "tool_use", errToolUse)
@@ -632,7 +583,7 @@ func readOpenAIEvent(raw []byte, isSSE bool, reply *reply, reason *string, onTex
 				if call.Index != nil {
 					index = *call.Index
 				}
-				if index < 0 || index > 8 {
+				if index < 0 || index > 32 {
 					return errOAReply
 				}
 				reply.appendToolCall(index, call.ID, call.Function.Name, call.Function.Arguments)

@@ -107,8 +107,8 @@ func prepare(data []byte, name string, pngOnly bool, maxEdge, maxBytes int) (cha
 
 func fit(img image.Image, format string, maxEdge, maxBytes int) ([]byte, image.Point, error) {
 	img = thumbnail(img, maxEdge)
-	var encoder png.Encoder
-	encoder.CompressionLevel = png.BestCompression
+	fastPNG := png.Encoder{CompressionLevel: png.BestSpeed}
+	tightPNG := png.Encoder{CompressionLevel: png.DefaultCompression}
 	var out measuredBuffer
 	out.limit = maxBytes
 	for {
@@ -116,9 +116,16 @@ func fit(img image.Image, format string, maxEdge, maxBytes int) ([]byte, image.P
 		out.size = 0
 		var err error
 		if format == "png" {
-			err = encoder.Encode(&out, img)
+			err = fastPNG.Encode(&out, img)
+			// Only spend extra CPU on stronger PNG compression when BestSpeed
+			// exceeded maxBytes, avoiding multi-second stalls on typical screenshots.
+			if err == nil && out.size > maxBytes {
+				out.Reset()
+				out.size = 0
+				err = tightPNG.Encode(&out, img)
+			}
 		} else {
-			err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 92})
+			err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 90})
 		}
 		if err != nil {
 			return nil, image.Point{}, errors.New("could not encode image")
@@ -162,11 +169,10 @@ func thumbnail(img image.Image, edge int) image.Image {
 	} else {
 		size = image.Pt(max(1, (size.X*edge+size.Y/2)/size.Y), edge)
 	}
-	// Catmull-Rom keeps screenshot text sharp. Its temporary buffer is
-	// proportional to destWidth*sourceHeight, and kernel weights to source
-	// width+height. Bound scratch memory for unusually large inputs.
+	// BiLinear keeps screenshot text legible while scaling 3-5x faster than
+	// Catmull-Rom on large desktop captures. Bound scratch memory on huge inputs.
 	src := img.Bounds()
-	var scaler draw.Scaler = draw.CatmullRom
+	var scaler draw.Scaler = draw.BiLinear
 	if size.X > 4_000_000/src.Dy() || max(src.Dx(), src.Dy()) > 65_536 {
 		scaler = draw.ApproxBiLinear
 	}

@@ -24,15 +24,32 @@ func (b *OpenAI) authenticate(req *http.Request) {
 	}
 }
 
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+}
+
 type anthropicBlock struct {
-	Type   string           `json:"type"`
-	Text   string           `json:"text,omitempty"`
-	Source *anthropicSource `json:"source,omitempty"`
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text,omitempty"`
+	Source       *anthropicSource       `json:"source,omitempty"`
+	ID           string                 `json:"id,omitempty"`
+	Name         string                 `json:"name,omitempty"`
+	Input        any                    `json:"input,omitempty"`
+	ToolUseID    string                 `json:"tool_use_id,omitempty"`
+	Content      any                    `json:"content,omitempty"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 type anthropicSource struct {
 	Type      string `json:"type"`
 	MediaType string `json:"media_type"`
 	Data      string `json:"data"`
+}
+
+type anthropicTool struct {
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	InputSchema  map[string]any         `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(string)) Result {
@@ -45,11 +62,13 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		return fail(errors.New("explicit Anthropic thinking is not supported; use /think auto or /think off"))
 	}
 	payload := struct {
-		Model     string      `json:"model"`
-		System    string      `json:"system,omitempty"`
-		MaxTokens int         `json:"max_tokens"`
-		Stream    bool        `json:"stream"`
-		Messages  []oaMessage `json:"messages"`
+		Model      string          `json:"model"`
+		System     string          `json:"system,omitempty"`
+		MaxTokens  int             `json:"max_tokens"`
+		Stream     bool            `json:"stream"`
+		Messages   []oaMessage     `json:"messages"`
+		Tools      []anthropicTool `json:"tools,omitempty"`
+		ToolChoice map[string]any  `json:"tool_choice,omitempty"`
 	}{Model: req.Model, System: req.System, MaxTokens: req.MaxOutput, Stream: b.stream}
 	if payload.MaxTokens == 256000 {
 		payload.MaxTokens = 4096
@@ -65,6 +84,70 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		blocks = append(blocks, anthropicBlock{Type: "text", Text: req.Text})
 	}
 	payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: blocks})
+	for i, turn := range req.ToolTurns {
+		var assistantBlocks []anthropicBlock
+		if hasText(turn.Text) {
+			assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "text", Text: turn.Text})
+		}
+		for _, call := range turn.Calls {
+			assistantBlocks = append(assistantBlocks, anthropicBlock{
+				Type:  "tool_use",
+				ID:    call.ID,
+				Name:  call.Name,
+				Input: parseToolInputMap(call.Arguments),
+			})
+		}
+		payload.Messages = append(payload.Messages, oaMessage{Role: "assistant", Content: assistantBlocks})
+		var resultBlocks []anthropicBlock
+		for _, call := range turn.Calls {
+			var content any = turn.Results[call.ID]
+			if imgs := turn.ResultImages[call.ID]; len(imgs) > 0 {
+				parts := make([]anthropicBlock, 0, len(imgs)+1)
+				if turn.Results[call.ID] != "" {
+					parts = append(parts, anthropicBlock{Type: "text", Text: turn.Results[call.ID]})
+				}
+				for _, img := range imgs {
+					parts = append(parts, anthropicBlock{
+						Type: "image",
+						Source: &anthropicSource{
+							Type:      "base64",
+							MediaType: "image/" + img.Format,
+							Data:      base64.StdEncoding.EncodeToString(img.Data),
+						},
+					})
+				}
+				content = parts
+			}
+			resultBlocks = append(resultBlocks, anthropicBlock{
+				Type:      "tool_result",
+				ToolUseID: call.ID,
+				Content:   content,
+			})
+		}
+		if i == len(req.ToolTurns)-1 && len(resultBlocks) > 0 {
+			resultBlocks[len(resultBlocks)-1].CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+		}
+		payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: resultBlocks})
+	}
+	for _, tool := range req.Tools {
+		payload.Tools = append(payload.Tools, anthropicTool{
+			Name:        tool.Name,
+			Description: tool.Description,
+			InputSchema: tool.Parameters,
+		})
+	}
+	if len(payload.Tools) > 0 {
+		payload.Tools[len(payload.Tools)-1].CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+		switch req.ToolChoice {
+		case "", "auto":
+		case "required":
+			payload.ToolChoice = map[string]any{"type": "any"}
+		case "none":
+			payload.ToolChoice = map[string]any{"type": "none"}
+		default:
+			return fail(errors.New("invalid tool choice"))
+		}
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fail(errOAReply)
@@ -90,22 +173,39 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	done := errors.New("Anthropic message complete")
 	consume := func(raw []byte) error {
 		var event struct {
-			Type       string           `json:"type"`
-			Content    []anthropicBlock `json:"content"`
-			StopReason string           `json:"stop_reason"`
+			Type         string `json:"type"`
+			Index        int    `json:"index"`
+			ContentBlock *struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"content_block"`
+			Content []struct {
+				Type  string          `json:"type"`
+				Text  string          `json:"text"`
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+			StopReason string `json:"stop_reason"`
 			Delta      struct {
-				Type       string `json:"type"`
-				Text       string `json:"text"`
-				StopReason string `json:"stop_reason"`
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+				StopReason  string `json:"stop_reason"`
 			} `json:"delta"`
 			Usage struct {
-				Input  int `json:"input_tokens"`
-				Output int `json:"output_tokens"`
+				Input      int `json:"input_tokens"`
+				Output     int `json:"output_tokens"`
+				CacheRead  int `json:"cache_read_input_tokens"`
+				CacheWrite int `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 			Message struct {
 				Usage struct {
-					Input  int `json:"input_tokens"`
-					Output int `json:"output_tokens"`
+					Input      int `json:"input_tokens"`
+					Output     int `json:"output_tokens"`
+					CacheRead  int `json:"cache_read_input_tokens"`
+					CacheWrite int `json:"cache_creation_input_tokens"`
 				} `json:"usage"`
 			} `json:"message"`
 		}
@@ -119,16 +219,30 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		case "message":
 			reason = event.StopReason
 			reply.usage.InputTokens, reply.usage.OutputTokens = event.Usage.Input, event.Usage.Output
-			for _, block := range event.Content {
-				if block.Type == "text" {
+			reply.usage.CacheReadTokens = max(0, event.Usage.CacheRead)
+			reply.usage.CacheWriteTokens = max(0, event.Usage.CacheWrite)
+			for i, block := range event.Content {
+				switch block.Type {
+				case "text":
 					reply.append(block.Text, onText)
+				case "tool_use":
+					reply.appendToolCall(i, block.ID, block.Name, string(block.Input))
 				}
 			}
 		case "message_start":
 			reply.usage.InputTokens, reply.usage.OutputTokens = event.Message.Usage.Input, event.Message.Usage.Output
+			reply.usage.CacheReadTokens = max(0, event.Message.Usage.CacheRead)
+			reply.usage.CacheWriteTokens = max(0, event.Message.Usage.CacheWrite)
+		case "content_block_start":
+			if event.ContentBlock != nil && event.ContentBlock.Type == "tool_use" {
+				reply.appendToolCall(event.Index, event.ContentBlock.ID, event.ContentBlock.Name, "")
+			}
 		case "content_block_delta":
-			if event.Delta.Type == "text_delta" {
+			switch event.Delta.Type {
+			case "text_delta":
 				reply.append(event.Delta.Text, onText)
+			case "input_json_delta":
+				reply.appendToolCall(event.Index, "", "", event.Delta.PartialJSON)
 			}
 		case "message_delta":
 			reason = event.Delta.StopReason
@@ -136,7 +250,7 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		case "message_stop":
 			return done
 		}
-		reply.usage.TotalTokens = reply.usage.InputTokens + reply.usage.OutputTokens
+		reply.usage.TotalTokens = reply.usage.InputTokens + reply.usage.OutputTokens + reply.usage.CacheReadTokens + reply.usage.CacheWriteTokens
 		return nil
 	}
 	reader := &io.LimitedReader{R: response.Body, N: maxResponse + 1}
@@ -160,10 +274,16 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	}
 	switch reason {
 	case "end_turn", "stop_sequence":
+		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.hasToolHandler() {
+			return reply.result(ctx, "tool_use", nil)
+		}
 		return reply.result(ctx, "end_turn", nil)
 	case "max_tokens":
 		return reply.result(ctx, "max_tokens", nil)
 	case "tool_use":
+		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.hasToolHandler() {
+			return reply.result(ctx, "tool_use", nil)
+		}
 		return reply.result(ctx, "tool_use", errToolUse)
 	default:
 		return fail(errOAIncomplete)
