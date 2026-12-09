@@ -48,4 +48,13 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.SaveImages != nil {
 		set("history", "save_images", *p.SaveImages)
 	}
+	if p.Tools != nil {
+		set("chat", "tools", *p.Tools)
+	}
+	if p.Eco != nil {
+		set("chat", "eco", *p.Eco)
+	}
+	if p.Style != "" {
+		set("chat", "style", p.Style)
+	}
 }

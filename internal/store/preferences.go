@@ -27,6 +27,9 @@ type RuntimePreferences struct {
 	MaxOutput       int    `json:"max_output,omitempty"`
 	SaveImages      *bool  `json:"save_images,omitempty"`
 	Stream          *bool  `json:"stream,omitempty"`
+	Tools           *bool  `json:"tools,omitempty"`
+	Eco             *bool  `json:"eco,omitempty"`
+	Style           string `json:"style,omitempty"`
 	MaxEdge         int    `json:"max_edge,omitempty"`
 	MaxBytes        int    `json:"max_bytes,omitempty"`
 }
@@ -146,6 +149,9 @@ func validatePreferences(p RuntimePreferences) error {
 	}
 	if p.Thinking != "" && p.Thinking != "auto" && p.Thinking != "on" && p.Thinking != "off" {
 		return errors.New("invalid thinking mode")
+	}
+	if p.Style != "" && !validStyle(p.Style) {
+		return errors.New("invalid style mode")
 	}
 	if p.ResponseTimeout != "" {
 		d, err := time.ParseDuration(p.ResponseTimeout)

@@ -1,44 +1,197 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
+type slashCommand struct {
+	name string
+	desc string
+	subs []string
+}
+
+func (a *app) slashCommands() []slashCommand {
+	toolsState := a.tr("关闭", "off", "無効")
+	if a.cfg.Tools {
+		toolsState = a.tr("开启", "on", "有効")
+	}
+	thinkState := string(a.cfg.Thinking)
+	if thinkState == "" {
+		thinkState = "auto"
+	}
+	ecoState := a.tr("关闭", "off", "無効")
+	if a.cfg.Eco {
+		ecoState = a.tr("开启", "on", "有効")
+	}
+	styleState := a.styleLabel(a.cfg.Style)
+	indexState := a.tr("关闭", "off", "無効")
+	if a.cfg.Index.Enabled {
+		indexState = a.tr("开启", "on", "有効")
+	}
+	if a.cfg.Eco {
+		indexState += " · eco"
+	}
+	return []slashCommand{
+		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
+		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
+		{"/style", a.tr("回答详略风格", "Response length style", "回答の詳しさ") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
+		{"/index", a.tr("语义索引（RAG）", "Semantic index (RAG)", "セマンティックインデックス") + " [" + indexState + "]", []string{"status", "build", "clear"}},
+		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
+		{"/tools", a.tr("只读文件工具", "Read-only workspace tools", "読み取り専用ツール") + " [" + toolsState + "]", []string{"on", "off"}},
+		{"/think", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
+		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
+		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
+		{"/session", a.tr("切换会话", "Switch or resume a session", "会話を切り替え"), nil},
+		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
+		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
+		{"/show", a.tr("查看对话内容", "Show conversation", "会話の内容を表示"), nil},
+		{"/tokens", a.tr("查看 Token 用量", "Show token usage", "トークン使用量を表示"), nil},
+		{"/config", a.tr("查看当前配置", "Show configuration", "現在の設定を表示"), nil},
+		{"/image", a.tr("管理图片", "Manage images", "画像を管理"), []string{"paste", "list", "drop", "reuse"}},
+		{"/editor", a.tr("外部编辑器编写长消息", "Edit a long message externally", "外部エディターで編集"), nil},
+		{"/rename", a.tr("重命名会话", "Rename a session", "会話の名前を変更"), nil},
+		{"/delete", a.tr("删除会话", "Delete a session", "会話を削除"), nil},
+		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
+		{"/lang", a.tr("切换语言", "Change language", "言語を変更") + " [" + a.lang + "]", []string{"zh", "en", "ja"}},
+		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
+		{"/exit", a.tr("退出（别名 /quit /q）", "Exit (aliases /quit /q)", "終了（別名 /quit /q）"), nil},
+	}
+}
+
 func (a *app) commandMenu() bool {
-	names := []string{"/model", "/new", "/session", "/history", "/show", "/rename", "/delete", "/clear", "/image", "/editor", "/export", "/lang", "/think", "/tokens", "/config", "/exit"}
-	labels := []string{
-		a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"),
-		a.tr("新建会话", "Start a new session", "新しい会話を開始"),
-		a.tr("继续会话", "Resume a session", "会話を再開"),
-		a.tr("搜索会话", "Search sessions", "会話を検索"),
-		a.tr("查看对话内容", "Show conversation", "会話の内容を表示"),
-		a.tr("重命名会话", "Rename a session", "会話の名前を変更"),
-		a.tr("删除会话", "Delete a session", "会話を削除"),
-		a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"),
-		a.tr("管理图片", "Manage images", "画像を管理"),
-		a.tr("用外部编辑器编写长消息", "Edit a long message externally", "外部エディターで長文を編集"),
-		a.tr("导出会话", "Export a session", "会話を書き出す"),
-		a.tr("切换语言", "Change language", "言語を変更"),
-		a.tr("切换推理模式", "Change thinking mode", "思考モードを変更"),
-		a.tr("查看 Token 用量", "Show token usage", "トークン使用量を表示"),
-		a.tr("查看当前配置", "Show configuration", "現在の設定を表示"),
-		a.tr("退出 hoshi", "Exit hoshi", "hoshi を終了"),
+	cmds := a.slashCommands()
+	labels := make([]string, len(cmds))
+	for i, c := range cmds {
+		labels[i] = fmt.Sprintf("%-9s  %s", c.name, c.desc)
 	}
-	for i, name := range names {
-		labels[i] = name + " · " + labels[i]
+	idx, err := a.editor.Select(a.tr("命令（↑↓ 选择 · 输入筛选 · Esc 取消）", "Commands (↑↓ move · type to filter · Esc cancel)", "コマンド（↑↓ 選択 · 入力で絞込 · Esc 取消）"), labels)
+	if err != nil || idx < 0 || idx >= len(cmds) {
+		return true
 	}
-	idx, err := a.editor.Select(a.tr("选择命令（↑↓、Enter、Esc）", "Choose a command (↑↓, Enter, Esc)", "コマンドを選択（↑↓、Enter、Esc）"), labels)
-	return err != nil || a.command(names[idx])
+	return a.command(cmds[idx].name)
+}
+
+func (a *app) showHelp() {
+	cmds := a.slashCommands()
+	var b strings.Builder
+	for _, c := range cmds {
+		if a.color {
+			fmt.Fprintf(&b, "  \x1b[36m%-9s\x1b[0m  \x1b[90m%s\x1b[39m\n", c.name, c.desc)
+		} else {
+			fmt.Fprintf(&b, "  %-9s  %s\n", c.name, c.desc)
+		}
+	}
+	fmt.Fprint(a.out, b.String())
+	a.line("  " + a.tr("Enter 发送 · Esc+Enter 换行 · Tab 补全 · Ctrl+O 工具 · Ctrl+T 推理 · Ctrl+G 粘贴图片 · Ctrl+R 查历史 · Ctrl+C×2/Ctrl+D 退出",
+		"Enter send · Esc+Enter newline · Tab complete · Ctrl+O tools · Ctrl+T thinking · Ctrl+G paste image · Ctrl+R history · Ctrl+C×2/Ctrl+D exit",
+		"Enter 送信 · Esc+Enter 改行 · Tab 補完 · Ctrl+O ツール · Ctrl+T 思考 · Ctrl+G 画像貼付 · Ctrl+R 履歴 · Ctrl+C×2/Ctrl+D 終了"))
+}
+
+func (a *app) suggestCommands(unknown string) []string {
+	lower := strings.ToLower(strings.TrimSpace(unknown))
+	if !strings.HasPrefix(lower, "/") {
+		return nil
+	}
+	needle := strings.TrimPrefix(lower, "/")
+	if needle == "" {
+		return nil
+	}
+	var out []string
+	for _, c := range a.slashCommands() {
+		name := strings.TrimPrefix(c.name, "/")
+		if strings.HasPrefix(name, needle) || strings.Contains(name, needle) {
+			out = append(out, c.name)
+			if len(out) == 3 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (a *app) completeCommand(current string) (string, []string) {
+	trimmed := strings.TrimLeft(current, " ")
+	if !strings.HasPrefix(trimmed, "/") {
+		return "", nil
+	}
+	cmds := a.slashCommands()
+	if space := strings.IndexByte(trimmed, ' '); space >= 0 {
+		cmdName := strings.ToLower(trimmed[:space])
+		subPrefix := strings.ToLower(strings.TrimLeft(trimmed[space+1:], " "))
+		for _, c := range cmds {
+			if c.name == cmdName && len(c.subs) > 0 {
+				var matches []string
+				for _, sub := range c.subs {
+					if strings.HasPrefix(sub, subPrefix) {
+						matches = append(matches, c.name+" "+sub)
+					}
+				}
+				if len(matches) == 1 {
+					return matches[0], nil
+				}
+				if len(matches) > 1 {
+					return "", matches
+				}
+				return "", nil
+			}
+		}
+		return "", nil
+	}
+	lower := strings.ToLower(trimmed)
+	var names []string
+	var labels []string
+	for _, c := range cmds {
+		if strings.HasPrefix(c.name, lower) {
+			names = append(names, c.name)
+			labels = append(labels, fmt.Sprintf("%-9s  %s", c.name, c.desc))
+		}
+	}
+	if len(names) == 1 {
+		for _, c := range cmds {
+			if c.name == names[0] && len(c.subs) > 0 {
+				return names[0] + " ", nil
+			}
+		}
+		return names[0], nil
+	}
+	if len(names) > 1 {
+		lcp := commonPrefix(names)
+		if len(lcp) > len(trimmed) {
+			return lcp, nil
+		}
+		return "", labels
+	}
+	return "", nil
+}
+
+func commonPrefix(items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	prefix := items[0]
+	for _, s := range items[1:] {
+		for !strings.HasPrefix(s, prefix) {
+			if prefix == "" {
+				return ""
+			}
+			prefix = prefix[:len(prefix)-1]
+		}
+	}
+	return prefix
 }
 
 func (a *app) promptText(label string) (string, bool) {
@@ -107,6 +260,49 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
+	case "/tools":
+		modes := []string{"on", "off"}
+		current := "off"
+		if a.cfg.Tools {
+			current = "on"
+		}
+		idx, err := a.editor.Select(a.tr("只读文件工具", "Read-only workspace tools", "読み取り専用ツール")+" · "+current, []string{
+			"on · " + a.tr("开启（ls / find / grep / read）", "On (ls / find / grep / read)", "有効（ls / find / grep / read）"),
+			"off · " + a.tr("关闭（纯聊天，最省 Token）", "Off (chat only, fewest tokens)", "無効（チャットのみ、トークン最小）"),
+		}, slices.Index(modes, current))
+		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
+	case "/eco":
+		modes := []string{"on", "off"}
+		current := "off"
+		if a.cfg.Eco {
+			current = "on"
+		}
+		idx, err := a.editor.Select(a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード")+" · "+current, []string{
+			"on · " + a.tr("开启（缩历史/工具/图片与输出预算）", "On (tighter history, tools, images & output)", "有効（履歴・ツール・画像・出力を節約）"),
+			"off · " + a.tr("关闭（标准预算）", "Off (standard budgets)", "無効（標準予算）"),
+		}, slices.Index(modes, current))
+		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
+	case "/style":
+		modes := []string{"brief", "normal", "detailed"}
+		current := a.cfg.Style
+		if current == "" {
+			current = "normal"
+		}
+		idx, err := a.editor.Select(a.tr("回答详略风格", "Response style", "回答の詳しさ")+" · "+a.styleLabel(current), []string{
+			"brief · " + a.tr("简洁（直给结论、零废话）", "Brief (direct answer, no filler)", "簡潔（結論優先、無駄なし）"),
+			"normal · " + a.tr("标准（模型默认，0 额外 Token）", "Normal (model default, 0 extra tokens)", "標準（モデル既定、追加トークンなし）"),
+			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
+		}, slices.Index(modes, current))
+		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
 	case "/new":
 		name, ok := a.promptText(a.tr("会话名称（留空使用默认名称）", "Session name (blank uses the default)", "会話名（空欄で既定名）"))
 		return []string{name}, ok
@@ -151,8 +347,8 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 	case "/clear":
 		return nil, a.confirm(a.tr("清空发送给模型的上下文？", "Clear the context sent to the model?", "モデルに送る文脈を消去しますか？"),
 			a.tr("清空上下文", "Clear context", "文脈を消去"))
-	case "/exit":
-		return nil, a.confirm(a.tr("退出 hoshi？", "Exit hoshi?", "hoshi を終了しますか？"), a.tr("退出", "Exit", "終了"))
+	case "/exit", "/quit", "/q":
+		return nil, true
 	case "/image":
 		return a.imageOptions()
 	case "/editor":
@@ -283,4 +479,84 @@ func (a *app) editMessage(initial string) {
 	}
 	a.draft = []terminal.Part{{Paste: &text}}
 	a.line(a.tr("长消息已放入输入框，按 Enter 发送。", "Message loaded into the draft. Press Enter to send.", "入力欄に読み込みました。Enter で送信します。"))
+}
+
+func (a *app) compactContext() {
+	var history []chat.Pair
+	start := min(max(a.session.ContextStart, 0), len(a.session.Turns))
+	for _, t := range a.session.Turns[start:] {
+		if t.Status == "complete" && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
+			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
+		}
+	}
+	if len(history) < 2 {
+		a.line(a.tr("当前上下文较短，无需压缩。", "Current context is already short; nothing to compact.", "現在の文脈は短いため圧縮は不要です。"))
+		return
+	}
+	if a.session.Model == "" {
+		a.problem(errors.New(a.tr("请先用 /model <ID> 设置模型。", "Choose a model with /model <ID>.", "/model <ID> でモデルを選んでください。")))
+		return
+	}
+	compactPrompt := "Summarize our conversation so far into concise bullet points. Preserve key facts, file paths, decisions, and open questions. Output only the summary."
+	maxOut := min(a.cfg.MaxOutput, 1024)
+	if maxOut < 1 {
+		maxOut = 1024
+	}
+	req, _, _, err := chat.Trim(chat.Request{
+		Model:     a.session.Model,
+		Text:      compactPrompt,
+		History:   history,
+		MaxOutput: maxOut,
+		Thinking:  a.cfg.Thinking,
+	}, a.cfg.MaxInput)
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	preview := replyPreview{out: a.out, size: a.replySize, color: a.color, immediate: a.replySize != nil}
+	stopSpinner := func() {}
+	if a.markdown != nil {
+		stopSpinner = preview.showSpinner(a.tr("正在压缩上下文…", "Compacting context…", "文脈を圧縮中…"))
+	}
+	result := a.backend.Send(ctx, req, nil)
+	stopSpinner()
+	if result.Err != nil {
+		a.problem(result.Err)
+		return
+	}
+	summary := strings.TrimSpace(result.Text)
+	if summary == "" {
+		a.problem(errors.New("empty summary"))
+		return
+	}
+	t := store.Turn{
+		Model:     a.effectiveModel(),
+		User:      "[context summary]",
+		Assistant: summary,
+		Usage:     result.Usage,
+		Status:    "complete",
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if price, ok := a.modelPrice(t.Model); ok {
+		if cost, ok := chat.EstimateCost(price, t.Usage); ok {
+			t.EstimatedCost, t.CostSource = &cost, price.Source
+		}
+	}
+	before := len(a.session.Turns)
+	if e := a.history.SaveTurn(&a.session, t, nil); e != nil {
+		a.problem(e)
+		if len(a.session.Turns) == before {
+			a.session.Turns = append(a.session.Turns, t)
+		}
+	}
+	next := a.session
+	next.ContextStart = len(next.Turns) - 1
+	if e := a.history.State(&next); e != nil {
+		a.problem(e)
+		return
+	}
+	a.session = next
+	a.line(fmt.Sprintf(a.tr("已将 %d 轮历史压缩为 1 条摘要。", "Compacted %d turns into 1 summary.", "%d ターンの履歴を 1 件の要約に圧縮しました。"), len(history)))
 }

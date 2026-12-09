@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -47,7 +49,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	var opt store.Options
 	var showVersion, clipboard, current bool
-	var saveImages, stream bool
+	var saveImages, stream, toolsFlag, ecoFlag bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -58,6 +60,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Profile, "profile", "", "AWS Profile")
 	flags.StringVar(&opt.Model, "model", "", "model ID or alias")
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
+	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, or detailed")
 	flags.StringVar(&opt.ResponseTimeout, "response-timeout", "", "OpenAI-compatible response idle timeout, e.g. 5m or 10m")
 	flags.StringVar(&opt.Language, "lang", "", "zh, en or ja")
 	flags.StringVar(&prompt, "prompt", "", "send one message and exit")
@@ -67,6 +70,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "maximum output tokens")
 	flags.BoolVar(&opt.NoHistory, "no-history", false, "do not read or save chat history or preferences")
 	flags.BoolVar(&opt.NoSaveImages, "no-save-images", false, "remember not to save new image bytes")
+	flags.BoolVar(&opt.NoTools, "no-tools", false, "disable read-only workspace tools (chat only)")
+	flags.BoolVar(&opt.NoReadOutside, "no-read-outside", false, "restrict read-only tools to the current workspace")
+	flags.BoolVar(&toolsFlag, "tools", true, "enable read-only workspace tools (ls, find, grep, read); use --tools=false to disable")
+	flags.BoolVar(&ecoFlag, "eco", false, "enable token-saver mode (tighter history, tool, image, and output budgets)")
 	flags.BoolVar(&saveImages, "save-images", false, "save new image bytes; use --save-images=false to disable")
 	flags.BoolVar(&stream, "stream", true, "OpenAI-compatible streaming; use --stream=false for JSON")
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
@@ -88,6 +95,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			opt.SaveImages = &saveImages
 		case "stream":
 			opt.Stream = &stream
+		case "tools":
+			opt.Tools = &toolsFlag
+		case "eco":
+			opt.Eco = &ecoFlag
 		}
 	})
 	if flags.NArg() != 0 {
@@ -224,6 +235,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.markdown = newReplyRenderer(width)
 	}
 	a.editor.ReadFile = a.readFile
+	a.editor.Complete = a.completeCommand
+	a.editor.OnHotkey = a.handleHotkey
+	a.editor.Color = a.color
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
 		if name == "" {
@@ -261,28 +275,41 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		base := a.replySize
 		a.replySize = func() (int, int) {
 			width, height := base()
-			if height > 4 {
-				height -= 2
+			if height > 3 {
+				height -= 1
 			}
 			return width, height
 		}
 		a.editor.SetBottom(a.footerLines)
 		defer a.editor.ReleaseBottom()
 		a.editor.PaintBottom()
+		a.showWelcome()
 	}
+	var lastEmptyCtrlC time.Time
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
 		if errors.Is(e, io.EOF) {
 			return 0
 		}
+		if errors.Is(e, terminal.ErrInterruptedEmpty) {
+			a.draft = nil
+			if !lastEmptyCtrlC.IsZero() && time.Since(lastEmptyCtrlC) < 1500*time.Millisecond {
+				return 0
+			}
+			lastEmptyCtrlC = time.Now()
+			a.line(a.tr("再按一次 Ctrl+C 退出（或 Ctrl+D / /q）", "Press Ctrl+C again to exit (or Ctrl+D / /q)", "もう一度 Ctrl+C で終了（または Ctrl+D / /q）"))
+			continue
+		}
 		if errors.Is(e, terminal.ErrInterrupted) {
 			a.draft = nil
+			lastEmptyCtrlC = time.Time{}
 			continue
 		}
 		if e != nil {
 			fmt.Fprintln(stderr, clean(e.Error()))
 			return 1
 		}
+		lastEmptyCtrlC = time.Time{}
 		if !a.dispatch(parts) {
 			return 0
 		}
@@ -306,6 +333,8 @@ type app struct {
 	literalInput   bool
 	branch         string
 	branchAt       time.Time
+	indexMu        sync.Mutex
+	index          *codeIndex
 }
 
 func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {
@@ -417,6 +446,136 @@ func (a *app) showThinking() {
 	}
 	a.line(a.tr("推理模式：", "Thinking mode: ", "推論モード：") + string(mode))
 }
+func (a *app) showTools() {
+	if a.cfg.Tools {
+		a.line(a.tr("只读工具：开启（ls / find / grep / read）", "Read-only tools: on (ls / find / grep / read)", "読み取り専用ツール：有効（ls / find / grep / read）"))
+	} else {
+		a.line(a.tr("只读工具：关闭（纯聊天）", "Read-only tools: off (chat only)", "読み取り専用ツール：無効（チャットのみ）"))
+	}
+}
+
+func (a *app) showEco() {
+	var extras []string
+	if a.cfg.Index.Enabled {
+		extras = append(extras, a.tr("RAG", "RAG", "RAG"))
+	}
+	if a.cfg.Search.Enabled {
+		extras = append(extras, a.tr("联网搜索", "web search", "ウェブ検索"))
+	}
+	if a.cfg.Eco {
+		line := a.tr("省 Token 模式：开启（历史 4 轮 · 输入 12k · 输出 1024 · 工具与图片收紧", "Token-saver mode: on (4 turns · 12k in · 1024 out · compact tools & images", "トークン節約モード：有効（履歴 4 ターン · 入力 12k · 出力 1024 · ツールと画像を節約")
+		if len(extras) > 0 {
+			line += " · " + strings.Join(extras, " / ") + a.tr(" 已关闭", " off", " 停止")
+		}
+		a.line(line + "）")
+		return
+	}
+	if len(extras) > 0 {
+		a.line(a.tr("省 Token 模式：关闭（", "Token-saver mode: off (", "トークン節約モード：無効（") + strings.Join(extras, " / ") + a.tr(" 可用）", " available)", " 利用可能）"))
+		return
+	}
+	a.line(a.tr("省 Token 模式：关闭", "Token-saver mode: off", "トークン節約モード：無効"))
+}
+
+func (a *app) styleLabel(mode string) string {
+	switch mode {
+	case "brief":
+		return a.tr("简洁", "brief", "簡潔")
+	case "detailed":
+		return a.tr("详细", "detailed", "詳細")
+	default:
+		return a.tr("标准", "normal", "標準")
+	}
+}
+
+func (a *app) showStyle() {
+	mode := a.cfg.Style
+	if mode == "" {
+		mode = "normal"
+	}
+	a.line(a.tr("回答风格：", "Response style: ", "回答スタイル：") + mode + " (" + a.styleLabel(mode) + ")")
+}
+
+func (a *app) runUpdate() {
+	if !update.Supported() {
+		a.line(fmt.Sprintf(a.tr("当前平台 %s/%s 不支持在线更新。", "Self-update is unavailable on %s/%s.", "このプラットフォーム %s/%s ではオンライン更新を利用できません。"), runtime.GOOS, runtime.GOARCH))
+		return
+	}
+	a.line(a.tr("正在检查更新…", "Checking for updates…", "更新を確認中…"))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	latest, available, err := update.Check(ctx, version)
+	cancel()
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	if !available {
+		a.line(fmt.Sprintf(a.tr("已是最新版本（当前 %s，最新稳定版 %s）。", "Already up to date (%s; latest stable: %s).", "最新版です（現在 %s、最新安定版 %s）。"), version, latest))
+		return
+	}
+	a.line(fmt.Sprintf(a.tr("发现新版本 %s（当前 %s）。", "New release %s available (current: %s).", "新しいリリース %s があります（現在 %s）。"), latest, version))
+	if a.editor == nil {
+		a.line(a.tr("请在交互会话中确认安装，或运行 hoshi update。", "Run hoshi update to install it.", "インストールするには hoshi update を実行してください。"))
+		return
+	}
+	if !a.confirm(a.tr("现在下载并安装？", "Download and install now?", "今すぐダウンロードしてインストールしますか？"), a.tr("下载并安装", "Download and install", "ダウンロードしてインストール")) {
+		a.line(a.tr("已取消更新。", "Update cancelled.", "更新をキャンセルしました。"))
+		return
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
+	err = update.Run(ctx, version, a.out)
+	cancel()
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	if runtime.GOOS == "windows" {
+		a.line(a.tr("更新已准备完成，退出 hoshi 后自动安装。", "Update prepared; it installs after hoshi exits.", "更新の準備ができました。hoshi の終了後にインストールされます。"))
+	} else {
+		a.line(a.tr("更新完成。退出并重新启动 hoshi 后生效。", "Update installed. Restart hoshi to use it.", "更新が完了しました。hoshi を再起動すると反映されます。"))
+	}
+}
+
+func (a *app) showWelcome() {
+	width := 80
+	if a.replySize != nil {
+		width, _ = a.replySize()
+	}
+	fmt.Fprintln(a.out, a.headerLine(width))
+}
+
+func (a *app) handleHotkey(k byte) (string, bool) {
+	switch k {
+	case 15: // Ctrl+O toggles read-only workspace tools
+		a.cfg.Tools = !a.cfg.Tools
+		value := a.cfg.Tools
+		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+			p.Tools = &value
+			return nil
+		}))
+		if a.cfg.Tools {
+			return a.tr("✓ 只读工具已开启（ls / find / grep / read）", "✓ Read-only tools enabled (ls / find / grep / read)", "✓ 読み取り専用ツールを有効化（ls / find / grep / read）"), true
+		}
+		return a.tr("· 只读工具已关闭（纯聊天模式）", "· Read-only tools disabled (chat-only)", "· 読み取り専用ツールを無効化（チャット専用）"), true
+	case 20: // Ctrl+T cycles thinking mode: off -> on -> auto -> off
+		switch a.cfg.Thinking {
+		case chat.ThinkingOff:
+			a.cfg.Thinking = chat.ThinkingOn
+		case chat.ThinkingOn:
+			a.cfg.Thinking = chat.ThinkingAuto
+		default:
+			a.cfg.Thinking = chat.ThinkingOff
+		}
+		mode := string(a.cfg.Thinking)
+		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+			p.Thinking = mode
+			return nil
+		}))
+		return a.tr("· 推理模式：", "· Thinking mode: ", "· 推論モード：") + mode, true
+	default:
+		return "", false
+	}
+}
 
 func (a *app) formatReply(s string) string {
 	s = clean(s)
@@ -430,6 +589,18 @@ func (a *app) formatReply(s string) string {
 	return s + "\n"
 }
 
+func (a *app) formatReplyPreview(s string) string {
+	s = clean(s)
+	if a.markdown != nil {
+		width := a.markdown.width
+		if a.replySize != nil {
+			width, _ = a.replySize()
+		}
+		return safeMarkdownOutput(a.markdown.renderPreview(s, width, a.color))
+	}
+	return s + "\n"
+}
+
 func (a *app) renderReply(s string) { fmt.Fprint(a.out, a.formatReply(s)) }
 func (a *app) textOnly() bool       { v := a.cfg.ModelInfo(a.session.Model).Vision; return v != nil && !*v }
 func (a *app) imageBlocked() error {
@@ -439,7 +610,7 @@ func (a *app) paste() (chat.Image, error) {
 	if a.textOnly() {
 		return chat.Image{}, a.imageBlocked()
 	}
-	return images.Paste(context.Background(), a.cfg.MaxEdge, a.cfg.MaxBytes)
+	return images.Paste(context.Background(), a.imageMaxEdge(), a.imageMaxBytes())
 }
 
 func (a *app) dispatch(parts []terminal.Part) bool {
@@ -463,7 +634,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	}
 	msg := text.String()
-	if !a.literalInput && !hasPaste && strings.HasPrefix(msg, "/") && !strings.HasPrefix(msg, "//") && !strings.Contains(msg, "\n") {
+	if !a.literalInput && !hasPaste && isSlashCommand(msg) {
 		a.draft = pending
 		if a.editor != nil {
 			a.editor.Remember(msg)
@@ -482,6 +653,24 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.problem(errors.New(a.tr("请先用 /model <ID> 设置模型。", "Choose a model with /model <ID>.", "/model <ID> でモデルを選んでください。")))
 		a.requestFailed = true
 		return true
+	}
+	if !a.literalInput && strings.TrimSpace(msg) != "" {
+		rewritten, inlineImgs, imgErr := a.extractInlineImages(msg)
+		if imgErr != nil {
+			a.problem(imgErr)
+			a.requestFailed = true
+			return true
+		}
+		if len(inlineImgs) > 0 {
+			msg = rewritten
+			for _, img := range inlineImgs {
+				a.line(fmt.Sprintf(
+					a.tr("· 已附加图片：%s (%d×%d · %.1f KiB)", "· Attached image: %s (%d×%d · %.1f KiB)", "· 画像を添付：%s (%d×%d · %.1f KiB)"),
+					img.Name, img.Width, img.Height, float64(len(img.Data))/1024,
+				))
+				imgs = append(imgs, img)
+			}
+		}
 	}
 	if len(imgs) > 0 && a.textOnly() {
 		a.problem(a.imageBlocked())
@@ -503,22 +692,55 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
 		}
 	}
+	if a.cfg.Eco && len(history) > ecoHistoryTurns {
+		history = history[len(history)-ecoHistoryTurns:]
+	}
 	requestSystem := a.cfg.System
 	var toolDefinitions []chat.ToolDefinition
-	if backend, ok := a.backend.(*chat.OpenAI); ok && backend.SupportsTools() && a.cfg.MaxInput > toolInputReserve+toolSchemaBudget {
-		requestSystem = strings.TrimSpace(requestSystem + "\n\nWhen the user asks to read, inspect, quote, summarize, or answer from a workspace file, you MUST call read_file before answering. Never claim that file access is unavailable when read_file is available. For other requests, use read_file only when workspace context is needed.")
-		toolDefinitions = []chat.ToolDefinition{readFileTool}
+	schemaBudget := toolSchemaBudget
+	rag := a.ragAvailable()
+	web := a.webSearchAvailable()
+	type toolCapable interface{ SupportsTools() bool }
+	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.cfg.Tools && a.cfg.MaxInput > toolInputReserve+schemaBudget {
+		requestSystem = workspaceSystemPrompt(requestSystem, a.cfg.Eco, rag, web, a.cfg.ReadOutside)
+		toolDefinitions = workspaceTools
+		if rag {
+			toolDefinitions = append(toolDefinitions, semanticSearchTool)
+			schemaBudget += ragToolSchemaBudget
+		}
+		if web {
+			toolDefinitions = append(toolDefinitions, webSearchTool)
+			schemaBudget += webSearchToolSchemaBudget
+		}
 	}
+	requestSystem = appendSystemInstruction(requestSystem, styleInstruction(a.cfg.Style, a.cfg.Eco))
 	inputBudget := a.cfg.MaxInput
-	if len(toolDefinitions) > 0 {
-		inputBudget -= toolInputReserve + toolSchemaBudget
+	if a.cfg.Eco && inputBudget > ecoMaxInput {
+		inputBudget = ecoMaxInput
 	}
-	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: a.cfg.MaxOutput, Thinking: a.cfg.Thinking}, inputBudget)
+	if len(toolDefinitions) > 0 {
+		reserve := toolInputReserve
+		if a.cfg.Eco && reserve > 3000 {
+			reserve = 3000
+		}
+		if inputBudget > reserve+schemaBudget {
+			inputBudget -= reserve + schemaBudget
+		}
+	}
+	maxOutput := a.cfg.MaxOutput
+	if a.cfg.Style == "brief" && maxOutput == 256000 {
+		maxOutput = briefMaxOutput
+	}
+	if a.cfg.Eco && maxOutput > ecoMaxOutput {
+		maxOutput = ecoMaxOutput
+	}
+	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: maxOutput, Thinking: a.cfg.Thinking}, inputBudget)
 	if err == nil && len(toolDefinitions) > 0 {
-		estimated += toolSchemaBudget
-		req.ToolHandler = workspaceFileTool
-		if requiresReadFile(msg) {
-			req.ToolChoice = "required"
+		estimated += schemaBudget
+		req.ToolRichHandler = a.workspaceRichToolHandler
+		if a.cfg.Eco {
+			req.MaxToolRounds = ecoToolRounds
+			req.MaxToolCalls = ecoToolCalls
 		}
 	}
 	if err != nil {
@@ -540,18 +762,28 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed bool
 	started := time.Now()
-	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReply, color: a.color}
+	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReplyPreview, color: a.color, immediate: a.replySize != nil}
 	stopSpinner := func() {}
 	if a.markdown != nil {
 		stopSpinner = preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…"))
 	}
+	turnToolCalls := 0
 	if len(toolDefinitions) > 0 {
-		req.OnToolCall = func(chat.ToolCall) {
+		req.OnToolCall = func(call chat.ToolCall) {
 			stopSpinner()
-			a.line(a.tr("读取工作区文件…", "Reading a workspace file…", "ワークスペースのファイルを読み込み中…"))
+			preview.reset()
 			streamed = false
 			if a.markdown != nil {
-				stopSpinner = preview.showSpinner(a.tr("读取文件后继续生成…", "Reading file, then continuing…", "ファイルを読み、回答を続けます…"))
+				stopSpinner = preview.showSpinner(formatToolCallSummary(call) + "…")
+			}
+		}
+		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
+			turnToolCalls++
+			stopSpinner()
+			preview.reset()
+			fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
+			if a.markdown != nil {
+				stopSpinner = preview.showSpinner(a.tr("继续分析中…", "Continuing…", "分析を続けています…"))
 			}
 		}
 	}
@@ -629,16 +861,35 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if a.replySize == nil {
 		a.tokens(t.Usage, t.Model, elapsed)
 	} else {
-		summary := fmt.Sprintf("%.1fs", elapsed.Seconds())
+		parts := []string{fmt.Sprintf("%.1fs", elapsed.Seconds())}
 		if u := t.Usage; u != nil {
-			summary += fmt.Sprintf("  ·  ↑ %d  ↓ %d tok  ·  %.1f tok/s", u.InputTokens, u.OutputTokens, float64(u.OutputTokens)/elapsed.Seconds())
+			parts = append(parts, fmt.Sprintf("↑%s ↓%s", terminal.FormatTokens(u.InputTokens), terminal.FormatTokens(u.OutputTokens)))
+			if u.CacheReadTokens > 0 || u.CacheWriteTokens > 0 {
+				denom := u.UncachedInput() + max(0, u.CacheReadTokens) + max(0, u.CacheWriteTokens)
+				if denom > 0 {
+					hit := float64(max(0, u.CacheReadTokens)) / float64(denom) * 100
+					parts = append(parts, fmt.Sprintf("CH%.0f%%", hit))
+				}
+			}
+			if turnToolCalls == 1 {
+				parts = append(parts, "1 tool")
+			} else if turnToolCalls > 1 {
+				parts = append(parts, fmt.Sprintf("%d tools", turnToolCalls))
+			}
+			if elapsed > 0 {
+				parts = append(parts, fmt.Sprintf("%.1f tok/s", float64(u.OutputTokens)/elapsed.Seconds()))
+			}
 			if t.EstimatedCost != nil {
-				summary += fmt.Sprintf("  ·  ≈$%.6f", *t.EstimatedCost)
+				parts = append(parts, fmt.Sprintf("≈$%.4f", *t.EstimatedCost))
+			}
+		} else if turnToolCalls > 0 {
+			if turnToolCalls == 1 {
+				parts = append(parts, "1 tool")
 			} else {
-				summary += "  ·  $?"
+				parts = append(parts, fmt.Sprintf("%d tools", turnToolCalls))
 			}
 		}
-		a.line(summary)
+		a.line("  " + strings.Join(parts, " · "))
 		fmt.Fprintln(a.out)
 	}
 	return true
@@ -765,7 +1016,7 @@ func (a *app) command(msg string) bool {
 		}
 	}
 	switch command {
-	case "/exit":
+	case "/exit", "/quit", "/q":
 		if len(args) == 0 {
 			return false
 		}
@@ -882,6 +1133,12 @@ func (a *app) command(msg string) bool {
 			a.draft = nil
 		}
 		a.line(a.tr("已删除", "Deleted", "削除しました"))
+	case "/compact":
+		if len(args) != 0 {
+			bad()
+			break
+		}
+		a.compactContext()
 	case "/clear":
 		if len(args) != 0 {
 			bad()
@@ -968,6 +1225,77 @@ func (a *app) command(msg string) bool {
 		if len(args) == 1 {
 			a.showModel()
 		}
+	case "/tools":
+		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+			enabled := args[0] == "on"
+			a.cfg.Tools = enabled
+			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+				value := enabled
+				p.Tools = &value
+				return nil
+			}))
+		} else if len(args) != 0 {
+			a.line(a.tr("用法：/tools [on|off]", "Usage: /tools [on|off]", "使い方：/tools [on|off]"))
+			break
+		}
+		a.showTools()
+	case "/eco":
+		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+			enabled := args[0] == "on"
+			a.cfg.Eco = enabled
+			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+				value := enabled
+				p.Eco = &value
+				return nil
+			}))
+		} else if len(args) != 0 {
+			a.line(a.tr("用法：/eco [on|off]", "Usage: /eco [on|off]", "使い方：/eco [on|off]"))
+			break
+		}
+		a.showEco()
+	case "/style":
+		if len(args) == 1 && (args[0] == "brief" || args[0] == "normal" || args[0] == "detailed") {
+			a.cfg.Style = args[0]
+			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+				p.Style = args[0]
+				return nil
+			}))
+		} else if len(args) != 0 {
+			a.line(a.tr("用法：/style [brief|normal|detailed]", "Usage: /style [brief|normal|detailed]", "使い方：/style [brief|normal|detailed]"))
+			break
+		}
+		a.showStyle()
+	case "/index":
+		if len(args) == 0 || len(args) == 1 && args[0] == "status" {
+			a.showIndex()
+			break
+		}
+		if len(args) != 1 {
+			a.line(a.tr("用法：/index [status|build|clear]", "Usage: /index [status|build|clear]", "使い方：/index [status|build|clear]"))
+			break
+		}
+		switch args[0] {
+		case "build", "refresh":
+			if a.cfg.Eco {
+				a.problem(errors.New(a.tr("省 Token 模式已开启，RAG 已停用。先关闭 eco 再构建索引。", "Token-saver mode is on; turn /eco off before building the index.", "トークン節約モードが有効なため、先に /eco をオフにしてください。")))
+				break
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			err := a.buildIndex(ctx)
+			cancel()
+			a.problem(err)
+		case "clear":
+			a.problem(a.clearSemanticIndex())
+			a.line(a.tr("语义索引已清除。", "Semantic index cleared.", "セマンティックインデックスを削除しました。"))
+		default:
+			bad()
+		}
+	case "/update":
+		if len(args) != 0 {
+			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))
+			break
+		}
+		a.runUpdate()
 	case "/config":
 		if len(args) != 0 {
 			bad()
@@ -975,22 +1303,42 @@ func (a *app) command(msg string) bool {
 		}
 		a.showModel()
 		a.showThinking()
+		a.showTools()
+		a.showEco()
+		a.showStyle()
+		a.showIndex()
+		a.showSearch()
 		if a.cfg.Provider == "openai" {
 			a.line(a.cfg.Endpoint)
 			a.line("response_timeout=" + a.cfg.ResponseTimeout.String())
 		} else {
 			a.line("AWS Region: " + a.cfg.Region + " · Profile: " + a.cfg.Profile)
 		}
-		a.line(fmt.Sprintf("max_input_tokens=%d · max_output_tokens=%d · history=%t · save_images=%t · lang=%s", a.cfg.MaxInput, a.cfg.MaxOutput, a.cfg.History, a.cfg.SaveImages, a.lang))
-	case "/help", "/":
-		a.line("/model [ID] · /session [ID] · /new [name] · /history [query] · /resume [ID]\n/show [n] · /rename [ID [name]] · /delete [ID] · /clear · /tokens\n/image [path|paste|list|drop|reuse] · /export [path] · /config · /lang [zh|en|ja] · /exit\n/think [on|off|auto]")
-		a.line(a.tr("Enter 发送 · Esc+Enter 换行 · Ctrl+G 粘贴图片 · Backspace/Delete 删除占位符 · Ctrl+X 再 Ctrl+E 展开粘贴文本 · Ctrl+R 查输入历史", "Enter send · Esc+Enter newline · Ctrl+G paste image · Backspace/Delete remove chip · Ctrl+X then Ctrl+E expand pasted text · Ctrl+R search input history", "Enter 送信 · Esc+Enter 改行 · Ctrl+G 画像貼り付け · Backspace/Delete マーカー削除 · Ctrl+X の後 Ctrl+E で貼り付けを展開 · Ctrl+R 入力履歴検索"))
-		a.line("/editor [text] · $VISUAL / $EDITOR")
-		if a.editor != nil && len(args) == 0 {
+		a.line(fmt.Sprintf("max_input_tokens=%d · max_output_tokens=%d · history=%t · save_images=%t · tools=%t · eco=%t · style=%s · lang=%s", a.cfg.MaxInput, a.cfg.MaxOutput, a.cfg.History, a.cfg.SaveImages, a.cfg.Tools, a.cfg.Eco, a.cfg.Style, a.lang))
+	case "/":
+		if len(args) != 0 {
+			bad()
+			break
+		}
+		if a.editor != nil {
 			return a.commandMenu()
 		}
+		a.showHelp()
+	case "/help":
+		if len(args) != 0 {
+			bad()
+			break
+		}
+		a.showHelp()
 	default:
-		bad()
+		if suggestions := a.suggestCommands(command); len(suggestions) > 0 {
+			a.line(fmt.Sprintf(
+				a.tr("未知命令 %s · 相近命令：%s · 输入 / 打开菜单", "Unknown command %s · Did you mean: %s · Type / for menu", "不明なコマンド %s · 候補：%s · / でメニュー"),
+				command, strings.Join(suggestions, ", "),
+			))
+		} else {
+			bad()
+		}
 	}
 	return true
 }
@@ -1055,12 +1403,12 @@ func (a *app) imageCommand(args []string) {
 			path, e = a.history.Attachment(a.session, t, i)
 		}
 		if e == nil {
-			img, e = images.Read(path, a.cfg.MaxEdge, a.cfg.MaxBytes)
+			img, e = images.Read(path, a.imageMaxEdge(), a.imageMaxBytes())
 		}
 	case len(args) == 2 && args[0] == "file":
-		img, e = images.Read(expandPath(args[1]), a.cfg.MaxEdge, a.cfg.MaxBytes)
+		img, e = images.Read(expandPath(args[1]), a.imageMaxEdge(), a.imageMaxBytes())
 	case len(args) == 1:
-		img, e = images.Read(expandPath(args[0]), a.cfg.MaxEdge, a.cfg.MaxBytes)
+		img, e = images.Read(expandPath(args[0]), a.imageMaxEdge(), a.imageMaxBytes())
 	default:
 		e = errors.New("usage: /image <path> | paste | list | drop [number|all] | reuse <turn> <number>")
 	}

@@ -9,7 +9,8 @@ import (
 func (a *app) rememberStartup(opt store.Options) {
 	if opt.Provider != "" || opt.Endpoint != "" || opt.Region != "" || opt.Profile != "" ||
 		opt.Thinking != "" || opt.ResponseTimeout != "" || opt.MaxInput != 0 || opt.MaxOutput != 0 ||
-		opt.NoSaveImages || opt.SaveImages != nil || opt.Stream != nil {
+		opt.NoSaveImages || opt.SaveImages != nil || opt.Stream != nil || opt.NoTools || opt.Tools != nil ||
+		opt.Eco != nil || opt.Style != "" {
 		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 			if opt.Provider != "" {
 				p.Provider = a.cfg.Provider
@@ -42,6 +43,17 @@ func (a *app) rememberStartup(opt store.Options) {
 			if opt.Stream != nil {
 				value := a.cfg.Stream
 				p.Stream = &value
+			}
+			if opt.NoTools || opt.Tools != nil {
+				value := a.cfg.Tools
+				p.Tools = &value
+			}
+			if opt.Eco != nil {
+				value := a.cfg.Eco
+				p.Eco = &value
+			}
+			if opt.Style != "" {
+				p.Style = a.cfg.Style
 			}
 			return nil
 		}))
