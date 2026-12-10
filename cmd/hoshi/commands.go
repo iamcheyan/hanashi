@@ -28,10 +28,6 @@ type slashCommand struct {
 }
 
 func (a *app) slashCommands() []slashCommand {
-	toolsState := a.tr("关闭", "off", "無効")
-	if a.toolsEnabled() {
-		toolsState = a.tr("开启", "on", "有効")
-	}
 	thinkState := string(a.cfg.Thinking)
 	if thinkState == "" {
 		thinkState = "auto"
@@ -65,7 +61,6 @@ func (a *app) slashCommands() []slashCommand {
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
 		{"/index", a.tr("语义索引（RAG）", "Semantic index (RAG)", "セマンティックインデックス") + " [" + indexState + "]", []string{"status", "build", "clear"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
-		{"/tools", a.tr("只读文件工具", "Read-only workspace tools", "読み取り専用ツール") + " [" + toolsState + "]", []string{"on", "off"}},
 		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
 		{"/show", a.tr("查看对话内容", "Show conversation", "会話の内容を表示"), nil},
@@ -82,23 +77,47 @@ func (a *app) slashCommands() []slashCommand {
 }
 
 func (a *app) showHelp() {
-	cmds := a.slashCommands()
-	var b strings.Builder
-	for _, c := range cmds {
-		if a.color {
-			fmt.Fprintf(&b, "  \x1b[36m%-9s\x1b[0m  \x1b[90m%s\x1b[39m\n", c.name, c.desc)
-		} else {
-			fmt.Fprintf(&b, "  %-9s  %s\n", c.name, c.desc)
-		}
+	commands := a.slashCommands()
+	rows := make([]infoRow, 0, len(commands))
+	for _, c := range commands {
+		rows = append(rows, infoRow{c.name, c.desc})
 	}
-	fmt.Fprint(a.out, b.String())
+	a.info(a.tr("命令", "Commands", "コマンド"), rows...)
 	a.showHotkeys()
 }
 
 func (a *app) showHotkeys() {
-	a.line("  " + a.tr("Enter 发送 · Esc+Enter 换行 · Tab 补全 · Ctrl+O 工具 · Ctrl+T 推理 · Ctrl+G 粘贴图片 · Ctrl+R 查历史 · Ctrl+C×2/Ctrl+D 退出",
-		"Enter send · Esc+Enter newline · Tab complete · Ctrl+O tools · Ctrl+T thinking · Ctrl+G paste image · Ctrl+R history · Ctrl+C×2/Ctrl+D exit",
-		"Enter 送信 · Esc+Enter 改行 · Tab 補完 · Ctrl+O ツール · Ctrl+T 思考 · Ctrl+G 画像貼付 · Ctrl+R 履歴 · Ctrl+C×2/Ctrl+D 終了"))
+	tr := a.tr
+	a.info(tr("发送与中断", "Send and interrupt", "送信と中断"),
+		infoRow{"Enter", tr("发送", "Send", "送信")},
+		infoRow{"Esc → Enter", tr("插入换行（终端支持时也可用 Shift+Enter）", "Insert a newline (also Shift+Enter on supported terminals)", "改行（対応端末では Shift+Enter も可）")},
+		infoRow{"Ctrl+C", tr("中断生成或取消草稿；空输入时连按两次退出", "Stop generation or cancel the draft. Press twice at an empty prompt to quit.", "生成を中断、または入力を取り消す。空欄で 2 回押すと終了。")},
+		infoRow{"Ctrl+D", tr("向前删除，空输入时退出", "Delete forward, or quit at an empty prompt", "前方の文字を削除。空欄で終了")},
+	)
+	a.info(tr("光标与编辑", "Cursor and editing", "カーソルと編集"),
+		infoRow{"← / → · Ctrl+B / F", tr("移动一个字符", "Move one character", "1 文字移動")},
+		infoRow{"Alt+B / F · Alt/Ctrl+← / →", tr("按词移动", "Move by word", "単語単位で移動")},
+		infoRow{"Home / End · Ctrl+A / E", tr("移到行首或行尾", "Move to the start or end of the line", "行頭・行末へ移動")},
+		infoRow{"Backspace / Delete", tr("删除字符或附件", "Delete a character or attachment", "文字・添付を削除")},
+		infoRow{"Ctrl+W / Alt+D", tr("向后或向前剪切一个词", "Cut the previous or next word", "前後の単語を切り取る")},
+		infoRow{"Ctrl+U / K", tr("剪切到行首或行尾", "Cut to the start or end of the line", "行頭・行末まで切り取る")},
+		infoRow{"Ctrl+Y", tr("粘回上次剪切的内容", "Paste the last cut", "直前の切り取りを貼り付ける")},
+	)
+	a.info(tr("历史与会话", "History and sessions", "履歴と会話"),
+		infoRow{"↑ / ↓", tr("翻阅历史提问或选择命令建议", "Recall prompts or move through command suggestions", "過去の質問・コマンド候補を移動")},
+		infoRow{"Ctrl+R", tr("搜索提问和命令，再按一次查找上一条", "Search prompts and commands. Press again for an older match.", "質問・コマンドを検索。再度押すと前の一致へ。")},
+		infoRow{"↑ / ↓ · PgUp / PgDn", tr("在会话列表中移动", "Navigate the session picker", "会話一覧を移動")},
+		infoRow{"Ctrl+S", tr("切换会话列表排序", "Change session sort order", "会話一覧の並び順を変更")},
+		infoRow{"Enter / Esc", tr("确认或关闭选择器", "Confirm or close the picker", "選択を確定・閉じる")},
+	)
+	a.info(tr("命令与附件", "Commands and attachments", "コマンドと添付"),
+		infoRow{"Tab", tr("补全命令", "Complete a command", "コマンドを補完")},
+		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
+		infoRow{"Ctrl+G", tr("粘贴剪贴板图片", "Paste a clipboard image", "クリップボードの画像を貼り付ける")},
+		infoRow{"@", tr("选择文件", "Choose a file", "ファイルを選ぶ")},
+		infoRow{"Ctrl+X → Ctrl+E", tr("展开光标旁的粘贴块", "Expand the adjacent pasted block", "隣の貼り付けブロックを展開")},
+		infoRow{"Ctrl+X → Ctrl+D", tr("删除最近加入的附件或粘贴块", "Remove the last added attachment or pasted block", "直近の添付・貼り付けブロックを削除")},
+	)
 }
 
 func (a *app) suggestCommands(unknown string) []string {
@@ -200,23 +219,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
-	case "/tools":
-		if a.cfg.Style == store.StyleChatOnly || a.cfg.Provider == chat.NPUProvider {
-			return nil, true
-		}
-		modes := []string{"on", "off"}
-		current := "off"
-		if a.cfg.Tools {
-			current = "on"
-		}
-		idx, err := a.editor.Select(a.tr("只读文件工具", "Read-only workspace tools", "読み取り専用ツール")+" · "+current, []string{
-			"on · " + a.tr("开启（ls / find / grep / read）", "On (ls / find / grep / read)", "有効（ls / find / grep / read）"),
-			"off · " + a.tr("关闭（纯聊天，最省 Token）", "Off (chat only, fewest tokens)", "無効（チャットのみ、トークン最小）"),
-		}, slices.Index(modes, current))
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
 	case "/eco":
 		modes := []string{"on", "off"}
 		current := "off"
@@ -279,12 +281,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{strconv.Itoa([]int{5, turns}[idx])}, true
-	case "/export":
-		path, ok := a.promptText(a.tr("导出路径（留空使用默认文件名）", "Export path (blank uses the default filename)", "出力先（空欄で既定ファイル名）"))
-		if path == "" {
-			return nil, ok
-		}
-		return []string{path}, ok
 	case "/import":
 		path, ok := a.promptText(a.tr("Pi 会话 JSONL 文件路径", "Pi session JSONL file path", "Pi 会話 JSONL ファイルのパス"))
 		return []string{path}, ok && path != ""
@@ -582,7 +578,14 @@ func commandMatch(query, name string) (int, bool) {
 }
 
 func (a *app) showTurns(start int) {
+	if start == len(a.session.Turns) {
+		return
+	}
+	a.accent(a.tr("对话记录", "Transcript", "会話記録"))
 	for i, turn := range a.session.Turns[start:] {
+		if i > 0 {
+			fmt.Fprintln(a.out)
+		}
 		a.line(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, turn.Timestamp, turn.Model, turn.Status))
 		if a.replySize != nil {
 			fmt.Fprint(a.out, "❯ ")
@@ -596,20 +599,22 @@ func (a *app) showTurns(start int) {
 }
 
 func (a *app) sessionInfo() {
-	a.line(a.tr("会话信息", "Session Info", "会話情報"))
-	a.line(a.tr("名称", "Name", "名前") + " · " + a.session.Name)
-	a.line("ID · " + a.session.ID)
+	tr := a.tr
+	rows := []infoRow{{tr("名称", "Name", "名前"), a.session.Name}, {"ID", a.session.ID},
+		{tr("模型", "Model", "モデル"), a.effectiveModel()}, {tr("供应商", "Provider", "プロバイダー"), a.cfg.Provider}}
 	if a.history.Enabled && len(a.session.Turns) > 0 {
-		a.line(filepath.Join(a.history.Root, a.session.ID, "turns.jsonl"))
+		rows = append(rows, infoRow{tr("记录文件", "Transcript", "記録ファイル"), filepath.Join(a.history.Root, a.session.ID, "turns.jsonl")})
 	}
-	a.showModel()
+	a.info(tr("会话信息", "Session Info", "会話情報"), rows...)
 	active := len(a.session.Turns) - min(a.session.ContextStart, len(a.session.Turns))
-	a.line(fmt.Sprintf(a.tr("共 %d 轮 · %d 轮在上下文中", "%d turns · %d in context", "%d ターン · 文脈内 %d ターン"), len(a.session.Turns), active))
-	a.tokens(nil, "", 0)
+	a.info(tr("消息", "Messages", "メッセージ"),
+		infoRow{tr("总轮次", "Turns", "ターン数"), fmt.Sprint(len(a.session.Turns))},
+		infoRow{tr("上下文轮次", "In context", "文脈内"), fmt.Sprint(active)})
+	a.showUsage()
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/tools", "/eco", "/style", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/eco", "/style", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

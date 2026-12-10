@@ -131,19 +131,53 @@ func (d *draft) insertText(text string) {
 
 func (d *draft) remove(pos int) {
 	if pos >= 0 && pos < len(d.cells) {
-		d.cells = slices.Delete(d.cells, pos, pos+1)
-		if d.pos > pos {
-			d.pos--
-		}
-		if pos > 0 && pos < len(d.cells) && !d.cells[pos-1].atomic() && !d.cells[pos].atomic() {
-			if text := d.cells[pos-1].Text + d.cells[pos].Text; uniseg.GraphemeClusterCount(text) == 1 {
-				d.cells[pos-1].Text = text
-				d.cells = slices.Delete(d.cells, pos, pos+1)
-				if d.pos > pos {
-					d.pos--
-				}
+		d.deleteRange(pos, pos+1)
+	}
+}
+
+func (d *draft) deleteRange(start, end int) {
+	d.cells = slices.Delete(d.cells, start, end)
+	d.pos -= max(0, min(d.pos, end)-start)
+	if start > 0 && start < len(d.cells) && !d.cells[start-1].atomic() && !d.cells[start].atomic() {
+		if text := d.cells[start-1].Text + d.cells[start].Text; uniseg.GraphemeClusterCount(text) == 1 {
+			d.cells[start-1].Text = text
+			d.cells = slices.Delete(d.cells, start, start+1)
+			if d.pos > start {
+				d.pos--
 			}
 		}
+	}
+}
+
+func (d *draft) wordBoundary(direction int) int {
+	pos := d.pos
+	index := func() int { return pos + min(direction, 0) }
+	valid := func() bool { return index() >= 0 && index() < len(d.cells) }
+	for valid() && wordClass(d.cells[index()]) == 0 {
+		pos += direction
+	}
+	if valid() {
+		class := wordClass(d.cells[index()])
+		pos += direction
+		for class != 3 && valid() && wordClass(d.cells[index()]) == class {
+			pos += direction
+		}
+	}
+	return pos
+}
+
+func wordClass(c cell) int {
+	if c.atomic() {
+		return 3
+	}
+	r, _ := utf8.DecodeRuneInString(c.Text)
+	switch {
+	case unicode.IsSpace(r):
+		return 0
+	case unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_':
+		return 1
+	default:
+		return 2
 	}
 }
 

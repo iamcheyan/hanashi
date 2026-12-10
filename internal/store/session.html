@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{{.Name}} · Hoshi</title>
+<style>
+:root{color-scheme:light;--bg:#f7f7fa;--paper:#fff;--text:#222235;--muted:#5c5c72;--line:#dedee9;--accent:#5b42b8;--code:#f1eef9}
+
+:root[data-theme=dark]{--bg:#141421;--paper:#1d1d2c;--text:#f0eef9;--muted:#b4b0c9;--line:#39374e;--accent:#c4b3ff;--code:#26243a}
+
+*{box-sizing:border-box;scrollbar-color:var(--muted) var(--bg);scrollbar-width:thin}
+*::-webkit-scrollbar{width:8px;height:8px}
+*::-webkit-scrollbar-thumb{background:var(--muted);border:2px solid var(--bg);border-radius:8px}
+*::-webkit-scrollbar-track{background:var(--bg)}
+
+body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.65 system-ui,sans-serif}
+a{color:var(--accent);text-underline-offset:.2em}
+header,main{width:min(100% - 2rem,880px);margin:auto}
+header{padding:2.2rem 0 1.4rem}
+h1{font-size:clamp(1.65rem,5vw,2.6rem);line-height:1.16;margin:.5rem 0;overflow-wrap:anywhere}
+h2{font-size:1rem;margin:0}
+.brand,small{color:var(--muted)}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-top:1.2rem}
+button,input{appearance:none;font:inherit;color:var(--text);background:var(--paper);border:1px solid var(--line);border-radius:.55rem;padding:.4rem .7rem}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input{flex:1;min-width:12ch}
+article{margin:0 0 1rem;border:1px solid var(--line);border-radius:.85rem;background:var(--paper);overflow:hidden}
+article>header{margin:0;width:100%;padding:.65rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap}
+section{padding:.85rem 1rem;overflow-wrap:anywhere}
+section+section{border-top:1px solid var(--line)}
+.role{font-size:.78rem;font-weight:700;letter-spacing:.065em;text-transform:uppercase;color:var(--accent)}
+.prompt{white-space:pre-wrap;margin:.45rem 0}
+.answer>:first-child{margin-top:.4rem}
+.answer>:last-child{margin-bottom:0}
+pre{padding:.75rem;background:var(--code);border-radius:.5rem;overflow:auto}
+code{font-family:ui-monospace,monospace}
+figure{margin:.65rem 0}
+img{display:block;max-width:100%;max-height:32rem;border-radius:.45rem}
+table{border-collapse:collapse;display:block;overflow:auto}
+th,td{border:1px solid var(--line);padding:.3rem .55rem}
+footer{padding:0 0 1rem}
+.code-copy{font-size:.82rem;margin-bottom:.25rem}
+[hidden]{display:none!important}
+.navigation{display:flex;gap:.6rem;align-items:center}
+#match-count{min-width:6ch}
+
+</style>
+</head>
+<body id="top"><header>
+<div class="brand">✦ Hoshi</div><h1>{{.Name}}</h1><small>{{.Model}} · {{len .Transcript}} turns</small>
+<div class="toolbar"><input id="query" type="text" inputmode="search" placeholder="Find in this session" aria-label="Find in this session"><button type="button" id="theme">Dark mode</button></div>
+<div class="toolbar navigation" id="results" hidden><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><small id="match-count" aria-live="polite"></small></div>
+</header><main>
+{{range .Transcript}}<article id="turn-{{.Number}}">
+<header><h2><a href="#turn-{{.Number}}">Turn {{.Number}}</a></h2><small>{{.Timestamp}} · {{.Model}}{{if ne .Status "complete"}} · {{.Status}}{{end}}</small></header>
+<section><div class="role">You</div><p class="prompt">{{.User}}</p>{{ $images := .Images }}{{range $i, $item := .Attachments}}<figure>{{with index $images $i}}<img src="{{.}}" alt="{{$item.Name}}" loading="lazy">{{end}}<figcaption><small>{{$item.Name}} · {{$item.Width}} × {{$item.Height}}</small></figcaption></figure>{{end}}</section>
+{{if .Assistant}}<section><div class="role">Assistant</div><div class="answer">{{.Answer}}</div></section>{{end}}
+</article>{{else}}<p>This session has no turns.</p>{{end}}
+<footer><a href="#top">Back to top ↑</a></footer></main>
+<script>
+const root=document.documentElement, theme=document.querySelector('#theme'), query=document.querySelector('#query'), results=document.querySelector('#results'), count=document.querySelector('#match-count');
+function applyTheme(mode){root.dataset.theme=mode;root.style.colorScheme=mode;theme.textContent=mode==='dark'?'Light mode':'Dark mode'}
+let saved;try{saved=localStorage.getItem('hoshi-export-theme')}catch{}applyTheme(saved || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+theme.onclick=()=>{const mode=root.dataset.theme==='dark'?'light':'dark';applyTheme(mode);try{localStorage.setItem('hoshi-export-theme',mode)}catch{}};
+const turns=[...document.querySelectorAll('article')];let matches=[], selected=-1;
+function jump(delta){if(!matches.length)return;selected=(selected+delta+matches.length)%matches.length;matches[selected].scrollIntoView({block:'start'});count.textContent=(selected+1)+' / '+matches.length}
+query.addEventListener('input',()=>{const value=query.value.trim().toLocaleLowerCase();results.hidden=!value;matches=value?turns.filter(turn=>turn.textContent.toLocaleLowerCase().includes(value)):[];selected=-1;count.textContent=matches.length+' matches';});
+document.querySelector('#prev').onclick=()=>jump(selected<0?0:-1);document.querySelector('#next').onclick=()=>jump(1);query.addEventListener('keydown',e=>{if(e.key==='Enter')jump(e.shiftKey&&selected>=0?-1:1)});
+for(const code of document.querySelectorAll('.answer pre > code')){const button=document.createElement('button');button.type='button';button.className='code-copy';button.textContent='Copy code';code.parentElement.before(button);button.onclick=async()=>{try{await navigator.clipboard.writeText(code.textContent);button.textContent='Copied'}catch{const range=document.createRange();range.selectNodeContents(code);const s=getSelection();s.removeAllRanges();s.addRange(range);button.textContent='Code selected'}}}
+</script>
+</body></html>

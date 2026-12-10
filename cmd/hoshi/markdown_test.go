@@ -91,14 +91,14 @@ func TestWaitingSpinner(t *testing.T) {
 	})
 }
 
-func TestImmediateSpinnerIsLeftAligned(t *testing.T) {
+func TestImmediateSpinnerUsesOneSpace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
 		p := replyPreview{out: &out, color: true, immediate: true}
 		stop := p.showSpinner("回答を生成中…")
 		time.Sleep(610 * time.Millisecond)
 		stop()
-		if !strings.HasPrefix(out.String(), clearPreview+"\x1b[35m⠋") || !strings.Contains(out.String(), "回答を生成中… · 0.6s") {
+		if !strings.HasPrefix(out.String(), clearPreview+" \x1b[35m⠋") || !strings.Contains(out.String(), "回答を生成中… · 0.6s") {
 			t.Fatalf("unexpected spinner: %q", out.String())
 		}
 	})
@@ -117,5 +117,31 @@ func TestPreviewRepaintKeepsPhysicalRowsAndClearsToOrigin(t *testing.T) {
 	p.feed(" ")
 	if p.rows != 0 || strings.Count(out.String(), "\x1b[2A") != 2 || strings.Contains(out.String(), "\x1b[3A") {
 		t.Fatalf("clearing the preview must return to its first row: %q", out.String())
+	}
+}
+
+func TestInterruptDraftDependsOnVisibleAnswer(t *testing.T) {
+	for _, markdown := range []bool{false, true} {
+		for _, chunk := range []string{"", " \n", "Partial reply"} {
+			var out bytes.Buffer
+			h := store.Store{}
+			a := app{cfg: store.Settings{Provider: "openai", MaxInput: 1024}, history: h, session: h.New("fixture", "test.model"), out: &out, lang: "en"}
+			if markdown {
+				a.markdown = newReplyRenderer(80)
+				a.replySize = func() (int, int) { return 80, 24 }
+			}
+			a.backend = replyBackend(func(_ context.Context, _ chat.Request, emit func(string)) chat.Result {
+				emit(chunk)
+				return chat.Result{StopReason: "interrupted", Err: context.Canceled}
+			})
+			a.dispatch([]terminal.Part{{Text: "test prompt"}})
+			shown := strings.TrimSpace(chunk) != ""
+			if (len(a.draft) == 0) != shown || a.session.Turns[0].Status != "interrupted" {
+				t.Fatalf("markdown=%t chunk=%q draft=%+v turns=%+v", markdown, chunk, a.draft, a.session.Turns)
+			}
+			if shown && (a.session.Turns[0].Assistant != chunk || !strings.Contains(out.String(), chunk)) {
+				t.Fatalf("markdown=%t did not retain partial reply: %q", markdown, out.String())
+			}
+		}
 	}
 }

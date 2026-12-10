@@ -55,7 +55,7 @@ type Editor struct {
 	Complete func(current string) (replacement string, candidates []string)
 	// Suggest supplies live slash-command suggestions below the input.
 	Suggest func(current string) []Completion
-	// OnHotkey optionally handles Ctrl+O (15) or Ctrl+T (20) live mode toggles
+	// OnHotkey optionally handles Ctrl+T (20) live mode cycling
 	// without clearing the current draft.
 	OnHotkey func(key byte) (status string, handled bool)
 	// Color enables subtle ANSI styling on interactive prompts and selectors.
@@ -255,6 +255,15 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		onError(err)
 		return nil
 	}
+	var cut []cell
+	cutTo := func(pos int) {
+		start, end := min(pos, d.pos), max(pos, d.pos)
+		if start != end {
+			cut = slices.Clone(d.cells[start:end])
+			d.deleteRange(start, end)
+		}
+	}
+
 	for {
 		current := ""
 		canSuggest := e.Suggest != nil && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
@@ -436,6 +445,35 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			d.lineStart()
 		case keyEnd, 5:
 			d.lineEnd()
+		case keyWordLeft:
+			d.pos = d.wordBoundary(-1)
+		case keyWordRight:
+			d.pos = d.wordBoundary(1)
+		case 23: // Ctrl+W
+			cutTo(d.wordBoundary(-1))
+		case keyDeleteWordRight:
+			cutTo(d.wordBoundary(1))
+		case 21, 11: // Ctrl+U, Ctrl+K
+			original := d.pos
+			if k == 21 {
+				d.lineStart()
+			} else {
+				d.lineEnd()
+			}
+			target := d.pos
+			d.pos = original
+			cutTo(target)
+		case 25: // Ctrl+Y
+			for _, c := range cut {
+				if c.atomic() {
+					d.seq++
+					c.seq = d.seq
+					d.cells = slices.Insert(d.cells, d.pos, c)
+					d.pos++
+				} else {
+					d.insertText(c.Text)
+				}
+			}
 		case 8, 127:
 			d.remove(d.pos - 1)
 		case 4: // Ctrl+D deletes forward, or exits at an empty prompt.
@@ -473,7 +511,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 					d.recallDraft(e.history[h].draft())
 				}
 			}
-		case 15, 20: // Ctrl+O / Ctrl+T live mode toggles
+		case 20: // Ctrl+T cycles reasoning mode
 			if e.OnHotkey != nil {
 				if status, handled := e.OnHotkey(byte(k)); handled {
 					if interactive {

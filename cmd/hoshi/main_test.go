@@ -26,7 +26,7 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		a.dispatch([]terminal.Part{{Text: "hello"}})
 		a.dispatch([]terminal.Part{{Text: "/show"}})
 		str := out.String()
-		for _, status := range []string{"Current model: test.model", "Estimated input:", "Request tokens:", "Output speed:", "Session tokens:", "#1 ·"} {
+		for _, status := range []string{"Current model: test.model", "Estimated input:", "Request tokens:", "Output speed:", "#1 ·"} {
 			prefix := ""
 			if color {
 				prefix = "\x1b[90m"
@@ -74,7 +74,7 @@ func TestLocalModelCommandsAndMultimodalContext(t *testing.T) {
 	if first.Text != "left right" || len(first.Images) != 1 || second.Model != "test.next" || len(second.Images) != 0 || len(second.History) != 1 || second.History[0].User != "left right" {
 		t.Fatalf("unexpected payloads: %+v", backend.requests)
 	}
-	if !strings.Contains(out.String(), "total 16") {
+	if !strings.Contains(out.String(), "10 / 6 / 16") {
 		t.Fatalf("missing session usage: %s", out.String())
 	}
 }

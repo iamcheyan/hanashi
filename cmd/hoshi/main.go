@@ -456,22 +456,6 @@ func (a *app) toolsEnabled() bool {
 	return a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
 }
 
-func (a *app) showTools() {
-	if a.cfg.Provider == chat.NPUProvider {
-		a.line(a.tr("Intel NPU 当前支持文本聊天。", "The Intel NPU backend supports text chat.", "Intel NPU バックエンドはテキスト会話に対応します。"))
-		return
-	}
-	if a.cfg.Style == store.StyleChatOnly {
-		a.line(a.tr("只读工具：纯聊天期间暂停", "Read-only tools: paused in Chat Only", "読み取り専用ツール：チャット専用モード中は停止"))
-		return
-	}
-	if a.cfg.Tools {
-		a.line(a.tr("只读工具：开启（ls / find / grep / read）", "Read-only tools: on (ls / find / grep / read)", "読み取り専用ツール：有効（ls / find / grep / read）"))
-	} else {
-		a.line(a.tr("只读工具：关闭（纯聊天）", "Read-only tools: off (chat only)", "読み取り専用ツール：無効（チャットのみ）"))
-	}
-}
-
 func (a *app) showEco() {
 	var extras []string
 	if a.cfg.Index.Enabled {
@@ -573,23 +557,6 @@ func (a *app) showWelcome() {
 
 func (a *app) handleHotkey(k byte) (string, bool) {
 	switch k {
-	case 15: // Ctrl+O toggles read-only workspace tools
-		if a.cfg.Provider == chat.NPUProvider {
-			return a.tr("· Intel NPU 当前支持文本聊天", "· Intel NPU supports text chat", "· Intel NPU はテキスト会話に対応"), true
-		}
-		if a.cfg.Style == store.StyleChatOnly {
-			return a.tr("· 纯聊天期间工具暂停", "· Tools paused in Chat Only", "· チャット専用モード中はツール停止"), true
-		}
-		a.cfg.Tools = !a.cfg.Tools
-		value := a.cfg.Tools
-		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-			p.Tools = &value
-			return nil
-		}))
-		if a.cfg.Tools {
-			return a.tr("✓ 只读工具已开启（ls / find / grep / read）", "✓ Read-only tools enabled (ls / find / grep / read)", "✓ 読み取り専用ツールを有効化（ls / find / grep / read）"), true
-		}
-		return a.tr("· 只读工具已关闭（纯聊天模式）", "· Read-only tools disabled (chat-only)", "· 読み取り専用ツールを無効化（チャット専用）"), true
 	case 20: // Ctrl+T cycles thinking mode: off -> on -> auto -> off
 		switch a.cfg.Thinking {
 		case chat.ThinkingOff:
@@ -791,7 +758,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · 略去 %d 轮 · Ctrl+C 中断", "Estimated input: %d tokens · %d turns omitted · Ctrl+C to cancel", "入力推定 %d トークン · %d ターン省略 · Ctrl+C で中断"), estimated, dropped))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	var streamed bool
+	var streamed, answerShown bool
+	var answer, earlierAnswer strings.Builder
 	started := time.Now()
 	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReplyPreview, color: a.color, immediate: a.replySize != nil}
 	stopSpinner := func() {}
@@ -802,6 +770,13 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if len(toolDefinitions) > 0 {
 		req.OnToolCall = func(call chat.ToolCall) {
 			stopSpinner()
+			if text := strings.TrimSpace(answer.String()); text != "" {
+				if earlierAnswer.Len() > 0 {
+					earlierAnswer.WriteString("\n\n")
+				}
+				earlierAnswer.WriteString(text)
+			}
+			answer.Reset()
 			preview.reset()
 			streamed = false
 			if a.markdown != nil {
@@ -819,6 +794,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 	}
 	result := a.backend.Send(ctx, req, func(s string) {
+		answer.WriteString(s)
 		if a.markdown != nil {
 			if !streamed {
 				if strings.TrimSpace(s) == "" {
@@ -829,24 +805,39 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				streamed = true
 			}
 			preview.feed(s)
+			answerShown = answerShown || preview.rows > 0
 		} else {
 			streamed = true
-			fmt.Fprint(a.out, clean(s))
+			visible := clean(s)
+			answerShown = answerShown || strings.TrimSpace(visible) != ""
+			fmt.Fprint(a.out, visible)
 		}
 	})
 	stopSpinner()
 	canceled := ctx.Err() != nil
 	cancel()
 	preview.clear()
+	interrupted := canceled || result.StopReason == "interrupted"
+	if interrupted && answerShown {
+		if result.Text == "" {
+			result.Text = answer.String()
+		}
+		if earlierAnswer.Len() > 0 {
+			if strings.TrimSpace(result.Text) != "" {
+				earlierAnswer.WriteString("\n\n" + result.Text)
+			}
+			result.Text = earlierAnswer.String()
+		}
+	}
 	if a.markdown != nil && result.Text != "" {
 		a.renderReply(result.Text)
-	} else if streamed {
+	} else if streamed || (interrupted && answerShown) {
 		fmt.Fprintln(a.out)
 	} else if result.Text != "" {
 		a.renderReply(result.Text)
 	}
 	status := "complete"
-	if canceled || result.StopReason == "interrupted" {
+	if interrupted {
 		status = "interrupted"
 	} else if result.Err != nil {
 		status = "error"
@@ -885,6 +876,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if status == "complete" {
 		a.draft = nil
 		a.problem(a.history.SaveModel(a.session.Model))
+	} else if status == "interrupted" && answerShown {
+		a.draft = nil
 	} else {
 		a.draft = parts
 	}
@@ -941,10 +934,7 @@ func (a *app) tokens(usage *chat.Usage, model string, elapsed time.Duration) {
 			}
 		}
 	}
-	tally, total, unknown, unpriced := a.sessionUsage()
-	a.line(fmt.Sprintf(a.tr("会话累计：输入 %d / 输出 %d / 总计 %d（未知 %d 次）", "Session tokens: input %d / output %d / total %d (%d unknown)", "累計トークン：入力 %d / 出力 %d / 合計 %d（不明 %d 回）"), tally.InputTokens, tally.OutputTokens, tally.TotalTokens, unknown))
-	a.line(fmt.Sprintf(a.tr("缓存读取 %d / 写入 %d（其中 1h %d）", "Cache read %d / write %d (1h %d)", "キャッシュ読込 %d / 書込 %d（1h %d）"), tally.CacheReadTokens, tally.CacheWriteTokens, tally.CacheWrite1hTokens))
-	a.line(fmt.Sprintf(a.tr("已计价部分 ≈US$%.8f · %d 次费用未知", "Priced usage ≈US$%.8f · %d unpriced", "推定費用 ≈US$%.8f · 料金不明 %d 件"), total, unpriced))
+	a.showUsage()
 }
 
 func splitWords(s string) ([]string, error) {
@@ -1156,10 +1146,13 @@ func (a *app) command(msg string) bool {
 		}
 		if len(sessions) == 0 {
 			a.line(a.tr("没有匹配会话。", "No matching sessions.", "該当する会話はありません。"))
+			break
 		}
-		for _, s := range sessions {
-			a.line(s.ID[:min(len(s.ID), 12)] + " · " + s.Name)
+		rows := make([]infoRow, 0, len(sessions))
+		for _, session := range sessions {
+			rows = append(rows, infoRow{session.ID[:min(len(session.ID), 12)], session.Name})
 		}
+		a.info(a.tr("会话历史", "Session history", "会話履歴"), rows...)
 	case "/rename":
 		if len(args) < 2 {
 			bad()
@@ -1253,14 +1246,11 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		p := "hoshi-" + a.session.ID[:min(len(a.session.ID), 12)] + ".md"
-		if len(args) == 1 {
-			p = expandPath(args[0])
-		}
-		if e := a.history.Export(a.session, p); e != nil {
-			a.problem(e)
+		path, err := a.exportSession(args)
+		if err != nil {
+			a.problem(err)
 		} else {
-			a.line(p)
+			a.info(a.tr("会话已导出", "Session exported", "会話を書き出しました"), infoRow{a.tr("文件", "File", "ファイル"), path})
 		}
 	case "/copy":
 		if len(args) != 0 {
@@ -1321,24 +1311,6 @@ func (a *app) command(msg string) bool {
 		if len(args) == 1 {
 			a.showModel()
 		}
-	case "/tools":
-		if a.cfg.Style == store.StyleChatOnly || a.cfg.Provider == chat.NPUProvider {
-			a.showTools()
-			break
-		}
-		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
-			enabled := args[0] == "on"
-			a.cfg.Tools = enabled
-			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-				value := enabled
-				p.Tools = &value
-				return nil
-			}))
-		} else if len(args) != 0 {
-			a.line(a.tr("用法：/tools [on|off]", "Usage: /tools [on|off]", "使い方：/tools [on|off]"))
-			break
-		}
-		a.showTools()
 	case "/eco":
 		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 			enabled := args[0] == "on"
@@ -1412,22 +1384,7 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		a.showModel()
-		a.showThinking()
-		a.showTools()
-		a.showEco()
-		a.showStyle()
-		a.showIndex()
-		a.showSearch()
-		if a.cfg.Provider == "openai" {
-			a.line(a.cfg.Endpoint)
-			a.line("response_timeout=" + a.cfg.ResponseTimeout.String())
-		} else if a.cfg.Provider == chat.NPUProvider {
-			a.line("OpenVINO NPU · " + a.cfg.NPUModelDir)
-		} else {
-			a.line("AWS Region: " + a.cfg.Region + " · Profile: " + a.cfg.Profile)
-		}
-		a.line(fmt.Sprintf("max_input_tokens=%d · max_output_tokens=%d · history=%t · save_images=%t · tools=%t · eco=%t · style=%s · lang=%s", a.cfg.MaxInput, a.cfg.MaxOutput, a.cfg.History, a.cfg.SaveImages, a.cfg.Tools, a.cfg.Eco, a.cfg.Style, a.lang))
+		a.showConfig()
 	case "/":
 		if len(args) != 0 {
 			bad()

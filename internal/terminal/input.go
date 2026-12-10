@@ -23,6 +23,9 @@ const (
 	keyPageUp
 	keyPageDown
 	keyNewline
+	keyWordLeft
+	keyWordRight
+	keyDeleteWordRight
 	keyPasteTooLarge
 	keyPaste
 	keyIgnore
@@ -69,6 +72,12 @@ func (in *input) escape() (key, string, error) {
 	switch c {
 	case '\r', '\n':
 		return keyNewline, "", nil
+	case 'b':
+		return keyWordLeft, "", nil
+	case 'f':
+		return keyWordRight, "", nil
+	case 'd':
+		return keyDeleteWordRight, "", nil
 	case '[', 'O':
 	default:
 		_ = in.r.UnreadByte()
@@ -96,14 +105,20 @@ func (in *input) escape() (key, string, error) {
 			k = keyDown
 		case 'C':
 			k = keyRight
+			if params.String() == "1;3" || params.String() == "1;5" {
+				k = keyWordRight
+			}
 		case 'D':
 			k = keyLeft
+			if params.String() == "1;3" || params.String() == "1;5" {
+				k = keyWordLeft
+			}
 		case 'H':
 			k = keyHome
 		case 'F':
 			k = keyEnd
 		case 'u':
-			if params.String() == "13;3" { // CSI-u Alt+Enter
+			if params.String() == "13;2" || params.String() == "13;3" { // CSI-u Shift/Alt+Enter
 				k = keyNewline
 			}
 		case '~':
@@ -118,6 +133,8 @@ func (in *input) escape() (key, string, error) {
 				k = keyPageUp
 			case "6":
 				k = keyPageDown
+			case "27;2;13": // xterm modifyOtherKeys Shift+Enter
+				k = keyNewline
 			case "200":
 				return in.bracketedPaste()
 			}

@@ -116,7 +116,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
 | 省 Token 模式 | `/eco`、`/eco on`、`/eco off`（也可用 `--eco` / `--eco=false`） |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
-| 开关只读工作区工具 | `/tools`、`/tools on`、`/tools off`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
+| 纯聊天与工具边界 | `/style chat-only`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
 | 语义索引（RAG） | `/index`、`/index build`、`/index status`、`/index clear`（需在 `[index]` 配置 embedding） |
 | 联网搜索 | 跟随 `/eco`；配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
 | 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
@@ -126,6 +126,8 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 展开粘贴文本继续编辑 | 光标放在文本块前或后，按 Ctrl+X 再 Ctrl+E |
 | 图片文件、列表或移除 | `/image <路径>`、`/image list`、`/image drop [序号或 all]` |
 | 会话记忆 | `/new`、`/history [关键词]`、`/session`（查看信息）、`/resume [ID]`（搜索并恢复）、`/name [名称]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export`、`/import <Pi JSONL 路径>` |
+| 导出会话 | `/export` 在当前目录生成独立 HTML，可离线搜索会话、复制代码和切换亮暗主题 |
+| 编辑快捷键 | `/hotkeys` 查看完整分组。Alt+B/F 按词移动，Ctrl+W / Alt+D 剪切词，Ctrl+U/K 剪切到行首/尾，Ctrl+Y 粘回 |
 | 复制回答 | `/copy` 将最近一条回答复制到系统剪贴板（Linux 使用 wl-copy 或 xclip，macOS 使用 pbcopy，Windows 使用 clip.exe） |
 | 输入历史 | ↑ / ↓ 只翻历史提问，Ctrl+R 可搜索提问和本次会话中执行的命令 |
 | 用量与上下文 | `/tokens` 查看实际用量，`/clear` 只清空发送上下文 |
@@ -178,7 +180,7 @@ Hoshi 默认不设输出 Token 上限。OpenAI 兼容端点（含本机 Ollama�
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
-只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/tools off` 或 `--no-tools` 切换为纯聊天模式。输入预算按完整轮次裁剪，模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
+只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/style chat-only` 或 `--no-tools` 切换为纯聊天模式。输入预算按完整轮次裁剪，模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
 
 ### 省 Token 模式（`/eco`）
 
@@ -210,7 +212,7 @@ Hoshi 默认不设输出 Token 上限。OpenAI 兼容端点（含本机 Ollama�
 
 ### 语义索引（RAG，可选）
 
-默认关闭。只要填写了 `endpoint` 和 `model`，索引就会自动启用；`enabled = false` 可显式关闭。启用后，**`/eco` 是唯一运行时开关**：`/eco on` 完全禁用 RAG（不加载索引、不调用 embedding、不把 `semantic_search` 暴露给模型），`/eco off` 恢复 RAG。这样省 Token 模式不会因为索引和检索悄悄增加输入和费用。`/tools off` 同样会关闭该工具，因为 RAG 通过工具调用接入。
+默认关闭。只要填写了 `endpoint` 和 `model`，索引就会自动启用；`enabled = false` 可显式关闭。启用后，**`/eco` 是唯一运行时开关**：`/eco on` 完全禁用 RAG（不加载索引、不调用 embedding、不把 `semantic_search` 暴露给模型），`/eco off` 恢复 RAG。这样省 Token 模式不会因为索引和检索悄悄增加输入和费用。`/style chat-only` 同样会关闭该工具，因为 RAG 通过工具调用接入。
 
 严格说，RAG 不是省 Token 技术：embedding 调用很小，但检索出的代码片段会进入上下文。它的价值是用相近或更多 Token 找到更相关的代码。因此 hoshi 不把 RAG 结果自动塞进每轮请求，而是做成按需工具：模型先 `semantic_search` 定位，再用 `read` 精读。精确符号、定义和调用关系仍优先用 `grep` / `find`；语义索引只补“知道大概逻辑但不知道关键词”的场景。
 
@@ -234,7 +236,7 @@ max_file_bytes = 262144           # 单文件上限，超过则跳过
 
 ### 联网搜索（可选）
 
-和 RAG 一样跟随 `/eco`：`/eco on` 时完全禁用联网搜索（不暴露 `web_search`、不发请求），`/eco off` 时如果配置了搜索供应商就默认提供给智能体。`/tools off` 也会关闭它，因为搜索通过工具调用接入。
+和 RAG 一样跟随 `/eco`：`/eco on` 时完全禁用联网搜索（不暴露 `web_search`、不发请求），`/eco off` 时如果配置了搜索供应商就默认提供给智能体。`/style chat-only` 也会关闭它，因为搜索通过工具调用接入。
 
 支持三种供应商：
 
@@ -269,7 +271,7 @@ OpenAI 兼容、Anthropic 与 AWS Bedrock 后端默认可在需要代码或文�
 - `grep`：按正则或字面量搜索 UTF-8 文本文件（尊重 `.gitignore`、单行截断 240 字符），默认最多 50 条匹配。
 - `read`：按 1-based `offset` 与 `limit` 流式读取 UTF-8 文本片段，默认最多 200 行 / 12 KiB。若模型把目录传给 `read`，会返回该目录的受限列表并提示优先使用 `ls`，不再直接报错。
 
-所有工具只读，默认允许用绝对路径或 `~/` 访问其他本地目录，方便跨仓库查资料；相对路径仍以当前工作目录为基准。仍会屏蔽 `.git`、`.ssh`、`.aws`、`.gnupg`、`.kube`、`secrets`、`.env`（`.env.example` 除外）及密钥/证书文件，拒绝 `/proc`、`/sys`、`/dev`，并拒绝工作区内相对路径通过符号链接逃逸。用 `[chat] read_outside = false` 或 `--no-read-outside` 可恢复为仅限当前工作区。不会执行命令或修改任何文件。达到单轮工具预算时会自动让模型基于已读取的内容收尾作答。纯聊天时可用 `/tools off` 或 `--no-tools` 关闭工具以获得零工具开销。`@` 仍可用于手动附加文件。
+所有工具只读，默认允许用绝对路径或 `~/` 访问其他本地目录，方便跨仓库查资料；相对路径仍以当前工作目录为基准。仍会屏蔽 `.git`、`.ssh`、`.aws`、`.gnupg`、`.kube`、`secrets`、`.env`（`.env.example` 除外）及密钥/证书文件，拒绝 `/proc`、`/sys`、`/dev`，并拒绝工作区内相对路径通过符号链接逃逸。用 `[chat] read_outside = false` 或 `--no-read-outside` 可恢复为仅限当前工作区。不会执行命令或修改任何文件。达到单轮工具预算时会自动让模型基于已读取的内容收尾作答。纯聊天时可用 `/style chat-only` 或 `--no-tools` 关闭工具以获得零工具开销。`@` 仍可用于手动附加文件。
 
 ### 用 @ 附上本地文件
 

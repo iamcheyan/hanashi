@@ -246,7 +246,7 @@ func (b *toolCapableTestBackend) Send(_ context.Context, req chat.Request, _ fun
 	return chat.Result{Text: "ok", StopReason: "end_turn"}
 }
 
-func TestToolsToggleControlsToolDefinitions(t *testing.T) {
+func TestChatOnlyControlsToolDefinitions(t *testing.T) {
 	backend := &toolCapableTestBackend{}
 	var out bytes.Buffer
 	a := &app{
@@ -270,16 +270,16 @@ func TestToolsToggleControlsToolDefinitions(t *testing.T) {
 		t.Fatalf("missing workspace system prompt: %q", backend.requests[0].System)
 	}
 
-	a.command("/tools off")
+	a.command("/style chat-only")
 	a.dispatch([]terminal.Part{{Text: "Just chatting"}})
-	if len(backend.requests) != 2 || len(backend.requests[1].Tools) != 0 || backend.requests[1].System != "" {
-		t.Fatalf("expected zero tools and empty system prompt after /tools off, got tools=%d system=%q", len(backend.requests[1].Tools), backend.requests[1].System)
+	if len(backend.requests) != 2 || len(backend.requests[1].Tools) != 0 || !strings.Contains(backend.requests[1].System, "Do not attempt to call tools") {
+		t.Fatalf("expected zero tools and a chat-only instruction, got tools=%d system=%q", len(backend.requests[1].Tools), backend.requests[1].System)
 	}
 
-	a.command("/tools on")
+	a.command("/style normal")
 	a.dispatch([]terminal.Part{{Text: "Check again"}})
 	if len(backend.requests) != 3 || len(backend.requests[2].Tools) != 4 {
-		t.Fatalf("expected 4 tools after /tools on, got %d", len(backend.requests[2].Tools))
+		t.Fatalf("expected 4 tools after /style normal, got %d", len(backend.requests[2].Tools))
 	}
 }
 
@@ -291,8 +291,8 @@ func TestExitAliasesAndSlashCompletionAndGitHeadReader(t *testing.T) {
 		}
 	}
 	for query, want := range map[string][]string{
-		"/to": {"/tools", "/tokens", "/history", "/editor"}, "/too": {"/tools"}, "/ssn": {"/session"},
-		"/tools o": {"/tools on", "/tools off"}, "/tools of": {"/tools off"},
+		"/to": {"/tokens", "/history", "/editor"}, "/too": nil, "/ssn": {"/session"},
+		"/tools o": nil, "/style chat": {"/style chat-only"},
 	} {
 		var got []string
 		for _, item := range a.commandSuggestions(query) {
@@ -469,8 +469,8 @@ func TestDiscoverProjectContextHotkeysAndWelcomeBanner(t *testing.T) {
 	if !strings.HasPrefix(banner, "✦ hoshi") || strings.Count(banner, "\n") != 1 {
 		t.Fatalf("expected single-line header with title and workspace, got %q", banner)
 	}
-	if _, ok := a.handleHotkey(15); !ok || a.cfg.Tools {
-		t.Fatalf("Ctrl+O should toggle tools off, tools=%t", a.cfg.Tools)
+	if _, ok := a.handleHotkey(15); ok || !a.cfg.Tools {
+		t.Fatalf("Ctrl+O should leave tools unchanged, tools=%t", a.cfg.Tools)
 	}
 	if _, ok := a.handleHotkey(20); !ok || a.cfg.Thinking != chat.ThinkingOn {
 		t.Fatalf("Ctrl+T should cycle thinking off->on, got %q", a.cfg.Thinking)
@@ -485,7 +485,7 @@ func TestDiscoverProjectContextHotkeysAndWelcomeBanner(t *testing.T) {
 		t.Fatal("/help should keep session running")
 	}
 	helpOut := out.String()
-	if !strings.Contains(helpOut, "/model") || !strings.Contains(helpOut, "/tools") || !strings.Contains(helpOut, "/index") || !strings.Contains(helpOut, "/update") || !strings.Contains(helpOut, "Ctrl+O") {
+	if !strings.Contains(helpOut, "/model") || strings.Contains(helpOut, "/tools") || !strings.Contains(helpOut, "/index") || !strings.Contains(helpOut, "/update") || strings.Contains(helpOut, "Ctrl+O") || !strings.Contains(helpOut, "Ctrl+W") {
 		t.Fatalf("unexpected /help output: %q", helpOut)
 	}
 	out.Reset()
@@ -642,7 +642,7 @@ func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
 	a := app{cfg: cfg, backend: backend, out: &out, lang: "en",
 		prefs: store.Store{Root: cfg.StateDir, Enabled: true}, session: store.Store{}.New("fixture", "test.model")}
 	a.command("/style chat only")
-	if status, handled := a.handleHotkey(15); !handled || !strings.Contains(status, "paused in Chat Only") || !a.cfg.Tools {
+	if status, handled := a.handleHotkey(15); handled || status != "" || !a.cfg.Tools {
 		t.Fatalf("unexpected tools shortcut in Chat Only: %q, handled=%t, tools=%t", status, handled, a.cfg.Tools)
 	}
 	a.dispatch([]terminal.Part{{Text: "Read README.md"}})

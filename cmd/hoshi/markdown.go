@@ -56,18 +56,18 @@ func (p *replyPreview) showSpinner(label string) func() {
 			}
 			glyph := spinnerFrames[frame%len(spinnerFrames)]
 			if p.immediate && p.color {
-				text := glyph + " " + status
+				text := " " + glyph + " " + status
 				if p.size != nil {
 					width, _ := p.size()
 					text = ansi.Truncate(text, max(0, width-1), "")
 				}
-				if text == "" {
+				if !strings.HasPrefix(text, " "+glyph) {
 					return
 				}
-				rest := strings.TrimPrefix(text, glyph)
-				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, rest)
+				rest := strings.TrimPrefix(text, " "+glyph)
+				fmt.Fprintf(p.out, "\r\x1b[2K \x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, rest)
 			} else {
-				text := glyph + " " + status
+				text := " " + glyph + " " + status
 				if p.size != nil {
 					width, _ := p.size()
 					text = ansi.Truncate(text, max(0, width-1), "")

@@ -196,12 +196,12 @@ func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
 	ed, _ := withKeys(t, "/to\t\r")
 	ed.Complete = func(cur string) (string, []string) {
 		if cur == "/to" {
-			return "/tools ", nil
+			return "/tokens ", nil
 		}
 		return "", nil
 	}
 	parts, err := ed.Read(nil, nil, nil)
-	requireParts(t, parts, err, Part{Text: "/tools "})
+	requireParts(t, parts, err, Part{Text: "/tokens "})
 
 	ed2, _ := withKeys(t, "\x03")
 	_, err = ed2.Read(nil, nil, nil)
@@ -214,7 +214,7 @@ func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
 		t.Fatalf("filterOptionIndices = %v, want [0]", got)
 	}
 
-	// Ctrl+O / Ctrl+T hotkey fires without discarding the typed draft.
+	// Ctrl+T fires without discarding the typed draft.
 	ed3, _ := withKeys(t, "hel\x0f\x14lo\r")
 	var hotkeys []byte
 	ed3.OnHotkey = func(k byte) (string, bool) {
@@ -223,8 +223,8 @@ func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
 	}
 	parts, err = ed3.Read(nil, nil, nil)
 	requireParts(t, parts, err, Part{Text: "hello"})
-	if !reflect.DeepEqual(hotkeys, []byte{15, 20}) {
-		t.Fatalf("hotkeys = %v, want [15 20]", hotkeys)
+	if !reflect.DeepEqual(hotkeys, []byte{20}) {
+		t.Fatalf("hotkeys = %v, want [20]", hotkeys)
 	}
 }
 
@@ -293,5 +293,22 @@ func TestCompletionMenuDrawAndCleanup(t *testing.T) {
 	}
 	if s.rows != 0 || s.menuRows != 0 || strings.Count(out.String(), "\x1b[2K") != 2 {
 		t.Fatalf("menu cleanup = %+v, output = %q", s, out.String())
+	}
+}
+
+func TestWordAndLineEditingShortcuts(t *testing.T) {
+	for _, tc := range []struct{ keys, want string }{
+		{"one 世界\x17!\x19\r", "one !世界"},
+		{"one two\x1bb\x1bd!\r", "one !"},
+		{"one two\x1b[1;5DX\x1b[1;3CY\r", "one XtwoY"},
+		{"one two\x1bb\x15!\x19\r", "!one two"},
+		{"one two\x1bb\x0b!\x19\r", "one !two"},
+		{"one\x1b[13;2utwo\r", "one\ntwo"},
+	} {
+		t.Run(tc.keys, func(t *testing.T) {
+			ed, _ := withKeys(t, tc.keys)
+			parts, err := ed.Read(nil, nil, nil)
+			requireParts(t, parts, err, Part{Text: tc.want})
+		})
 	}
 }
