@@ -834,9 +834,10 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.ToolRichHandler = a.workspaceRichToolHandler
 	}
 	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style, a.cfg.Eco))
-	indexCtx, indexCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	a.prependWorkspaceIndex(indexCtx, &req, msg)
-	indexCancel()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	// The first search may build the project index. It runs as a background job,
+	// so an interrupted turn keeps the work instead of throwing it away.
+	a.prependWorkspaceIndex(ctx, &req, msg)
 	if a.editor != nil && msg != "" {
 		if msg == beforeInlineImages {
 			a.editor.RememberPrompt(recallPrompt(msg), parts)
@@ -849,7 +850,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	} else if a.printErrors == nil {
 		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · Ctrl+C 中断", "Estimated input: %d tokens · Ctrl+C to cancel", "入力推定 %d トークン · Ctrl+C で中断"), chat.EstimateInput(req)))
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed, answerShown bool
 	var answer, earlierAnswer strings.Builder
 	started := time.Now()

@@ -110,6 +110,7 @@ type codeIndex struct {
 	loaded    bool
 	out       io.Writer
 	xerj      *indexXerj
+	report    func(string, int64, int64)
 }
 
 func ragIndexPath(stateDir, root string, cfg store.IndexSettings) (string, error) {
@@ -265,13 +266,21 @@ func (x *codeIndex) status() (ragStats, string) {
 }
 
 func (x *codeIndex) ensure(ctx context.Context) (ragStats, error) {
+	return x.ensureObserved(ctx, nil)
+}
+
+// ensureObserved refreshes the index and reports scan and embedding progress.
+func (x *codeIndex) ensureObserved(ctx context.Context, report func(string, int64, int64)) (ragStats, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.report = report
+	defer func() { x.report = nil }()
 	defer x.stopXerj()
 	return x.ensureLocked(ctx)
 }
 
 func (x *codeIndex) ensureLocked(ctx context.Context) (ragStats, error) {
+	x.observe("scanning", 0, 0)
 	candidates, truncated, err := x.scan(ctx)
 	if err != nil {
 		return ragStats{}, err
@@ -329,6 +338,7 @@ func (x *codeIndex) ensureLocked(ctx context.Context) (ragStats, error) {
 		}
 	}
 	if len(inputs) > 0 {
+		x.observe("embedding", 0, int64(len(inputs)))
 		vectors, err := x.embed(ctx, inputs)
 		if err != nil {
 			return ragStats{}, err
@@ -510,8 +520,15 @@ func (x *codeIndex) embed(ctx context.Context, inputs []string) ([][]float32, er
 			return nil, err
 		}
 		vectors = append(vectors, batch...)
+		x.observe("embedding", int64(end), int64(len(inputs)))
 	}
 	return vectors, nil
+}
+
+func (x *codeIndex) observe(label string, done, total int64) {
+	if x.report != nil {
+		x.report(label, done, total)
+	}
 }
 
 func (x *codeIndex) stopXerj() {
@@ -807,9 +824,18 @@ func (a *app) prependWorkspaceIndex(ctx context.Context, req *chat.Request, msg 
 	if !a.ragAvailable() || !a.toolsEnabled() || !workspaceQuestion(msg) {
 		return
 	}
+	interactive := a.printErrors == nil
 	creating := a.needsWorkspaceIndex()
-	if creating && a.printErrors == nil {
-		a.line(a.tr("✶ XERJ · 正在创建项目索引…", "✶ XERJ · creating the project index…", "✶ XERJ · プロジェクト索引を作成中…"))
+	if err := a.ensureWorkspaceIndex(ctx, interactive); err != nil {
+		if errors.Is(err, errIndexBackground) {
+			req.System = appendSystemInstruction(req.System, workspaceIndexPendingInstruction)
+			return
+		}
+		req.System = appendSystemInstruction(req.System, "Local XERJ search failed: "+err.Error()+". Use grep and read.")
+		if interactive {
+			a.problem(err)
+		}
+		return
 	}
 	query := msg
 	if utf8.RuneCountInString(query) > 500 {
@@ -821,21 +847,29 @@ func (a *app) prependWorkspaceIndex(ctx context.Context, req *chat.Request, msg 
 	}
 	text, err := a.runSemanticSearch(ctx, string(raw))
 	if err != nil {
+		if errors.Is(err, errIndexBackground) {
+			req.System = appendSystemInstruction(req.System, workspaceIndexPendingInstruction)
+			return
+		}
 		req.System = appendSystemInstruction(req.System, "Local XERJ search failed: "+err.Error()+". Use grep and read.")
-		if a.printErrors == nil {
+		if interactive {
 			a.problem(err)
 		}
 		return
 	}
 	req.System = appendSystemInstruction(req.System, "The host already searched the local XERJ project index for this question. <workspace_index> is retrieval, not user text. Read the cited files before quoting lines. Call semantic_search again if these snippets miss the behavior. If the index is empty, use grep and read.\n\n<workspace_index>\n"+text+"\n</workspace_index>")
-	if a.printErrors == nil {
+	if interactive {
 		if creating {
-			a.line(a.tr("✶ XERJ · 项目索引已创建并完成检索", "✶ XERJ · created the project index and searched it", "✶ XERJ · プロジェクト索引を作成して検索しました"))
+			a.xerjLine(a.tr("项目索引已创建并完成检索", "created the project index and searched it", "プロジェクト索引を作成して検索しました"))
 		} else {
-			a.line(a.tr("✶ XERJ · 已用项目索引检索", "✶ XERJ · searched the project index", "✶ XERJ · プロジェクト索引を検索しました"))
+			a.xerjLine(a.tr("已用项目索引检索", "searched the project index", "プロジェクト索引を検索しました"))
 		}
 	}
 }
+
+// workspaceIndexPendingInstruction tells the model the first index is still
+// being built, so answers come from file tools for this turn.
+const workspaceIndexPendingInstruction = "The host is building the local XERJ project index in the background. Use grep, find, and read for this turn; the index will be ready for later questions."
 
 func (a *app) runSemanticSearch(ctx context.Context, rawArgs string) (string, error) {
 	var args semanticSearchArgs
@@ -845,6 +879,9 @@ func (a *app) runSemanticSearch(ctx context.Context, rawArgs string) (string, er
 	args.Query = strings.TrimSpace(args.Query)
 	if args.Query == "" {
 		return "", errors.New("semantic_search requires a non-empty query")
+	}
+	if err := a.ensureWorkspaceIndex(ctx, false); err != nil {
+		return "", err
 	}
 	index, err := a.semanticIndex()
 	if err != nil {
