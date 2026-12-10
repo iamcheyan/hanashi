@@ -31,12 +31,14 @@ type Settings struct {
 	Provider, Endpoint, Region, Profile, Model, Language, Style, System, StateDir, ConversationDir string
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
 	Stream, History, SaveImages, Tools, Eco, ReadOutside                                           bool
+	VimMode                                                                                         bool
 	ProviderConfigured                                                                             bool
 	NPUModelDir, NPUPython                                                                         string
 	Models                                                                                         map[string]ModelInfo
 	Thinking                                                                                       chat.Thinking
 	ResponseTimeout                                                                                time.Duration
 	Index                                                                                          IndexSettings
+	Query1Enabled                                                                                  bool
 	Search                                                                                         SearchSettings
 }
 
@@ -349,7 +351,7 @@ func prefer[T comparable](override T, configured any) any {
 func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	var r configReader
 	var s Settings
-	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui", "npu")
+	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui", "npu", "query1")
 	table := func(name string, keys ...string) map[string]any {
 		return r.table(fallback(raw, name, map[string]any{}), "["+name+"]", keys...)
 	}
@@ -359,13 +361,14 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style")
 	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
 	search := table("search", "enabled", "provider", "endpoint", "api_key_env", "max_results", "timeout")
+	query1 := table("query1", "enabled")
 	s.Thinking = chat.Thinking(r.text(prefer(o.Thinking, fallback(conversation, "thinking", "off")), "chat.thinking", true))
 	if !s.Thinking.Valid() {
 		r.reject("chat.thinking", "expected auto, on, or off")
 	}
 	history := table("history", "enabled", "save_images")
 	images := table("images", "max_edge", "max_bytes")
-	ui := table("ui", "language")
+	ui := table("ui", "language", "vim_mode")
 	s.Models = make(map[string]ModelInfo)
 	seen := make(map[string]bool)
 	for alias, v := range table("models") {
@@ -406,6 +409,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		s.Models[alias] = info
 	}
 	s.Language = r.text(fallback(ui, "language", "zh"), "ui.language", true)
+	s.VimMode = r.boolean(fallback(ui, "vim_mode", false), "ui.vim_mode")
 	if !validLanguage(s.Language) || o.Language != "" && !validLanguage(o.Language) {
 		r.reject("language", "expected zh, en, or ja")
 	}
@@ -530,6 +534,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	s.Index.MaxChars = r.integer(fallback(index, "max_chars", int64(6000)), 1000, 40000, "index.max_chars")
 	s.Index.MaxFiles = r.integer(fallback(index, "max_files", int64(2000)), 1, 20000, "index.max_files")
 	s.Index.MaxFileBytes = r.integer(fallback(index, "max_file_bytes", int64(262144)), 1024, 16777216, "index.max_file_bytes")
+	s.Query1Enabled = r.boolean(fallback(query1, "enabled", false), "query1.enabled")
 	s.Search.Provider = strings.ToLower(strings.TrimSpace(r.text(fallback(search, "provider", ""), "search.provider", false)))
 	if s.Search.Provider == "" {
 		if os.Getenv("TAVILY_API_KEY") != "" {

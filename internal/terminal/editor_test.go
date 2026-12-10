@@ -312,3 +312,39 @@ func TestWordAndLineEditingShortcuts(t *testing.T) {
 		})
 	}
 }
+
+func TestVimPromptEditing(t *testing.T) {
+	for _, tc := range []struct{ name, initial, keys, want string }{
+		{"starts in insert", "", "hjkl\r", "hjkl"},
+		{"delete a grapheme", "a👩‍💻b", "\x1bhxA!\r", "ab!"},
+		{"toggle with Esc", "", "ab\x1b\x1b!\r", "a!b"},
+		{"j moves a row and preserves column", "abcd\nx\nwxyz\nlast", "\x1bkkkjjix\r", "abcd\nx\nwxyxz\nlast"},
+		{"uppercase keys do not page", "one\ntwo", "\x1bKi!\r", "one\ntw!o"},
+		{"page down and up", strings.Repeat("abcd\n", 30) + "abcd", "\x1b\x02\x06A!\r", strings.Repeat("abcd\n", 30) + "abcd!"},
+		{"page up clamps to first row", "abcd\nabcd", "\x1b\x02A!\r", "abcd!\nabcd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ed, _ := withKeys(t, tc.keys)
+			ed.VimMode = true
+			parts, err := ed.Read([]Part{{Text: tc.initial}}, nil, nil)
+			requireParts(t, parts, err, Part{Text: tc.want})
+		})
+	}
+}
+
+func TestVimVisualRowsKeepPreferredColumn(t *testing.T) {
+	d := newDraft([]Part{{Text: "中文abcd\nx\n12345"}})
+	d.pos = 1
+	column := -1
+	label := func(cell) string { return "" }
+	for i, want := range []int{5, 7, 13, 7, 5, 1} {
+		step := 1
+		if i >= 3 {
+			step = -1
+		}
+		d.moveVisual(6, step, &column, label)
+		if d.pos != want {
+			t.Fatalf("move %d: cursor = %d, want %d", i+1, d.pos, want)
+		}
+	}
+}

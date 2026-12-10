@@ -30,7 +30,17 @@ func TestExportCommandWritesStandaloneHTMLWithoutPrompt(t *testing.T) {
 			t.Fatal(err)
 		}
 		html := string(data)
-		for _, want := range []string{"A transcript", "&lt;script&gt;alert(1)&lt;/script&gt;", "<strong>Bold</strong>", "id=\"theme\""} {
+		for _, want := range []string{
+			"A transcript",
+			"&lt;script&gt;alert(1)&lt;/script&gt;",
+			"<strong>Bold</strong>",
+			"id=\"theme\"",
+			"id=\"sidebar\"",
+			"aria-label=\"Turns\"",
+			"class=\"tree-item\"",
+			"@media(max-width:760px)",
+			"Copy code",
+		} {
 			if !strings.Contains(html, want) {
 				t.Errorf("missing %q", want)
 			}

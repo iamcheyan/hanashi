@@ -41,6 +41,14 @@ func (a *app) slashCommands() []slashCommand {
 	if a.cfg.Index.Enabled {
 		indexState = a.tr("开启", "on", "有効")
 	}
+	query1State := a.tr("关闭", "off", "無効")
+	if a.cfg.Query1Enabled {
+		query1State = a.tr("开启", "on", "有効")
+	}
+	vimState := a.tr("关闭", "off", "無効")
+	if a.cfg.VimMode {
+		vimState = a.tr("开启", "on", "有効")
+	}
 	return []slashCommand{
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
@@ -57,6 +65,8 @@ func (a *app) slashCommands() []slashCommand {
 		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
 		{"/index", a.tr("语义索引（RAG）", "Semantic index (RAG)", "セマンティックインデックス") + " [" + indexState + "]", []string{"status", "build", "clear"}},
+		{"/query1", a.tr("本地 Query-1 facts 问答", "Local Query-1 facts Q&A", "ローカル Query-1 facts 問答") + " [" + query1State + "]", []string{"enable", "disable", "import", "ask", "status"}},
+		{"/vim", a.tr("Vim 输入模式", "Vim prompt mode", "Vim 入力モード") + " [" + vimState + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
@@ -110,6 +120,8 @@ func (a *app) showHotkeys() {
 	a.info(tr("命令与附件", "Commands and attachments", "コマンドと添付"),
 		infoRow{"Tab", tr("补全命令", "Complete a command", "コマンドを補完")},
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
+		infoRow{"Esc", tr("Vim 模式下切换普通模式/插入模式", "Toggle Vim normal/insert mode when enabled", "Vim モード時にノーマル/挿入を切り替え")},
+		infoRow{"Vim 普通模式", tr("h/j/k/l 移动，w/b 按词移动，0/$ 行首行尾，x 删除，i/a/I/A 插入，Ctrl+F/Ctrl+B 翻页", "h/j/k/l move, w/b by word, 0/$ line edges, x deletes, i/a/I/A insert, Ctrl+F/Ctrl+B page", "h/j/k/l 移動、w/b 単語移動、0/$ 行端、x 削除、i/a/I/A 挿入、Ctrl+F/Ctrl+B ページ")},
 		infoRow{"Ctrl+G", tr("粘贴剪贴板图片", "Paste a clipboard image", "クリップボードの画像を貼り付ける")},
 		infoRow{"@", tr("选择文件", "Choose a file", "ファイルを選ぶ")},
 		infoRow{"Ctrl+X → Ctrl+E", tr("展开光标旁的粘贴块", "Expand the adjacent pasted block", "隣の貼り付けブロックを展開")},
@@ -242,6 +254,28 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
 			store.StyleChatOnly + " · " + a.tr("纯聊天（直接回答）", "Chat Only (answer directly)", "チャット専用（質問に直接回答）"),
 		}, slices.Index(modes, current))
+		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
+	case "/query1":
+		modes := []string{"disable", "enable"}
+		selected := 0
+		if a.cfg.Query1Enabled {
+			selected = 1
+		}
+		idx, err := a.editor.Select(a.tr("本地 Query-1（只回答已导入 facts）", "Local Query-1 (answers imported facts only)", "ローカル Query-1（インポート済み facts のみ回答）"), []string{"off", "on · download ~408 MB"}, selected)
+		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
+	case "/vim":
+		modes := []string{"off", "on"}
+		selected := 0
+		if a.cfg.VimMode {
+			selected = 1
+		}
+		idx, err := a.editor.Select(a.tr("Vim 输入模式", "Vim prompt mode", "Vim 入力モード"), []string{"off", "on"}, selected)
 		if err != nil {
 			return nil, false
 		}
@@ -577,7 +611,7 @@ func (a *app) showTurns(start int) {
 		if a.replySize != nil {
 			fmt.Fprint(a.out, "❯ ")
 		}
-		fmt.Fprintln(a.out, clean(turn.User))
+		fmt.Fprintln(a.out, clean(historyPrompt(turn.User)))
 		for j, img := range turn.Attachments {
 			a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
 		}
@@ -601,7 +635,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/eco", "/style", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/eco", "/style", "/query1", "/vim", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

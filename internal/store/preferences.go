@@ -31,6 +31,8 @@ type RuntimePreferences struct {
 	Stream          *bool  `json:"stream,omitempty"`
 	Tools           *bool  `json:"tools,omitempty"`
 	Eco             *bool  `json:"eco,omitempty"`
+	Query1Enabled   *bool  `json:"query1_enabled,omitempty"`
+	VimMode         *bool  `json:"vim_mode,omitempty"`
 	Style           string `json:"style,omitempty"`
 	MaxEdge         int    `json:"max_edge,omitempty"`
 	MaxBytes        int    `json:"max_bytes,omitempty"`

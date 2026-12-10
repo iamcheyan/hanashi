@@ -13,6 +13,10 @@
 
 输入 `/` 会在输入框下方显示命令补全。方向键选择，Tab 填入，Enter 执行，Esc 关闭补全。`/session` 显示当前会话信息，`/resume` 搜索并恢复历史会话。回复完成后，正文下方显示耗时。后端提供用量时，还会显示输入（↑）、输出（↓）、平均速度和本次预估费用。/tokens 可展开累计用量。
 
+### Vim 输入模式
+
+用 `/vim on` 启用，`/vim off` 关闭，也可在 `/settings` 中切换。每条新提示词从插入模式开始（❯、细光标），Esc 切换普通模式（❮、块状光标）。普通模式下 `h/l` 按字符移动，`j/k` 按屏幕行移动，`Ctrl+F` / `Ctrl+B` 按页移动，`A` 到行尾继续输入。配置项为 `[ui] vim_mode`，默认关闭。完整按键见 [Vim 输入模式手册](https://hoshi.iamcheyan.com/vim.html)。
+
 ## HX90 实测 · Qwen4
 
 HX90 上的 Hoshi 与 Pi 1.4.0 调用同一台 MacBook M1 Max 上的 mlx-community/Qwen4-35B-A3B-6bit。每类任务各运行三次，轮换客户端顺序。两边使用同样的系统指令和用户提示，关闭思考、工具及历史，将输出上限设为 8192 token。
@@ -118,6 +122,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
 | 纯聊天与工具边界 | `/style chat-only`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
 | 语义索引（RAG） | `/index`、`/index build`、`/index status`、`/index clear`（需在 `[index]` 配置 embedding） |
+| Query-1 本地 facts 问答 | `/query1 enable` 后按需下载；`/query1 import <命名空间> <bulk.json>` 导入，`/query1 ask <命名空间> <问题>` 提问 |
 | 联网搜索 | 配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
 | 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
 | 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hoshi --check-clipboard` |
@@ -224,6 +229,18 @@ max_file_bytes = 262144           # 单文件上限，超过则跳过
 `/index` 查看状态，`/index build` 主动构建/刷新，`/index clear` 删除当前工作区索引。
 
 隐私与成本：开启后，被索引的代码文本会发送到你配置的 embedding 端点。使用本机 Ollama 时不出本机；使用云端时按该服务计费。当前实现按行切块，没有 AST、LSP 或跨仓库语义图，因此不应期待它替代 grep 或符号索引。
+
+### Query-1 本地 facts 问答（可选）
+
+Query-1 是 XERJ 提供的本地模型，专门针对已经导入的结构化 facts 回答事实与计数问题。默认关闭；运行 `/query1 enable` 会启动本地服务，首次启用时下载官方 XERJ 程序和约 408 MB 的模型包，并显示下载进度。下载文件保存在 Hoshi 状态目录的 `query1/` 下，并按官方 SHA-256 校验。它不会读取工作区文件，也不会从文档自动抽取 facts。
+
+推理在本机 CPU 上运行，问答内容不会发送给云端模型。XERJ 上游说明 Query-1 模型及其发布二进制中的相关组件采用专有许可，下载前请查看 [XERJ 上游说明](https://github.com/xerj-org/xerj#try-it-with-the-model)。
+
+也可在配置中设置 `[query1] enabled = true` 作为默认状态。运行时用 `/query1 enable` 或 `/query1 disable` 切换会保存偏好，已下载文件和导入数据会保留；禁用只会停止本次 Hoshi 启动的服务。
+
+先准备符合 [XERJ facts API](https://github.com/xerj-org/xerj/blob/main/docs/FACTS_API.md) 的 `_bulk` JSON，例如包含 `documents` 和逐条引用来源的 `facts`，然后运行 `/query1 import team ./facts-bulk.json`，再运行 `/query1 ask team Ana 的身高是多少？`。问答仅使用该命名空间中已导入的 facts，缺少证据时会返回 `UNKNOWN`。`/query1 disable` 可关闭此功能，已经下载的程序、模型和本地数据会保留。
+
+
 
 ### 联网搜索（可选）
 

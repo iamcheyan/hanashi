@@ -73,7 +73,9 @@ func (a *app) showConfig() {
 		infoRow{tr("会话记录", "History", "履歴"), a.onOff(a.cfg.History)},
 		infoRow{tr("保存图片", "Save images", "画像を保存"), a.onOff(a.cfg.SaveImages)},
 		infoRow{tr("界面语言", "Language", "言語"), a.lang},
+		infoRow{tr("Vim 输入模式", "Vim prompt mode", "Vim 入力モード"), a.onOff(a.cfg.VimMode)},
 	)
+	a.info("Query-1", infoRow{tr("本地 facts 问答", "Local facts Q&A", "ローカル facts 問答"), a.onOff(a.cfg.Query1Enabled)})
 	a.showIndex()
 	a.showSearch()
 }

@@ -57,4 +57,10 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.Style != "" {
 		set("chat", "style", p.Style)
 	}
+	if p.Query1Enabled != nil {
+		set("query1", "enabled", *p.Query1Enabled)
+	}
+	if p.VimMode != nil {
+		set("ui", "vim_mode", *p.VimMode)
+	}
 }

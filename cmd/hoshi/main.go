@@ -204,6 +204,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return 0
 	}
 	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor}
+	defer func() {
+		if a.query1 != nil {
+			a.query1.close()
+		}
+	}()
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
 	if !interactive && !current && model == "" {
 		fmt.Fprintln(stderr, "select a model with --model or configure one before using --prompt/--stdin")
@@ -291,6 +296,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.editor.PaintBottom()
 		a.showWelcome()
 	}
+	if interactive {
+		a.editor.VimMode = cfg.VimMode
+	}
 	var lastEmptyCtrlC time.Time
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
@@ -341,6 +349,7 @@ type app struct {
 	branchAt       time.Time
 	indexMu        sync.Mutex
 	index          *codeIndex
+	query1         *query1Client
 }
 
 func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {
@@ -964,7 +973,7 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 		}
 		if len(s.Turns) > 0 {
 			last := s.Turns[len(s.Turns)-1]
-			preview += " · " + strings.Join(strings.Fields(last.User), " ")
+			preview += " · " + strings.Join(strings.Fields(historyPrompt(last.User)), " ")
 		}
 		options = append(options, terminal.Choice{Label: preview, Search: search.String(), Sort: s.Name + " " + s.ID})
 	}
@@ -1318,6 +1327,32 @@ func (a *app) command(msg string) bool {
 		default:
 			bad()
 		}
+	case "/query1":
+		a.query1Command(args)
+	case "/vim":
+		if len(args) == 0 {
+			state := "off"
+			if a.cfg.VimMode {
+				state = "on"
+			}
+			a.line(a.tr("Vim 输入模式：", "Vim prompt mode: ", "Vim 入力モード：") + state)
+			break
+		}
+		if len(args) != 1 || args[0] != "on" && args[0] != "off" {
+			a.line(a.tr("用法：/vim [on|off]", "Usage: /vim [on|off]", "使い方：/vim [on|off]"))
+			break
+		}
+		enabled := args[0] == "on"
+		a.cfg.VimMode = enabled
+		if a.editor != nil {
+			a.editor.VimMode = enabled
+		}
+		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+			value := enabled
+			p.VimMode = &value
+			return nil
+		}))
+		a.line(a.tr("Vim 输入模式：", "Vim prompt mode: ", "Vim 入力モード：") + a.onOff(enabled))
 	case "/update":
 		if len(args) != 0 {
 			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>hoshi · Vim 输入模式</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="docs.css">
+  <script src="theme.js" defer></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html"><img src="mark.svg" alt="" width="32" height="32">hoshi</a>
+  <nav><a href="docs.html" data-en="Configuration" data-ja="設定ガイド">配置手册</a><div class="language"><a href="?lang=zh" data-lang="zh">中</a><a href="?lang=en" data-lang="en">EN</a><a href="?lang=ja" data-lang="ja">日</a><button id="theme" type="button" aria-label="切换颜色主题">◐</button></div></nav>
+</header>
+<main class="docs">
+  <h1 data-en="Vim prompt mode" data-ja="Vim 入力モード">Vim 输入模式</h1>
+  <p class="lede" data-en="Run /vim on or enable Vim prompt mode in /settings. Use /vim off to disable it. Your choice is saved." data-ja="/vim on または /settings で有効化し、/vim off で無効化します。設定は保存されます。">输入 /vim on 或在 /settings 里开启，输入 /vim off 关闭。设置会自动保存。</p>
+  <pre><code>[ui]
+vim_mode = true</code></pre>
+  <p data-en="Each prompt starts in Insert mode (❯, bar cursor). Esc switches between Insert and Normal (❮, block cursor). When completion or history search is open, Esc closes it first." data-ja="各プロンプトは挿入モード（❯、バー型カーソル）で始まります。Esc でノーマルモード（❮、ブロックカーソル）と切り替えます。補完や履歴検索を開いている間は、先に Esc で閉じます。">每条提示词从插入模式开始（❯、细光标）。Esc 在插入和普通模式（❮、块状光标）间切换。补全或历史搜索开启时，Esc 会先关闭它。</p>
+  <section>
+    <h2 data-en="Normal mode keys" data-ja="ノーマルモードのキー">普通模式按键</h2>
+    <dl>
+      <dt><kbd>h</kbd> / <kbd>l</kbd> · <kbd>←</kbd> / <kbd>→</kbd></dt><dd data-en="Move left or right by one character." data-ja="左右に 1 文字移動。">向左或向右移动一个字符。</dd>
+      <dt><kbd>j</kbd> / <kbd>k</kbd> · <kbd>↓</kbd> / <kbd>↑</kbd></dt><dd data-en="Move one screen row down or up, keeping the column where possible. Wrapped rows count." data-ja="画面上で上下に 1 行移動。折り返しを含め、可能な限り同じ列を維持します。">向下或向上移动一个屏幕行。自动折行也计入，尽量保持列位置。</dd>
+      <dt><kbd>Ctrl+F</kbd> / <kbd>Ctrl+B</kbd> · <kbd>Page Down</kbd> / <kbd>Page Up</kbd></dt><dd data-en="Move a page forward or backward within the draft." data-ja="編集中の入力内で 1 ページ進む、または戻る。">在当前草稿中向下或向上翻页。</dd>
+      <dt><kbd>w</kbd> / <kbd>b</kbd>, <kbd>0</kbd> / <kbd>$</kbd></dt><dd data-en="Move to the next or previous word, or to the start or end of the line." data-ja="次または前の単語、行頭または行末へ移動。">跳到下一个或上一个词、行首或行尾。</dd>
+      <dt><kbd>i</kbd> / <kbd>a</kbd>, <kbd>I</kbd> / <kbd>A</kbd></dt><dd data-en="Start inserting before or after the cursor, at the first nonblank character, or at the end of the line." data-ja="カーソルの前または後、行頭の空白を除いた位置、または行末から挿入。">在光标前、光标后、行首第一个非空白字符前或行尾开始插入。</dd>
+      <dt><kbd>x</kbd>, <kbd>Enter</kbd></dt><dd data-en="Delete the character under the cursor, or submit the draft." data-ja="カーソル位置の文字を削除、または入力を送信。">删除光标处的字符，或发送草稿。</dd>
+    </dl>
+  </section>
+</main>
+<script>
+const lang = new URLSearchParams(location.search).get('lang') || 'zh';
+document.querySelectorAll('[data-lang]').forEach(link => link.toggleAttribute('aria-current', link.dataset.lang === lang));
+if (lang === 'en' || lang === 'ja') {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-' + lang + ']').forEach(el => { el.textContent = el.dataset[lang]; });
+  document.querySelectorAll('a[href$=".html"]').forEach(link => { link.search = '?lang=' + lang; });
+  document.title = 'hoshi · ' + document.querySelector('h1').textContent;
+}
+</script>
+</body>
+</html>

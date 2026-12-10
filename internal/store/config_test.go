@@ -18,6 +18,8 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 	prefs := Store{Root: initial.StateDir, Enabled: true}
 	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
 		p.Provider = "openai"
+		query1 := true
+		p.Query1Enabled = &query1
 		p.Thinking = "off"
 		p.ResponseTimeout = "10m"
 		limit := 2048
@@ -27,7 +29,7 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := Load(Options{})
-	if err != nil || saved.Provider != "openai" || saved.Thinking != "off" || saved.ResponseTimeout != 10*time.Minute || saved.MaxOutput != 2048 {
+	if err != nil || saved.Provider != "openai" || !saved.Query1Enabled || saved.Thinking != "off" || saved.ResponseTimeout != 10*time.Minute || saved.MaxOutput != 2048 {
 		t.Fatalf("saved state: %+v, %v", saved, err)
 	}
 	explicit, err := Load(Options{Thinking: "on", MaxOutput: 512})
@@ -62,6 +64,30 @@ func TestOpenAIResponseTimeoutConfigAndOverride(t *testing.T) {
 		} else if err != nil || got.ResponseTimeout != tc.want {
 			t.Fatalf("timeout = %v, want %v; error = %v", got.ResponseTimeout, tc.want, err)
 		}
+	}
+}
+
+func TestQuery1EnableConfigAndRuntimePreference(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	initial, err := Load(Options{})
+	if err != nil || initial.Query1Enabled {
+		t.Fatalf("Query-1 should default off: %+v %v", initial, err)
+	}
+	prefs := Store{Root: initial.StateDir, Enabled: true}
+	enabled := true
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.Query1Enabled = &enabled; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(Options{})
+	if err != nil || !saved.Query1Enabled {
+		t.Fatalf("saved Query-1 enablement lost: %+v %v", saved, err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[query1]\nenabled = true\n")
+	configured, err := Load(Options{ConfigPath: path})
+	if err != nil || !configured.Query1Enabled {
+		t.Fatalf("TOML Query-1 enablement lost: %+v %v", configured, err)
 	}
 }
 
@@ -383,5 +409,32 @@ func TestOutputLimitDefaultAndMigration(t *testing.T) {
 		if err != nil || got.MaxOutput != tc.want {
 			t.Fatalf("%q: limit=%d want=%d, err=%v", tc.input, got.MaxOutput, tc.want, err)
 		}
+	}
+}
+
+func TestVimModeConfigAndRuntimePreference(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	initial, err := Load(Options{})
+	if err != nil || initial.VimMode {
+		t.Fatalf("default Vim mode = %v, error = %v", initial.VimMode, err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[ui]\nvim_mode = true\n")
+	configured, err := Load(Options{ConfigPath: path})
+	if err != nil || !configured.VimMode {
+		t.Fatalf("configured Vim mode = %v, error = %v", configured.VimMode, err)
+	}
+	prefs := Store{Root: configured.StateDir, Enabled: true}
+	disabled := false
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+		p.VimMode = &disabled
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(Options{ConfigPath: path})
+	if err != nil || saved.VimMode {
+		t.Fatalf("saved Vim mode = %v, error = %v", saved.VimMode, err)
 	}
 }

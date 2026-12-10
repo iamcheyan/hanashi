@@ -43,6 +43,8 @@ type Completion struct {
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
 type Editor struct {
+	// VimMode enables a small Vim-style normal/insert mode for the prompt.
+	VimMode bool
 	// ImageLabel optionally supplies a plain-text label for an attachment. It
 	// is for display only; nil or an empty result uses the default label.
 	ImageLabel func(chat.Image) string
@@ -193,7 +195,11 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			return nil, err
 		}
 		defer func() {
-			_, disableErr := io.WriteString(e.out, "\x1b[?2004l")
+			reset := "\x1b[?2004l"
+			if s.cursorStyle != 0 {
+				reset = "\x1b[0 q" + reset
+			}
+			_, disableErr := io.WriteString(e.out, reset)
 			restoreErr := term.Restore(fd, state)
 			if restoreErr != nil || disableErr != nil {
 				err = errors.Join(err, restoreErr, disableErr)
@@ -240,6 +246,8 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	var saved draft
 	var search *historySearch
 	chord := false
+	normal := false
+	preferredColumn := -1
 	var suggestions []Completion
 	selected := 0
 	previous, dismissed := "", ""
@@ -266,7 +274,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 
 	for {
 		current := ""
-		canSuggest := e.Suggest != nil && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
+		canSuggest := e.Suggest != nil && !normal && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
 		if canSuggest {
 			current = d.plainText()
 		}
@@ -283,6 +291,16 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		s.suggestions, s.selected = suggestions, selected
 		if interactive {
 			lead, view, pos := prompt, d.cells, d.pos
+			if e.VimMode && normal {
+				lead = vimPrompt
+			}
+			if e.VimMode {
+				if normal {
+					s.cursorStyle = 2
+				} else {
+					s.cursorStyle = 6
+				}
+			}
 			if search != nil {
 				lead = prompt + "(reverse search: " + singleLine(search.query) + ") "
 				if search.match >= 0 {
@@ -310,6 +328,82 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 				return nil, errors.Join(intErr, s.finish())
 			}
 			return nil, intErr
+		}
+		if normal {
+			step := 0
+			paging := k == 2 || k == 6 || k == keyPageUp || k == keyPageDown
+			switch {
+			case k == 2 || k == keyPageUp: // Ctrl+B
+				step = -1
+			case k == 6 || k == keyPageDown: // Ctrl+F
+				step = 1
+			case k == keyUp || (k == keyText && text == "k"):
+				step = -1
+			case k == keyDown || (k == keyText && text == "j"):
+				step = 1
+			}
+			if step != 0 {
+				width, height := terminalSize(fd)
+				if paging {
+					if s.anchor.active {
+						height -= s.anchor.lines
+					}
+					step *= max(1, height-2)
+				}
+				d.moveVisual(width, step, &preferredColumn, label)
+				continue
+			}
+			preferredColumn = -1
+			switch k {
+			case 0x1b:
+				e.input.alt = false
+				normal = false
+			case '\r', '\n':
+				return d.parts(), s.submit(d.cells, label, interactive)
+			case keyLeft:
+				d.vimHorizontal(-1)
+			case keyRight:
+				d.vimHorizontal(1)
+			case keyText:
+				switch text {
+				case "i":
+					normal = false
+				case "a":
+					if d.pos < len(d.cells) && d.cells[d.pos].Text != "\n" {
+						d.pos++
+					}
+					normal = false
+				case "A":
+					d.lineEnd()
+					normal = false
+				case "I":
+					d.lineStart()
+					for d.pos < len(d.cells) && (d.cells[d.pos].Text == " " || d.cells[d.pos].Text == "\t") {
+						d.pos++
+					}
+					normal = false
+				case "h":
+					d.vimHorizontal(-1)
+				case "l":
+					d.vimHorizontal(1)
+				case "w":
+					d.pos = d.nextWord()
+				case "b":
+					d.pos = d.wordBoundary(-1)
+				case "0":
+					d.lineStart()
+				case "$":
+					d.lineEnd()
+					if d.pos > 0 && d.cells[d.pos-1].Text != "\n" {
+						d.pos--
+					}
+				case "x":
+					if d.pos < len(d.cells) && d.cells[d.pos].Text != "\n" {
+						d.remove(d.pos)
+					}
+				}
+			}
+			continue
 		}
 		if search != nil {
 			switch k {
@@ -380,6 +474,13 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			h = len(e.history)
 		}
 		switch k {
+		case 0x1b:
+			if e.VimMode {
+				normal = true
+				d.vimHorizontal(-1)
+				chord = false
+				e.input.alt = false
+			}
 		case '\r', '\n':
 			err = s.submit(d.cells, label, interactive)
 			return d.parts(), err

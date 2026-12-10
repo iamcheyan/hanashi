@@ -11,7 +11,10 @@ import (
 	"golang.org/x/term"
 )
 
-const prompt = "❯ "
+const (
+	prompt    = "❯ "
+	vimPrompt = "❮ "
+)
 
 type screen struct {
 	out         io.Writer
@@ -22,6 +25,7 @@ type screen struct {
 	anchor      *bottomAnchor
 	color       bool
 	placeholder string
+	cursorStyle int
 	suggestions []Completion
 	selected    int
 	menuRows    int
@@ -33,11 +37,16 @@ type bottomAnchor struct {
 	active               bool
 }
 
-func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) string) error {
-	width, height, err := term.GetSize(s.fd)
-	if err != nil || width == 0 || height == 0 {
-		width, height = 80, 24
+func terminalSize(fd int) (width, height int) {
+	width, height, err := term.GetSize(fd)
+	if err != nil || width < 1 || height < 1 {
+		return 80, 24
 	}
+	return width, height
+}
+
+func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) string) error {
+	width, height := terminalSize(s.fd)
 	height = s.reserve(width, height)
 	rows, row, col := layout(lead, cells, cursor, width, label)
 	// Keep the editing cursor visible when the draft exceeds a pane's height.
@@ -58,6 +67,9 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		rows = append(rows, line)
 	}
 	var b strings.Builder
+	if s.cursorStyle != 0 {
+		fmt.Fprintf(&b, "\x1b[%d q", s.cursorStyle)
+	}
 	b.WriteByte('\r')
 	moveUp(&b, min(s.row, height-1))
 	for i := range max(len(rows), min(s.rows, height)) {
@@ -86,7 +98,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	if col > 0 {
 		fmt.Fprintf(&b, "\x1b[%dC", col)
 	}
-	_, err = io.WriteString(s.out, b.String())
+	_, err := io.WriteString(s.out, b.String())
 	s.rows, s.row, s.menuRows = len(rows), row, menuHeight
 	return err
 }
@@ -211,6 +223,10 @@ func moveUp(w io.Writer, count int) {
 }
 
 func layout(lead string, cells []cell, cursor, width int, label func(cell) string) (rows []string, row, col int) {
+	return layoutPositions(lead, cells, cursor, width, label, nil)
+}
+
+func layoutPositions(lead string, cells []cell, cursor, width int, label func(cell) string, visit func(int, int, int)) (rows []string, row, col int) {
 	var line strings.Builder
 	x := 0
 	newline := func() {
@@ -242,11 +258,20 @@ func layout(lead string, cells []cell, cursor, width int, label func(cell) strin
 	}
 	write(lead)
 	for i := 0; i <= len(cells); i++ {
-		if i == cursor {
+		if i == cursor || visit != nil {
+			cursorRow, cursorCol := len(rows), min(x, width-1)
 			if x == width && (i == len(cells) || cells[i].Text != "\n") {
-				newline()
+				cursorRow, cursorCol = len(rows)+1, 0
+				if i == cursor {
+					newline()
+				}
 			}
-			row, col = len(rows), min(x, width-1)
+			if visit != nil {
+				visit(i, cursorRow, cursorCol)
+			}
+			if i == cursor {
+				row, col = cursorRow, cursorCol
+			}
 		}
 		if i == len(cells) {
 			break
