@@ -55,7 +55,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opt.ConfigPath, "config", "", "TOML config file")
-	flags.StringVar(&opt.Provider, "provider", "", "bedrock or openai")
+	flags.StringVar(&opt.Provider, "provider", "", "bedrock, openai, or npu")
 	flags.StringVar(&opt.Endpoint, "endpoint", "", "full Chat Completions URL")
 	flags.StringVar(&opt.Region, "region", "", "AWS Region")
 	flags.StringVar(&opt.Profile, "profile", "", "AWS Profile")
@@ -135,7 +135,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 	}
 	model := cfg.Model
-	if opt.Model == "" {
+	if opt.Model == "" && cfg.Provider != chat.NPUProvider {
 		if last := h.LastModel(); last != "" {
 			model = last
 		}
@@ -186,9 +186,12 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 	}
 	var backend chat.Backend
-	if cfg.Provider == "openai" {
+	switch cfg.Provider {
+	case "openai":
 		backend = chat.NewOpenAIWithReadTimeout(cfg.Endpoint, cfg.Stream, cfg.ResponseTimeout)
-	} else {
+	case chat.NPUProvider:
+		backend = chat.NewNPU(cfg.NPUModelDir, cfg.NPUPython, cfg.Stream)
+	default:
 		backend = chat.NewBedrock(cfg.Region, cfg.Profile)
 	}
 	if current {
@@ -449,9 +452,15 @@ func (a *app) showThinking() {
 	}
 	a.line(a.tr("推理模式：", "Thinking mode: ", "推論モード：") + string(mode))
 }
-func (a *app) toolsEnabled() bool { return a.cfg.Tools && a.cfg.Style != store.StyleChatOnly }
+func (a *app) toolsEnabled() bool {
+	return a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
+}
 
 func (a *app) showTools() {
+	if a.cfg.Provider == chat.NPUProvider {
+		a.line(a.tr("Intel NPU 当前支持文本聊天。", "The Intel NPU backend supports text chat.", "Intel NPU バックエンドはテキスト会話に対応します。"))
+		return
+	}
 	if a.cfg.Style == store.StyleChatOnly {
 		a.line(a.tr("只读工具：纯聊天期间暂停", "Read-only tools: paused in Chat Only", "読み取り専用ツール：チャット専用モード中は停止"))
 		return
@@ -565,6 +574,9 @@ func (a *app) showWelcome() {
 func (a *app) handleHotkey(k byte) (string, bool) {
 	switch k {
 	case 15: // Ctrl+O toggles read-only workspace tools
+		if a.cfg.Provider == chat.NPUProvider {
+			return a.tr("· Intel NPU 当前支持文本聊天", "· Intel NPU supports text chat", "· Intel NPU はテキスト会話に対応"), true
+		}
 		if a.cfg.Style == store.StyleChatOnly {
 			return a.tr("· 纯聊天期间工具暂停", "· Tools paused in Chat Only", "· チャット専用モード中はツール停止"), true
 		}
@@ -623,7 +635,10 @@ func (a *app) formatReplyPreview(s string) string {
 }
 
 func (a *app) renderReply(s string) { fmt.Fprint(a.out, a.formatReply(s)) }
-func (a *app) textOnly() bool       { v := a.cfg.ModelInfo(a.session.Model).Vision; return v != nil && !*v }
+func (a *app) textOnly() bool {
+	v := a.cfg.ModelInfo(a.session.Model).Vision
+	return a.cfg.Provider == chat.NPUProvider || v != nil && !*v
+}
 func (a *app) imageBlocked() error {
 	return errors.New(a.tr("当前模型不支持图片。", "The current model does not support images.", "現在のモデルは画像に対応していません。"))
 }
@@ -1307,7 +1322,7 @@ func (a *app) command(msg string) bool {
 			a.showModel()
 		}
 	case "/tools":
-		if a.cfg.Style == store.StyleChatOnly {
+		if a.cfg.Style == store.StyleChatOnly || a.cfg.Provider == chat.NPUProvider {
 			a.showTools()
 			break
 		}
@@ -1407,6 +1422,8 @@ func (a *app) command(msg string) bool {
 		if a.cfg.Provider == "openai" {
 			a.line(a.cfg.Endpoint)
 			a.line("response_timeout=" + a.cfg.ResponseTimeout.String())
+		} else if a.cfg.Provider == chat.NPUProvider {
+			a.line("OpenVINO NPU · " + a.cfg.NPUModelDir)
 		} else {
 			a.line("AWS Region: " + a.cfg.Region + " · Profile: " + a.cfg.Profile)
 		}

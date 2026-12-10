@@ -201,7 +201,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/tools":
-		if a.cfg.Style == store.StyleChatOnly {
+		if a.cfg.Style == store.StyleChatOnly || a.cfg.Provider == chat.NPUProvider {
 			return nil, true
 		}
 		modes := []string{"on", "off"}

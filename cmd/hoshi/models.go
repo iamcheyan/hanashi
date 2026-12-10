@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"sort"
@@ -34,6 +35,9 @@ func (a *app) chooseModel() (string, bool) {
 }
 
 func (a *app) modelChoices(ctx context.Context) ([]modelChoice, error) {
+	if a.cfg.Provider == chat.NPUProvider {
+		return []modelChoice{{id: a.cfg.Model, label: "Intel NPU · OpenVINO", ready: true}}, nil
+	}
 	var ollama *chat.OpenAI
 	if current, ok := a.backend.(*chat.OpenAI); !ok || !current.LocalOllama() {
 		ollama = chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", a.cfg.Stream, a.cfg.ResponseTimeout)
@@ -246,6 +250,9 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 }
 
 func (a *app) selectModel(model string) error {
+	if a.cfg.Provider == chat.NPUProvider && model != a.cfg.Model {
+		return errors.New("configure npu.model_dir and restart Hoshi to choose another Intel NPU model")
+	}
 	next := a.session
 	next.Model = model
 	if err := a.history.State(&next); err != nil {

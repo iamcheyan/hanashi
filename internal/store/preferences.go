@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
 const preferencesName = "runtime-preferences.json"
@@ -132,7 +134,7 @@ func readPreferences(dir *os.File) (RuntimePreferences, error) {
 }
 
 func validatePreferences(p RuntimePreferences) error {
-	if p.Provider != "" && p.Provider != "bedrock" && p.Provider != "openai" {
+	if p.Provider != "" && p.Provider != "bedrock" && p.Provider != "openai" && p.Provider != chat.NPUProvider {
 		return errors.New("invalid provider")
 	}
 	if p.Endpoint != "" {

@@ -32,6 +32,7 @@ type Settings struct {
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
 	Stream, History, SaveImages, Tools, Eco, ReadOutside                                           bool
 	ProviderConfigured                                                                             bool
+	NPUModelDir, NPUPython                                                                         string
 	Models                                                                                         map[string]ModelInfo
 	Thinking                                                                                       chat.Thinking
 	ResponseTimeout                                                                                time.Duration
@@ -348,11 +349,12 @@ func prefer[T comparable](override T, configured any) any {
 func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	var r configReader
 	var s Settings
-	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui")
+	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui", "npu")
 	table := func(name string, keys ...string) map[string]any {
 		return r.table(fallback(raw, name, map[string]any{}), "["+name+"]", keys...)
 	}
 	aws := table("aws", "region", "profile", "model_id")
+	npu := table("npu", "model_dir", "python")
 	openai := table("openai", "endpoint", "model_id", "stream", "response_timeout")
 	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style")
 	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
@@ -412,8 +414,8 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.Provider = r.text(prefer(o.Provider, fallback(conversation, "provider", "bedrock")), "chat.provider", true)
 	s.ProviderConfigured = o.Provider != "" || conversation["provider"] != nil
-	if s.Provider != "bedrock" && s.Provider != "openai" {
-		r.reject("provider", "expected bedrock or openai")
+	if s.Provider != "bedrock" && s.Provider != "openai" && s.Provider != chat.NPUProvider {
+		r.reject("provider", "expected bedrock, openai, or npu")
 	}
 	if o.Endpoint != "" && s.Provider != "openai" {
 		r.reject("--endpoint", "requires provider openai")
@@ -440,7 +442,20 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if s.Provider == "openai" {
 		backend = openai
 	}
-	if v := prefer(o.Model, backend["model_id"]); v != nil {
+	if s.Provider == chat.NPUProvider {
+		s.NPUModelDir = r.text(fallback(npu, "model_dir", ""), "npu.model_dir", true)
+		s.NPUPython = r.text(fallback(npu, "python", "python"), "npu.python", true)
+		if s.NPUModelDir != "" {
+			s.NPUModelDir, err = filepath.Abs(s.NPUModelDir)
+			if err != nil {
+				r.reject("npu.model_dir", "expected a valid directory path")
+			}
+		}
+		s.Model = chat.NPUModel
+		if o.Model != "" && o.Model != s.Model {
+			r.reject("--model", "configure npu.model_dir to choose the Intel NPU model")
+		}
+	} else if v := prefer(o.Model, backend["model_id"]); v != nil {
 		s.Model, err = s.ResolveModel(r.text(v, "model_id", true))
 		if err != nil {
 			r.reject("model_id", err.Error())
@@ -609,6 +624,10 @@ func (s Settings) WithOpenAIEndpoint(endpoint string) (Settings, error) {
 
 func (s *Settings) setConversationDir() {
 	s.ConversationDir = s.StateDir
+	if s.Provider == chat.NPUProvider {
+		scope := sha256.Sum256([]byte(s.NPUModelDir))
+		s.ConversationDir = fmt.Sprintf("%s-npu-%x", s.StateDir, scope[:12])
+	}
 	if s.Provider == "openai" {
 		scope := sha256.Sum256([]byte(s.Endpoint))
 		suffix := fmt.Sprintf("-openai-%x", scope[:12])

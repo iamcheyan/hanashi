@@ -193,6 +193,10 @@ Hoshi 默认不设输出 Token 上限。OpenAI 兼容端点（含本机 Ollama�
 
 前缀在会话内保持稳定，仍可继续利用服务端的 Prompt Cache 折扣。输入与输出沿用常规 Token 预算，图片上限会进一步收紧。
 
+### Intel NPU
+
+用 `[chat] provider = "npu"` 和 `[npu]` 指定本机 OpenVINO GenAI 模型目录和 Python 环境。适用于带 Intel NPU 的 x86-64 Windows 和 Linux。安装驱动、下载模型与实机验证步骤见 [Intel NPU 使用手册](https://hoshi.iamcheyan.com/docs.html#npu)。
+
 ### 回答风格（`/style`）
 
 `/style` 支持 `brief`、`normal`、`detailed` 和 `chat-only`，默认 `normal` 不注入任何额外风格词。选择会立即保存：
