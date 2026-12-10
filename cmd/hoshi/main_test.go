@@ -263,3 +263,51 @@ func TestOneShotPromptTreatsSlashPrefixAsMessage(t *testing.T) {
 }
 
 func ptrString(s string) *string { return &s }
+
+func TestSessionInfoResumeNameAndNew(t *testing.T) {
+	var out bytes.Buffer
+	h := store.Store{Root: t.TempDir(), Enabled: true}
+	saved := h.New("saved conversation", "test.saved")
+	for i := 0; i < 7; i++ {
+		if err := h.SaveTurn(&saved, store.Turn{User: "remember this", Assistant: "recorded answer", Timestamp: time.Unix(int64(i), 0).UTC().Format(time.RFC3339), Usage: &chat.Usage{InputTokens: 5, OutputTokens: 3, TotalTokens: 8}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved.ContextStart = 1
+	if err := h.State(&saved); err != nil {
+		t.Fatal(err)
+	}
+	backend := &testBackend{}
+	a := app{cfg: store.Settings{Provider: "openai", MaxInput: 8192, MaxOutput: 64}, history: h, prefs: h, session: h.New("other", "test.other"), backend: backend, out: &out, lang: "en"}
+	current := a.session.ID
+	a.command("/session")
+	if a.session.ID != current || !strings.Contains(out.String(), "Session Info") || len(backend.requests) != 0 {
+		t.Fatalf("session info changed session or called model: %s", out.String())
+	}
+	out.Reset()
+	a.draft = []terminal.Part{{Text: "stale draft"}}
+	a.command("/resume " + saved.ID)
+	if a.session.ID != saved.ID || a.session.Model != saved.Model || a.session.ContextStart != 1 || len(a.session.Turns) != len(saved.Turns) || len(a.draft) != 0 {
+		t.Fatalf("incomplete restoration: %+v", a.session)
+	}
+	if strings.Count(out.String(), "recorded answer") != len(saved.Turns) {
+		t.Fatalf("restoration omitted history: %s", out.String())
+	}
+	a.dispatch([]terminal.Part{{Text: "follow up"}})
+	if len(backend.requests) != 1 || backend.requests[0].Model != "test.saved" || len(backend.requests[0].History) != len(saved.Turns)-1 {
+		t.Fatalf("restored context/model not used: %+v", backend.requests)
+	}
+	a.command("/name New name")
+	loaded, err := h.Load(saved.ID)
+	if err != nil || loaded.Name != "New name" || a.session.Name != loaded.Name {
+		t.Fatalf("rename failed: %+v %v", loaded, err)
+	}
+	a.command("/new")
+	if a.session.ID == saved.ID || len(a.session.Turns) != 0 || a.session.ContextStart != 0 || a.session.Model != saved.Model {
+		t.Fatalf("new session did not reset context: %+v", a.session)
+	}
+	loaded, err = h.Load(saved.ID)
+	if err != nil || len(loaded.Turns) != len(saved.Turns)+1 {
+		t.Fatalf("new damaged saved session: %+v %v", loaded, err)
+	}
+}

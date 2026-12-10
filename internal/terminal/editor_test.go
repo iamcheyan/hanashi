@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -189,5 +190,73 @@ func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
 	requireParts(t, parts, err, Part{Text: "hello"})
 	if !reflect.DeepEqual(hotkeys, []byte{15, 20}) {
 		t.Fatalf("hotkeys = %v, want [15 20]", hotkeys)
+	}
+}
+
+func TestLiveCommandSuggestions(t *testing.T) {
+	for _, test := range []struct{ keys, want string }{
+		{"/s\r", "/session"},
+		{"/s\x1b[B\r", "/settings"},
+		{"/s\x1b[A\r", "/settings"},
+		{"/s\t extra\r", "/session extra"},
+		{"/s\x1b\t\r", "/session"},
+		{"/s\x1bX\r", "/sX"},
+	} {
+		t.Run(test.keys, func(t *testing.T) {
+			ed, _ := withKeys(t, test.keys)
+			ed.Suggest = func(text string) []Completion {
+				if text == "/s" {
+					return []Completion{{Value: "/session", Label: "/session Info"}, {Value: "/settings", Label: "/settings Settings"}}
+				}
+				return nil
+			}
+			parts, err := ed.Read(nil, nil, nil)
+			requireParts(t, parts, err, Part{Text: test.want})
+		})
+	}
+}
+
+func TestResetSessionRecall(t *testing.T) {
+	ed, _ := withKeys(t, "\x1b[A\r")
+	ed.Remember("old session")
+	ed.ResetHistory([]string{"restored first", "restored last"})
+	parts, err := ed.Read(nil, nil, nil)
+	requireParts(t, parts, err, Part{Text: "restored last"})
+}
+
+func TestSessionSearchModes(t *testing.T) {
+	options := []string{"Qwen conversation about node CVE", "node separated CVE", "中文消息"}
+	for _, test := range []struct {
+		query string
+		want  []int
+	}{
+		{"qwn", []int{0}}, {"\"node CVE\"", []int{0}}, {"re:node.*CVE", []int{0, 1}},
+		{"re:(?-i)CVE", []int{0, 1}}, {"re:[", []int{}}, {"中消", []int{2}},
+	} {
+		got := filterOptionIndices(options, test.query)
+		if !slices.Equal(got, test.want) {
+			t.Errorf("query %q got %v want %v", test.query, got, test.want)
+		}
+	}
+}
+
+func TestCompletionMenuDrawAndCleanup(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, fd: -1, suggestions: []Completion{
+		{Value: "/session", Label: "/session Info"},
+		{Value: "/settings", Label: "/settings Settings"},
+	}, selected: 1}
+	if err := s.redraw(prompt, cellsFor("/s"), 2, func(cell) string { return "" }); err != nil {
+		t.Fatal(err)
+	}
+	if s.menuRows != 2 || s.rows != 3 || s.row != 0 || !strings.Contains(out.String(), "→ /settings Settings") {
+		t.Fatalf("menu state = %+v, output = %q", s, out.String())
+	}
+	out.Reset()
+	if err := s.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if s.rows != 0 || s.menuRows != 0 || strings.Count(out.String(), "\x1b[2K") != 2 {
+		t.Fatalf("menu cleanup = %+v, output = %q", s, out.String())
 	}
 }

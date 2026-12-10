@@ -346,6 +346,15 @@ func (s Store) Load(prefix string) (Session, error) {
 // List returns newest-first sessions, skipping broken entries. A blank query
 // omits turns. A nonblank query includes the full transcript for each match.
 func (s Store) List(query string) ([]Session, error) {
+	return s.list(query, query != "")
+}
+
+// ListTranscripts returns the matching sessions with their turns in newest-first order.
+func (s Store) ListTranscripts(query string) ([]Session, error) {
+	return s.list(query, true)
+}
+
+func (s Store) list(query string, includeTurns bool) ([]Session, error) {
 	root, err := s.openRoot(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -371,10 +380,11 @@ func (s Store) List(query string) ([]Session, error) {
 		if err != nil {
 			continue
 		}
-		if needle == "" {
-			sess.Turns = nil
-		} else if !sessionMatches(sess, match) {
+		if needle != "" && !sessionMatches(sess, match) {
 			continue
+		}
+		if !includeTurns {
+			sess.Turns = nil
 		}
 		found = append(found, item{sess, state.Updated})
 	}

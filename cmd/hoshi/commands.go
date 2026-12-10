@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
+	"golang.org/x/term"
 )
 
 type slashCommand struct {
@@ -46,17 +49,22 @@ func (a *app) slashCommands() []slashCommand {
 		indexState += " · eco"
 	}
 	return []slashCommand{
+		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
+		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
+		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
+		{"/name", a.tr("设置当前会话名称", "Set session display name", "現在の会話名を設定"), nil},
+		{"/session", a.tr("显示会话信息与统计", "Show session info and stats", "会話情報と統計を表示"), nil},
+		{"/hotkeys", a.tr("显示快捷键", "Show keyboard shortcuts", "キーボード操作を表示"), nil},
+		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
+		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
+		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
 		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
 		{"/style", a.tr("回答详略风格", "Response length style", "回答の詳しさ") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
 		{"/index", a.tr("语义索引（RAG）", "Semantic index (RAG)", "セマンティックインデックス") + " [" + indexState + "]", []string{"status", "build", "clear"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/tools", a.tr("只读文件工具", "Read-only workspace tools", "読み取り専用ツール") + " [" + toolsState + "]", []string{"on", "off"}},
-		{"/think", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
-		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
 		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
-		{"/session", a.tr("切换会话", "Switch or resume a session", "会話を切り替え"), nil},
-		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
 		{"/show", a.tr("查看对话内容", "Show conversation", "会話の内容を表示"), nil},
 		{"/tokens", a.tr("查看 Token 用量", "Show token usage", "トークン使用量を表示"), nil},
@@ -65,24 +73,10 @@ func (a *app) slashCommands() []slashCommand {
 		{"/editor", a.tr("外部编辑器编写长消息", "Edit a long message externally", "外部エディターで編集"), nil},
 		{"/rename", a.tr("重命名会话", "Rename a session", "会話の名前を変更"), nil},
 		{"/delete", a.tr("删除会话", "Delete a session", "会話を削除"), nil},
-		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
 		{"/lang", a.tr("切换语言", "Change language", "言語を変更") + " [" + a.lang + "]", []string{"zh", "en", "ja"}},
 		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
-		{"/exit", a.tr("退出（别名 /quit /q）", "Exit (aliases /quit /q)", "終了（別名 /quit /q）"), nil},
+		{"/quit", a.tr("退出 Hoshi", "Quit Hoshi", "Hoshi を終了"), nil},
 	}
-}
-
-func (a *app) commandMenu() bool {
-	cmds := a.slashCommands()
-	labels := make([]string, len(cmds))
-	for i, c := range cmds {
-		labels[i] = fmt.Sprintf("%-9s  %s", c.name, c.desc)
-	}
-	idx, err := a.editor.Select(a.tr("命令（↑↓ 选择 · 输入筛选 · Esc 取消）", "Commands (↑↓ move · type to filter · Esc cancel)", "コマンド（↑↓ 選択 · 入力で絞込 · Esc 取消）"), labels)
-	if err != nil || idx < 0 || idx >= len(cmds) {
-		return true
-	}
-	return a.command(cmds[idx].name)
 }
 
 func (a *app) showHelp() {
@@ -96,6 +90,10 @@ func (a *app) showHelp() {
 		}
 	}
 	fmt.Fprint(a.out, b.String())
+	a.showHotkeys()
+}
+
+func (a *app) showHotkeys() {
 	a.line("  " + a.tr("Enter 发送 · Esc+Enter 换行 · Tab 补全 · Ctrl+O 工具 · Ctrl+T 推理 · Ctrl+G 粘贴图片 · Ctrl+R 查历史 · Ctrl+C×2/Ctrl+D 退出",
 		"Enter send · Esc+Enter newline · Tab complete · Ctrl+O tools · Ctrl+T thinking · Ctrl+G paste image · Ctrl+R history · Ctrl+C×2/Ctrl+D exit",
 		"Enter 送信 · Esc+Enter 改行 · Tab 補完 · Ctrl+O ツール · Ctrl+T 思考 · Ctrl+G 画像貼付 · Ctrl+R 履歴 · Ctrl+C×2/Ctrl+D 終了"))
@@ -121,77 +119,6 @@ func (a *app) suggestCommands(unknown string) []string {
 		}
 	}
 	return out
-}
-
-func (a *app) completeCommand(current string) (string, []string) {
-	trimmed := strings.TrimLeft(current, " ")
-	if !strings.HasPrefix(trimmed, "/") {
-		return "", nil
-	}
-	cmds := a.slashCommands()
-	if space := strings.IndexByte(trimmed, ' '); space >= 0 {
-		cmdName := strings.ToLower(trimmed[:space])
-		subPrefix := strings.ToLower(strings.TrimLeft(trimmed[space+1:], " "))
-		for _, c := range cmds {
-			if c.name == cmdName && len(c.subs) > 0 {
-				var matches []string
-				for _, sub := range c.subs {
-					if strings.HasPrefix(sub, subPrefix) {
-						matches = append(matches, c.name+" "+sub)
-					}
-				}
-				if len(matches) == 1 {
-					return matches[0], nil
-				}
-				if len(matches) > 1 {
-					return "", matches
-				}
-				return "", nil
-			}
-		}
-		return "", nil
-	}
-	lower := strings.ToLower(trimmed)
-	var names []string
-	var labels []string
-	for _, c := range cmds {
-		if strings.HasPrefix(c.name, lower) {
-			names = append(names, c.name)
-			labels = append(labels, fmt.Sprintf("%-9s  %s", c.name, c.desc))
-		}
-	}
-	if len(names) == 1 {
-		for _, c := range cmds {
-			if c.name == names[0] && len(c.subs) > 0 {
-				return names[0] + " ", nil
-			}
-		}
-		return names[0], nil
-	}
-	if len(names) > 1 {
-		lcp := commonPrefix(names)
-		if len(lcp) > len(trimmed) {
-			return lcp, nil
-		}
-		return "", labels
-	}
-	return "", nil
-}
-
-func commonPrefix(items []string) string {
-	if len(items) == 0 {
-		return ""
-	}
-	prefix := items[0]
-	for _, s := range items[1:] {
-		for !strings.HasPrefix(s, prefix) {
-			if prefix == "" {
-				return ""
-			}
-			prefix = prefix[:len(prefix)-1]
-		}
-	}
-	return prefix
 }
 
 func (a *app) promptText(label string) (string, bool) {
@@ -222,8 +149,19 @@ func (a *app) promptText(label string) (string, bool) {
 func (a *app) openSession(s store.Session) {
 	a.session = s
 	a.draft = nil
+	if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
+		fmt.Fprint(a.out, "\x1b[2J\x1b[H")
+	}
+	if a.editor != nil {
+		var messages []string
+		for _, turn := range s.Turns {
+			messages = append(messages, turn.User)
+		}
+		a.editor.ResetHistory(messages)
+	}
 	a.line(s.ID + " · " + s.Name)
 	a.showModel()
+	a.showTurns(0)
 }
 
 func (a *app) confirm(label, action string) bool {
@@ -303,9 +241,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
-	case "/new":
-		name, ok := a.promptText(a.tr("会话名称（留空使用默认名称）", "Session name (blank uses the default)", "会話名（空欄で既定名）"))
-		return []string{name}, ok
 	case "/history", "/search":
 		query, ok := a.promptText(a.tr("搜索会话（留空显示全部）", "Search sessions (blank shows all)", "会話を検索（空欄で全件）"))
 		if ok {
@@ -559,4 +494,126 @@ func (a *app) compactContext() {
 	}
 	a.session = next
 	a.line(fmt.Sprintf(a.tr("已将 %d 轮历史压缩为 1 条摘要。", "Compacted %d turns into 1 summary.", "%d ターンの履歴を 1 件の要約に圧縮しました。"), len(history)))
+}
+
+func (a *app) commandSuggestions(current string) []terminal.Completion {
+	lead := strings.TrimLeft(current, " ")
+	if !strings.HasPrefix(lead, "/") {
+		return nil
+	}
+	indent := current[:len(current)-len(lead)]
+	name, prefix, hasArgs := strings.Cut(strings.ToLower(lead), " ")
+	commands := a.slashCommands()
+	var results []terminal.Completion
+	if hasArgs {
+		for _, command := range commands {
+			if command.name != name {
+				continue
+			}
+			for _, sub := range command.subs {
+				if strings.HasPrefix(sub, strings.TrimLeft(prefix, " ")) {
+					value := name + " " + sub
+					results = append(results, terminal.Completion{Value: indent + value, Label: value})
+				}
+			}
+			return results
+		}
+		return nil
+	}
+
+	type match struct {
+		command slashCommand
+		score   int
+	}
+	var matches []match
+	for _, command := range commands {
+		if score, ok := commandMatch(name[1:], command.name[1:]); ok {
+			matches = append(matches, match{command, score})
+		}
+	}
+	slices.SortStableFunc(matches, func(a, b match) int { return cmp.Compare(a.score, b.score) })
+	for _, item := range matches {
+		command := item.command
+		results = append(results, terminal.Completion{Value: indent + command.name + " ", Label: fmt.Sprintf("%-12s %s", command.name, command.desc)})
+	}
+	return results
+}
+
+// commandMatch rewards exact, consecutive, early, and word-boundary matches.
+func commandMatch(query, name string) (int, bool) {
+	if query == "" {
+		return 0, true
+	}
+	score, last, run := 0, -1, 0
+	for i := range len(query) {
+		distance := strings.IndexByte(name[last+1:], query[i])
+		if distance < 0 {
+			return 0, false
+		}
+		index := last + 1 + distance
+		if distance == 0 {
+			run++
+			score -= run * 50
+		} else {
+			run = 0
+			if last >= 0 {
+				score += distance * 20
+			}
+		}
+		if index == 0 || name[index-1] == '-' {
+			score -= 100
+		}
+		score += index
+		last = index
+	}
+	if query == name {
+		score -= 1000
+	}
+	return score, true
+}
+
+func (a *app) showTurns(start int) {
+	for i, turn := range a.session.Turns[start:] {
+		a.line(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, turn.Timestamp, turn.Model, turn.Status))
+		if a.replySize != nil {
+			fmt.Fprint(a.out, "❯ ")
+		}
+		fmt.Fprintln(a.out, clean(turn.User))
+		for j, img := range turn.Attachments {
+			a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
+		}
+		a.renderReply(turn.Assistant)
+	}
+}
+
+func (a *app) sessionInfo() {
+	a.line(a.tr("会话信息", "Session Info", "会話情報"))
+	a.line(a.tr("名称", "Name", "名前") + " · " + a.session.Name)
+	a.line("ID · " + a.session.ID)
+	if a.history.Enabled && len(a.session.Turns) > 0 {
+		a.line(filepath.Join(a.history.Root, a.session.ID, "turns.jsonl"))
+	}
+	a.showModel()
+	active := len(a.session.Turns) - min(a.session.ContextStart, len(a.session.Turns))
+	a.line(fmt.Sprintf(a.tr("共 %d 轮 · %d 轮在上下文中", "%d turns · %d in context", "%d ターン · 文脈内 %d ターン"), len(a.session.Turns), active))
+	a.tokens(nil, "", 0)
+}
+
+func (a *app) settingsMenu() {
+	commands := []string{"/model", "/thinking", "/tools", "/eco", "/style", "/lang", "/config"}
+	selected := 0
+	for {
+		labels := make([]string, len(commands))
+		for _, entry := range a.slashCommands() {
+			if i := slices.Index(commands, entry.name); i >= 0 {
+				labels[i] = entry.name + " · " + entry.desc
+			}
+		}
+		i, err := a.editor.Select(a.tr("设置", "Settings", "設定"), labels, selected)
+		if err != nil {
+			return
+		}
+		selected = i
+		a.command(commands[i])
+	}
 }

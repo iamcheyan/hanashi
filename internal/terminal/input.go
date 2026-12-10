@@ -20,6 +20,8 @@ const (
 	keyHome
 	keyEnd
 	keyDelete
+	keyPageUp
+	keyPageDown
 	keyNewline
 	keyPasteTooLarge
 	keyPaste
@@ -112,6 +114,10 @@ func (in *input) escape() (key, string, error) {
 				k = keyEnd
 			case "3":
 				k = keyDelete
+			case "5":
+				k = keyPageUp
+			case "6":
+				k = keyPageDown
 			case "200":
 				return in.bracketedPaste()
 			}

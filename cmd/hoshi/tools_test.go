@@ -290,17 +290,17 @@ func TestExitAliasesAndSlashCompletionAndGitHeadReader(t *testing.T) {
 			t.Fatalf("%s should exit immediately without confirmation", cmd)
 		}
 	}
-	if rep, cands := a.completeCommand("/to"); rep != "" || len(cands) != 2 {
-		t.Fatalf("completeCommand(/to) = (%q, %v), want 2 candidates (/tools, /tokens)", rep, cands)
-	}
-	if rep, _ := a.completeCommand("/too"); rep != "/tools " {
-		t.Fatalf("completeCommand(/too) = %q, want %q", rep, "/tools ")
-	}
-	if rep, _ := a.completeCommand("/tools o"); rep != "" {
-		t.Fatalf("expected multiple candidates for /tools o, got direct %q", rep)
-	}
-	if rep, _ := a.completeCommand("/tools of"); rep != "/tools off" {
-		t.Fatalf("completeCommand(/tools of) = %q, want %q", rep, "/tools off")
+	for query, want := range map[string][]string{
+		"/to": {"/tools", "/tokens", "/history", "/editor"}, "/too": {"/tools"}, "/ssn": {"/session"},
+		"/tools o": {"/tools on", "/tools off"}, "/tools of": {"/tools off"},
+	} {
+		var got []string
+		for _, item := range a.commandSuggestions(query) {
+			got = append(got, strings.TrimSpace(item.Value))
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("suggestions for %q = %v, want %v", query, got, want)
+		}
 	}
 
 	root := t.TempDir()

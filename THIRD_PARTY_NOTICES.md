@@ -4,6 +4,8 @@ The Bedrock usage display and cost calculation follow Pi at commit 902cd683f2347
 
 The terminal Markdown block layout also follows Pi at the same revision.
 
+The slash-command autocomplete and session command interactions also follow the locally installed Pi coding agent, distributed under the same MIT license.
+
 MIT License
 
 Copyright (c) 2026 Earendil Inc.

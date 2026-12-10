@@ -34,6 +34,12 @@ type Part struct {
 // FilePart is a named snapshot of a text file, expanded only when sending.
 type FilePart struct{ Name, Text string }
 
+// Completion is an editor replacement and its menu label.
+type Completion struct {
+	Value string
+	Label string
+}
+
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
 type Editor struct {
@@ -47,6 +53,8 @@ type Editor struct {
 	// Return a non-empty replacement to update the input directly, or multiple
 	// candidates to let the user choose interactively.
 	Complete func(current string) (replacement string, candidates []string)
+	// Suggest supplies live slash-command suggestions below the input.
+	Suggest func(current string) []Completion
 	// OnHotkey optionally handles Ctrl+O (15) or Ctrl+T (20) live mode toggles
 	// without clearing the current draft.
 	OnHotkey func(key byte) (status string, handled bool)
@@ -116,6 +124,14 @@ func (e *Editor) Remember(text string) {
 	}
 }
 
+// ResetHistory replaces recall history when switching sessions.
+func (e *Editor) ResetHistory(texts []string) {
+	e.history = nil
+	for _, text := range texts {
+		e.Remember(text)
+	}
+}
+
 // Read edits initial until Enter, Ctrl+C (ErrInterrupted), or EOF. Esc then
 // Enter inserts a newline. Ctrl+G calls paste synchronously, only on request.
 // The optional onError callback reports paste errors above the redrawn draft;
@@ -181,6 +197,9 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	var saved draft
 	var search *historySearch
 	chord := false
+	var suggestions []Completion
+	selected := 0
+	previous, dismissed := "", ""
 	report := func(err error) error {
 		if onError == nil {
 			return nil
@@ -194,6 +213,22 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		return nil
 	}
 	for {
+		current := ""
+		canSuggest := e.Suggest != nil && search == nil && d.pos == len(d.cells) && d.plainSingleLine()
+		if canSuggest {
+			current = d.plainText()
+		}
+		if current != previous {
+			selected = 0
+			dismissed = ""
+			previous = current
+		}
+		suggestions = nil
+		if canSuggest && current != dismissed {
+			suggestions = e.Suggest(current)
+		}
+		selected = min(selected, max(0, len(suggestions)-1))
+		s.suggestions, s.selected = suggestions, selected
 		if interactive {
 			lead, view, pos := prompt, d.cells, d.pos
 			if search != nil {
@@ -241,6 +276,37 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 				h = len(e.history)
 				if k == '\r' || k == '\n' {
 					continue // Accept the match for editing; a second Enter submits.
+				}
+			}
+		}
+		if k == '\t' && len(suggestions) == 0 && canSuggest && search == nil {
+			suggestions = e.Suggest(current)
+			dismissed = ""
+		}
+		if len(suggestions) > 0 {
+			switch k {
+			case keyUp:
+				selected = (selected + len(suggestions) - 1) % len(suggestions)
+				continue
+			case keyDown:
+				selected = (selected + 1) % len(suggestions)
+				continue
+			case 0x1b:
+				dismissed = current
+				e.input.alt = false
+				continue
+			case '\t', '\r', '\n':
+				d.recall(suggestions[selected].Value)
+				previous = suggestions[selected].Value
+				dismissed = previous
+				s.suggestions = nil
+				if interactive {
+					if err := s.redraw(prompt, d.cells, d.pos, label); err != nil {
+						return nil, err
+					}
+				}
+				if k == '\t' {
+					continue
 				}
 			}
 		}

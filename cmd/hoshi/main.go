@@ -235,7 +235,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.markdown = newReplyRenderer(width)
 	}
 	a.editor.ReadFile = a.readFile
-	a.editor.Complete = a.completeCommand
+	a.editor.Suggest = a.commandSuggestions
 	a.editor.OnHotkey = a.handleHotkey
 	a.editor.Color = a.color
 	a.editor.ImageLabel = func(img chat.Image) string {
@@ -968,7 +968,7 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 	if a.editor == nil {
 		return store.Session{}, false
 	}
-	sessions, err := a.history.List(query)
+	sessions, err := a.history.ListTranscripts(query)
 	if err != nil {
 		a.problem(err)
 		return store.Session{}, false
@@ -977,12 +977,30 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 		a.line(a.tr("没有匹配会话。", "No matching sessions.", "該当する会話はありません。"))
 		return store.Session{}, false
 	}
-	options := make([]string, len(sessions))
-	for i, s := range sessions {
-		options[i] = s.ID[:min(12, len(s.ID))] + " · " + s.Name + " · " + s.Model
+	options := make([]terminal.Choice, 0, len(sessions))
+	for _, s := range sessions {
+		marker := ""
+		if s.ID == a.session.ID {
+			marker = " ●"
+		}
+		var search strings.Builder
+		search.WriteString(s.ID)
+		preview := s.Name + marker + " · " + s.Model
+		for _, turn := range s.Turns {
+			search.WriteByte(' ')
+			search.WriteString(turn.User)
+			search.WriteByte(' ')
+			search.WriteString(turn.Assistant)
+		}
+		if len(s.Turns) > 0 {
+			last := s.Turns[len(s.Turns)-1]
+			preview += " · " + strings.Join(strings.Fields(last.User), " ")
+		}
+		options = append(options, terminal.Choice{Label: preview, Search: search.String()})
 	}
-	idx, err := a.editor.Select(title, options)
-	if err != nil || idx < 0 {
+	initial := slices.IndexFunc(sessions, func(s store.Session) bool { return s.ID == a.session.ID })
+	idx, err := a.editor.SelectItems(title, options, initial)
+	if err != nil || idx < 0 || idx >= len(sessions) {
 		return store.Session{}, false
 	}
 	selected, err := a.history.Load(sessions[idx].ID)
@@ -1008,6 +1026,9 @@ func (a *app) command(msg string) bool {
 		a.line(a.tr("命令或参数不正确，请查看 /help。", "Unknown command or invalid arguments. See /help.", "コマンドまたは引数が不正です。/help を確認してください。"))
 	}
 	command := strings.ToLower(words[0])
+	if command == "/thinking" {
+		command = "/think"
+	}
 	if a.editor != nil {
 		var ok bool
 		args, ok = a.commandOptions(command, args)
@@ -1047,17 +1068,41 @@ func (a *app) command(msg string) bool {
 			a.problem(e)
 			break
 		}
-		a.session = s
-		a.draft = nil
-		if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
-			fmt.Fprint(a.out, "\x1b[2J\x1b[H")
+		a.openSession(s)
+	case "/session":
+		if len(args) != 0 {
+			bad()
+			break
 		}
-		a.line(s.ID + " · " + s.Name)
-	case "/session", "/resume", "/switch":
+		a.sessionInfo()
+	case "/settings":
+		if len(args) != 0 {
+			bad()
+			break
+		}
+		if a.editor != nil {
+			a.settingsMenu()
+		} else {
+			a.command("/config")
+		}
+	case "/name":
+		if len(args) == 0 {
+			a.line(a.session.Name)
+			break
+		}
+		next := a.session
+		next.Name = strings.Join(args, " ")
+		if err := a.history.State(&next); err != nil {
+			a.problem(err)
+			break
+		}
+		a.session = next
+		a.line(next.Name)
+	case "/resume", "/switch":
 		var s store.Session
 		var ok bool
 		if len(args) == 0 {
-			s, ok = a.chooseSession(a.tr("选择会话", "Choose a session", "会話を選択"), "")
+			s, ok = a.chooseSession(a.tr("恢复会话", "Resume Session", "会話を再開"), "")
 		} else if len(args) == 1 {
 			s, e = a.history.Load(args[0])
 			ok = e == nil
@@ -1165,17 +1210,7 @@ func (a *app) command(msg string) bool {
 			}
 		}
 		start := max(len(a.session.Turns)-n, 0)
-		for i, t := range a.session.Turns[start:] {
-			a.line(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, t.Timestamp, t.Model, t.Status))
-			if a.replySize != nil {
-				fmt.Fprint(a.out, "❯ ")
-			}
-			fmt.Fprintln(a.out, clean(t.User))
-			for j, img := range t.Attachments {
-				a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
-			}
-			a.renderReply(t.Assistant)
-		}
+		a.showTurns(start)
 	case "/tokens":
 		if len(args) != 0 {
 			bad()
@@ -1320,10 +1355,13 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		if a.editor != nil {
-			return a.commandMenu()
-		}
 		a.showHelp()
+	case "/hotkeys":
+		if len(args) != 0 {
+			bad()
+			break
+		}
+		a.showHotkeys()
 	case "/help":
 		if len(args) != 0 {
 			bad()

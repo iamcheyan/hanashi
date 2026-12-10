@@ -22,6 +22,9 @@ type screen struct {
 	anchor      *bottomAnchor
 	color       bool
 	placeholder string
+	suggestions []Completion
+	selected    int
+	menuRows    int
 }
 
 // bottomAnchor remembers the scroll region so the footer stays under the transcript.
@@ -38,8 +41,22 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	height = s.reserve(width, height)
 	rows, row, col := layout(lead, cells, cursor, width, label)
 	// Keep the editing cursor visible when the draft exceeds a pane's height.
-	start := max(0, row-height+1)
-	rows, row = rows[start:min(start+height, len(rows))], row-start
+	menuHeight := min(5, min(len(s.suggestions), max(0, height-len(rows))))
+	editorHeight := max(1, height-menuHeight)
+	start := max(0, row-editorHeight+1)
+	rows, row = rows[start:min(start+editorHeight, len(rows))], row-start
+	menuStart := max(0, s.selected-menuHeight+1)
+	for i := menuStart; i < menuStart+menuHeight; i++ {
+		prefix := "  "
+		if i == s.selected {
+			prefix = "→ "
+		}
+		line := truncatePlain(prefix+singleLine(s.suggestions[i].Label), max(1, width-1))
+		if s.color && i == s.selected {
+			line = "\x1b[36m" + line + "\x1b[39m"
+		}
+		rows = append(rows, line)
+	}
 	var b strings.Builder
 	b.WriteByte('\r')
 	moveUp(&b, min(s.row, height-1))
@@ -70,7 +87,7 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		fmt.Fprintf(&b, "\x1b[%dC", col)
 	}
 	_, err = io.WriteString(s.out, b.String())
-	s.rows, s.row = len(rows), row
+	s.rows, s.row, s.menuRows = len(rows), row, menuHeight
 	return err
 }
 
@@ -127,7 +144,7 @@ func (s *screen) clear() error {
 		b.WriteString("\x1b[2K")
 	}
 	moveUp(&b, s.rows-1)
-	s.rows, s.row = 0, 0
+	s.rows, s.row, s.menuRows = 0, 0, 0
 	_, err := io.WriteString(s.out, b.String())
 	return err
 }
@@ -178,8 +195,11 @@ func (s *screen) finish() error {
 	if down := s.rows - s.row - 1; down > 0 {
 		fmt.Fprintf(&b, "\x1b[%dB", down)
 	}
+	for range s.menuRows {
+		b.WriteString("\r\x1b[2K\x1b[1A")
+	}
 	b.WriteString("\r\n")
-	s.rows, s.row = 0, 0
+	s.rows, s.row, s.menuRows = 0, 0, 0
 	_, err := io.WriteString(s.out, b.String())
 	return err
 }

@@ -56,6 +56,10 @@ func TestLegacySessionRoundTrip(t *testing.T) {
 	if err != nil || len(listed) != 1 || len(listed[0].Turns) != 0 {
 		t.Fatalf("list: %+v %v", listed, err)
 	}
+	transcripts, err := st.ListTranscripts("")
+	if err != nil || !reflect.DeepEqual(transcripts, []Session{got}) {
+		t.Fatalf("transcripts: %+v %v", transcripts, err)
+	}
 	found, err := st.List("STRASSE")
 	if err != nil || !reflect.DeepEqual(found, []Session{got}) {
 		t.Fatalf("search: %+v %v", found, err)

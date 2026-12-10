@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -11,11 +12,39 @@ import (
 	"golang.org/x/term"
 )
 
+// Choice keeps searchable session text out of the rendered label.
+type Choice struct {
+	Label  string
+	Search string
+}
+
 // Select presents a keyboard-driven list using the same input buffer as Read.
 // Up/Down or Ctrl-P/Ctrl-N moves (wrapping at ends), typing filters options,
-// Backspace edits the filter, Enter accepts, Esc clears filter or cancels,
+// Backspace edits the filter, Enter accepts, Esc cancels,
 // and Ctrl-C/Ctrl-D cancels. The rendered menu is erased cleanly on exit.
 func (e *Editor) Select(title string, options []string, initial ...int) (int, error) {
+	items := make([]Choice, len(options))
+	for i, option := range options {
+		items[i] = Choice{Label: option}
+	}
+	return e.selectItems(title, items, true, initial...)
+}
+
+// SelectItems searches both visible labels and the additional item text.
+func (e *Editor) SelectItems(title string, items []Choice, initial ...int) (int, error) {
+	return e.selectItems(title, items, false, initial...)
+}
+
+func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ...int) (int, error) {
+	options := make([]string, len(items))
+	searchText := make([]string, len(items))
+	for i, item := range items {
+		options[i] = item.Label
+		searchText[i] = item.Label
+		if item.Search != "" {
+			searchText[i] += " " + item.Search
+		}
+	}
 	in, out := e.in, e.out
 	if in == nil {
 		return -1, errors.New("interactive selection requires a terminal")
@@ -50,7 +79,11 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 	maxVisible := min(len(options), min(10, max(1, availHeight-3)))
 
 	query := ""
-	filtered := filterOptionIndices(options, "")
+	filter := filterOptionIndices
+	if wrap {
+		filter = filterLabels
+	}
+	filtered := filter(searchText, "")
 	selected := initialIdx
 	start := 0
 	renderedLines := 0
@@ -107,16 +140,14 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 			if start+visible > len(filtered) {
 				start = max(0, len(filtered)-visible)
 			}
-			barWidth := min(max(12, width-2), 72)
 			for i := start; i < start+visible; i++ {
 				raw := singleLine(options[filtered[i]])
 				text := ansi.Truncate(raw, rowMaxWidth, "…")
 				if i == selected {
 					if e.Color {
-						pad := max(0, barWidth-3-visibleWidth(text))
-						fmt.Fprintf(&frame, "\r\x1b[2K\x1b[48;5;60;1;97m ❯ %s%s \x1b[0m\r\n", text, strings.Repeat(" ", pad))
+						fmt.Fprintf(&frame, "\r\x1b[2K\x1b[36m → %s\x1b[39m\r\n", text)
 					} else {
-						fmt.Fprintf(&frame, "\r\x1b[2K ❯ %s\r\n", text)
+						fmt.Fprintf(&frame, "\r\x1b[2K → %s\r\n", text)
 					}
 				} else {
 					if e.Color {
@@ -159,7 +190,7 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 			if len(filtered) > 0 {
 				if selected > 0 {
 					selected--
-				} else {
+				} else if wrap {
 					selected = len(filtered) - 1
 				}
 			}
@@ -171,10 +202,20 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 			if len(filtered) > 0 {
 				if selected+1 < len(filtered) {
 					selected++
-				} else {
+				} else if wrap {
 					selected = 0
 				}
 			}
+			if err := draw(); err != nil {
+				clearMenu()
+				return -1, err
+			}
+		case keyPageUp, keyPageDown:
+			step := maxVisible
+			if k == keyPageUp {
+				step = -step
+			}
+			selected = min(max(0, selected+step), max(0, len(filtered)-1))
 			if err := draw(); err != nil {
 				clearMenu()
 				return -1, err
@@ -187,17 +228,6 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 			clearMenu()
 			return choice, nil
 		case 0x1b:
-			if query != "" {
-				query = ""
-				filtered = filterOptionIndices(options, "")
-				selected = 0
-				start = 0
-				if err := draw(); err != nil {
-					clearMenu()
-					return -1, err
-				}
-				continue
-			}
 			clearMenu()
 			return -1, errors.New("selection canceled")
 		case 3, 4:
@@ -207,7 +237,7 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 			if query != "" {
 				_, size := utf8.DecodeLastRuneInString(query)
 				query = query[:len(query)-size]
-				filtered = filterOptionIndices(options, query)
+				filtered = filter(searchText, query)
 				selected = 0
 				start = 0
 				if err := draw(); err != nil {
@@ -215,10 +245,10 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 					return -1, err
 				}
 			}
-		case keyText:
+		case keyText, keyPaste:
 			if text != "" {
-				query += text
-				filtered = filterOptionIndices(options, query)
+				query += singleLine(text)
+				filtered = filter(searchText, query)
 				selected = 0
 				start = 0
 				if err := draw(); err != nil {
@@ -240,10 +270,38 @@ func splitOptionLabel(text string) (head, tail string, ok bool) {
 	return "", "", false
 }
 
+func filterLabels(options []string, query string) []int {
+	tokens := strings.Fields(strings.ToLower(query))
+	var matches []int
+	for i, option := range options {
+		label := strings.ToLower(option)
+		matched := true
+		for _, token := range tokens {
+			if !strings.Contains(label, token) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			matches = append(matches, i)
+		}
+	}
+	return matches
+}
+
 func filterOptionIndices(options []string, query string) []int {
-	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	query = strings.TrimSpace(query)
+	var pattern *regexp.Regexp
+	if strings.HasPrefix(query, "re:") {
+		var err error
+		pattern, err = regexp.Compile("(?i)" + strings.TrimSpace(strings.TrimPrefix(query, "re:")))
+		if err != nil || len(strings.TrimSpace(query[3:])) == 0 {
+			return nil
+		}
+	}
+	tokens := searchTokens(strings.ToLower(query))
 	indices := make([]int, 0, len(options))
-	if len(tokens) == 0 {
+	if pattern == nil && len(tokens) == 0 {
 		for i := range options {
 			indices = append(indices, i)
 		}
@@ -251,9 +309,15 @@ func filterOptionIndices(options []string, query string) []int {
 	}
 	for i, opt := range options {
 		lower := strings.ToLower(opt)
+		if pattern != nil {
+			if pattern.MatchString(opt) {
+				indices = append(indices, i)
+			}
+			continue
+		}
 		matched := true
 		for _, tok := range tokens {
-			if !strings.Contains(lower, tok) {
+			if !matchesSearchToken(lower, tok) {
 				matched = false
 				break
 			}
@@ -263,4 +327,45 @@ func filterOptionIndices(options []string, query string) []int {
 		}
 	}
 	return indices
+}
+
+func searchTokens(query string) []string {
+	if strings.Count(query, "\"")%2 != 0 {
+		return strings.Fields(query)
+	}
+	var tokens []string
+	for len(query) > 0 {
+		query = strings.TrimSpace(query)
+		if query == "" {
+			break
+		}
+		if query[0] == '"' {
+			end := strings.IndexByte(query[1:], '"') + 2
+			tokens = append(tokens, query[:end])
+			query = query[end:]
+		} else {
+			end := strings.IndexAny(query, " \t\n\"")
+			if end < 0 {
+				end = len(query)
+			}
+			tokens = append(tokens, query[:end])
+			query = query[end:]
+		}
+	}
+	return tokens
+}
+
+func matchesSearchToken(text, token string) bool {
+	if strings.HasPrefix(token, "\"") && strings.HasSuffix(token, "\"") {
+		phrase := strings.Join(strings.Fields(strings.Trim(token, "\"")), " ")
+		return strings.Contains(strings.Join(strings.Fields(text), " "), phrase)
+	}
+	for _, char := range token {
+		index := strings.IndexRune(text, char)
+		if index < 0 {
+			return false
+		}
+		text = text[index+utf8.RuneLen(char):]
+	}
+	return true
 }
