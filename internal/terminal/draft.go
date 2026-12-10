@@ -166,24 +166,6 @@ func (d *draft) wordBoundary(direction int) int {
 	return pos
 }
 
-func (d *draft) nextWord() int {
-	pos := d.pos
-	if pos == len(d.cells) {
-		return pos
-	}
-	class := wordClass(d.cells[pos])
-	if class != 0 {
-		pos++
-		for class != 3 && pos < len(d.cells) && wordClass(d.cells[pos]) == class {
-			pos++
-		}
-	}
-	for pos < len(d.cells) && wordClass(d.cells[pos]) == 0 {
-		pos++
-	}
-	return pos
-}
-
 func wordClass(c cell) int {
 	if c.atomic() {
 		return 3
@@ -264,43 +246,6 @@ func (d *draft) lineStart() {
 func (d *draft) lineEnd() {
 	for d.pos < len(d.cells) && d.cells[d.pos].Text != "\n" {
 		d.pos++
-	}
-}
-
-func (d *draft) vimHorizontal(step int) {
-	next := d.pos + step
-	if next >= 0 && next < len(d.cells) && d.cells[next].Text != "\n" {
-		d.pos = next
-	}
-}
-
-// moveVisual uses the renderer's row and column coordinates for the draft.
-func (d *draft) moveVisual(width, step int, preferred *int, label func(cell) string) {
-	type position struct{ row, col int }
-	positions := make([]position, len(d.cells)+1)
-	layoutPositions(vimPrompt, d.cells, d.pos, width, label, func(i, row, col int) {
-		positions[i] = position{row, col}
-	})
-	current := positions[d.pos]
-	if *preferred < 0 {
-		*preferred = current.col
-	}
-	target := min(positions[len(positions)-1].row, max(0, current.row+step))
-	bestRow, bestCol := positions[len(positions)-1].row+1, width+1
-	for i, pos := range positions {
-		// A block cursor lands on a character, or on an empty line.
-		if (i == len(d.cells) || d.cells[i].Text == "\n") && i > 0 && d.cells[i-1].Text != "\n" {
-			continue
-		}
-		if step > 0 && pos.row <= current.row || step < 0 && pos.row >= current.row {
-			continue
-		}
-		rowDistance := max(target-pos.row, pos.row-target)
-		colDistance := max(pos.col-*preferred, *preferred-pos.col)
-		if rowDistance < bestRow || rowDistance == bestRow && colDistance < bestCol {
-			d.pos = i
-			bestRow, bestCol = rowDistance, colDistance
-		}
 	}
 }
 

@@ -24,10 +24,17 @@ type Progress struct {
 	frame, logged         int
 	closed                bool
 	stop, finished        chan struct{}
+	observe               func(label string, done, total int64)
 }
 
 func NewProgress(out io.Writer, label string) *Progress {
+	return NewProgressObserved(out, label, nil)
+}
+
+// NewProgressObserved reports progress updates to an optional observer.
+func NewProgressObserved(out io.Writer, label string, observe func(string, int64, int64)) *Progress {
 	p := &Progress{out: out, fd: -1, logged: -1, stop: make(chan struct{}), finished: make(chan struct{})}
+	p.observe = observe
 	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		p.fd = int(f.Fd())
 	}
@@ -72,6 +79,9 @@ func (p *Progress) Set(label string, done, total int64) {
 		p.started, p.baseline, p.logged = time.Now(), done, -1
 	}
 	p.label, p.done, p.total = label, done, total
+	if p.observe != nil {
+		p.observe(label, done, total)
+	}
 	if p.fd >= 0 {
 		if changed || total > 0 && done == total && p.logged != 4 {
 			p.render()

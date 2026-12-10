@@ -11,9 +11,12 @@ import (
 	"golang.org/x/term"
 )
 
+// PromptPrefix and ChatIndent share the same terminal width so that the
+// prompt, generation status, and reply have a common text column.
 const (
-	prompt    = "❯ "
-	vimPrompt = "❮ "
+	PromptPrefix = "❯ "
+	ChatIndent   = "  "
+	prompt       = PromptPrefix
 )
 
 type screen struct {
@@ -25,7 +28,6 @@ type screen struct {
 	anchor      *bottomAnchor
 	color       bool
 	placeholder string
-	cursorStyle int
 	suggestions []Completion
 	selected    int
 	menuRows    int
@@ -67,9 +69,6 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 		rows = append(rows, line)
 	}
 	var b strings.Builder
-	if s.cursorStyle != 0 {
-		fmt.Fprintf(&b, "\x1b[%d q", s.cursorStyle)
-	}
 	b.WriteByte('\r')
 	moveUp(&b, min(s.row, height-1))
 	for i := range max(len(rows), min(s.rows, height)) {
@@ -223,10 +222,6 @@ func moveUp(w io.Writer, count int) {
 }
 
 func layout(lead string, cells []cell, cursor, width int, label func(cell) string) (rows []string, row, col int) {
-	return layoutPositions(lead, cells, cursor, width, label, nil)
-}
-
-func layoutPositions(lead string, cells []cell, cursor, width int, label func(cell) string, visit func(int, int, int)) (rows []string, row, col int) {
 	var line strings.Builder
 	x := 0
 	newline := func() {
@@ -258,20 +253,11 @@ func layoutPositions(lead string, cells []cell, cursor, width int, label func(ce
 	}
 	write(lead)
 	for i := 0; i <= len(cells); i++ {
-		if i == cursor || visit != nil {
-			cursorRow, cursorCol := len(rows), min(x, width-1)
+		if i == cursor {
 			if x == width && (i == len(cells) || cells[i].Text != "\n") {
-				cursorRow, cursorCol = len(rows)+1, 0
-				if i == cursor {
-					newline()
-				}
+				newline()
 			}
-			if visit != nil {
-				visit(i, cursorRow, cursorCol)
-			}
-			if i == cursor {
-				row, col = cursorRow, cursorCol
-			}
+			row, col = len(rows), min(x, width-1)
 		}
 		if i == len(cells) {
 			break
