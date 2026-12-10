@@ -107,6 +107,25 @@ func TestDisabledStoreKeepsOnlyInMemoryHistory(t *testing.T) {
 	mustNotExist(t, root)
 }
 
+func TestTurnToolRoundTrips(t *testing.T) {
+	st := Store{Root: filepath.Join(t.TempDir(), "history"), Enabled: true}
+	sess := st.New("trace", "model")
+	turn := Turn{
+		Model: "model", User: "inspect config", Assistant: "Found it.",
+		ToolRounds: []ToolRound{{Text: "Searching configuration", Calls: []ToolCallTrace{{ID: "call_1", Name: "semantic_search", Arguments: `{"query":"hosts/hx90"}`, Result: "hosts/hx90/configuration.nix"}}}},
+	}
+	if err := st.SaveTurn(&sess, turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load(sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Turns[0].ToolRounds, turn.ToolRounds) {
+		t.Fatalf("tool trace did not round-trip: got %+v want %+v", got.Turns[0].ToolRounds, turn.ToolRounds)
+	}
+}
+
 func TestNewSessionPersistsOnlyOnState(t *testing.T) {
 	st := Store{Root: filepath.Join(t.TempDir(), "history"), Enabled: true}
 	sess := st.New("pending", "")

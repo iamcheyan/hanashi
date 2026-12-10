@@ -12,6 +12,11 @@ import (
 func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce func(context.Context, Request, func(string)) Result) Result {
 	var total Usage
 	gotUsage := false
+	var toolTurns []ToolTurn
+	withToolTurns := func(result Result) Result {
+		result.ToolTurns = toolTurns
+		return result
+	}
 	accumulate := func(u *Usage) {
 		if u == nil {
 			return
@@ -28,7 +33,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
-			return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
+			return withToolTurns(Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)})
 		}
 		result := sendOnce(ctx, req, onText)
 		accumulate(result.Usage)
@@ -36,7 +41,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			if gotUsage {
 				result.Usage = &total
 			}
-			return result
+			return withToolTurns(result)
 		}
 
 		turn := ToolTurn{
@@ -52,18 +57,17 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			text, err := req.ToolHandler(ctx, c)
 			return ToolOutput{Text: text}, err
 		}
-		type scheduledCall struct {
-			index int
-			call  ToolCall
-		}
-		var runnable []scheduledCall
+		var runnable []ToolCall
 		for i, call := range result.ToolCalls {
 			if call.ID == "" {
 				call.ID = fmt.Sprintf("call_%d_%d", round+1, i+1)
 			}
 			turn.Calls[i] = call
-			if err := ctx.Err(); err != nil {
-				return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
+		}
+		for _, call := range turn.Calls {
+			if ctx.Err() != nil {
+				turn.Results[call.ID] = "Tool not run: request interrupted"
+				continue
 			}
 			if req.OnToolCall != nil {
 				req.OnToolCall(call)
@@ -72,60 +76,51 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				turn.Results[call.ID] = "Tool error: unsupported tool " + call.Name
 				continue
 			}
-			runnable = append(runnable, scheduledCall{index: i, call: call})
+			runnable = append(runnable, call)
 		}
-		if len(runnable) == 1 {
-			c := runnable[0].call
-			t0 := time.Now()
-			out, err := execTool(c)
-			elapsed := time.Since(t0)
+		finish := func(call ToolCall, started time.Time, out ToolOutput, err error) {
 			if req.OnToolResult != nil {
-				req.OnToolResult(c, elapsed, out, err)
+				req.OnToolResult(call, time.Since(started), out, err)
 			}
 			if err != nil {
 				out = ToolOutput{Text: "Tool error: " + safeToolError(err)}
 			}
-			turn.Results[c.ID] = out.Text
+			turn.Results[call.ID] = out.Text
 			if len(out.Images) > 0 {
-				turn.ResultImages[c.ID] = out.Images
+				turn.ResultImages[call.ID] = out.Images
 			}
+		}
+		if len(runnable) == 1 {
+			call := runnable[0]
+			started := time.Now()
+			out, err := execTool(call)
+			finish(call, started, out, err)
 		} else if len(runnable) > 1 {
 			type toolRunResult struct {
 				out     ToolOutput
 				err     error
-				elapsed time.Duration
+				started time.Time
 			}
 			results := make([]toolRunResult, len(runnable))
 			var wg sync.WaitGroup
 			for j, item := range runnable {
-				wg.Add(1)
-				go func(pos int, c ToolCall) {
-					defer wg.Done()
-					t0 := time.Now()
-					out, err := execTool(c)
-					results[pos] = toolRunResult{out: out, err: err, elapsed: time.Since(t0)}
-				}(j, item.call)
+				wg.Go(func() {
+					started := time.Now()
+					out, err := execTool(item)
+					results[j] = toolRunResult{out: out, err: err, started: started}
+				})
 			}
 			wg.Wait()
-			if err := ctx.Err(); err != nil {
-				return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
-			}
 			for j, item := range runnable {
 				r := results[j]
-				if req.OnToolResult != nil {
-					req.OnToolResult(item.call, r.elapsed, r.out, r.err)
-				}
-				out := r.out
-				if r.err != nil {
-					out = ToolOutput{Text: "Tool error: " + safeToolError(r.err)}
-				}
-				turn.Results[item.call.ID] = out.Text
-				if len(out.Images) > 0 {
-					turn.ResultImages[item.call.ID] = out.Images
-				}
+				finish(item, r.started, r.out, r.err)
 			}
 		}
+		toolTurns = append(toolTurns, turn)
 		req.ToolTurns = append(req.ToolTurns, turn)
+		if err := ctx.Err(); err != nil {
+			return withToolTurns(Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)})
+		}
 		// Explicit tool requests require a tool on the first turn only. After
 		// tool results are returned, let the model answer normally.
 		req.ToolChoice = "auto"

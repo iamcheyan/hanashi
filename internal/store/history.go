@@ -39,7 +39,22 @@ type Turn struct {
 	Model, User, Assistant, Status string
 	Usage                          *chat.Usage
 	Attachments                    []Attachment
+	ToolRounds                     []ToolRound
 	Timestamp                      string
+}
+
+// ToolRound preserves the model's tool requests and the corresponding local
+// results for auditing and later session inspection.
+type ToolRound struct {
+	Text  string          `json:"text,omitempty"`
+	Calls []ToolCallTrace `json:"calls"`
+}
+
+type ToolCallTrace struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	Result    string `json:"result"`
 }
 
 type Attachment struct {
@@ -119,6 +134,17 @@ func validateTurn(t Turn) error {
 			return errors.New("invalid attachment metadata")
 		}
 	}
+	for _, round := range t.ToolRounds {
+		if !utf8.ValidString(round.Text) || len(round.Calls) > 128 {
+			return errors.New("invalid tool trace")
+		}
+		for _, call := range round.Calls {
+			if !singleLine(call.ID) || !singleLine(call.Name) || strings.TrimSpace(call.Name) == "" ||
+				!utf8.ValidString(call.Arguments) || !utf8.ValidString(call.Result) {
+				return errors.New("invalid tool call trace")
+			}
+		}
+	}
 	return nil
 }
 
@@ -180,6 +206,10 @@ func prepareTurn(session *Session, turn Turn, images []chat.Image, saveImages bo
 		turn.Timestamp = now()
 	}
 	turn.Attachments = slices.Clone(turn.Attachments)
+	turn.ToolRounds = slices.Clone(turn.ToolRounds)
+	for i := range turn.ToolRounds {
+		turn.ToolRounds[i].Calls = slices.Clone(turn.ToolRounds[i].Calls)
+	}
 	if len(turn.Attachments) == 0 && len(images) != 0 {
 		for _, im := range images {
 			turn.Attachments = append(turn.Attachments, Attachment{Name: im.Name, Format: im.Format, Width: im.Width, Height: im.Height, Size: len(im.Data)})

@@ -56,6 +56,7 @@ type diskTurn struct {
 	Saved         string          `json:"saved_at"`
 	Attachments   json.RawMessage `json:"attachments"`
 	Usage         *diskUsage      `json:"usage"`
+	ToolRounds    []ToolRound     `json:"tool_rounds,omitempty"`
 }
 
 func decodeJSON(data []byte, dest any) error {
@@ -124,7 +125,7 @@ func decodeTurn(data []byte) (Turn, error) {
 	if err := decodeJSON(data, &record); err != nil || record.User == nil || record.Assistant == nil || record.Saved == "" {
 		return Turn{}, bad
 	}
-	t := Turn{EstimatedCost: record.EstimatedCost, CostSource: record.CostSource, Model: record.Model, User: *record.User, Assistant: *record.Assistant, Status: record.Status, Timestamp: record.Timestamp}
+	t := Turn{EstimatedCost: record.EstimatedCost, CostSource: record.CostSource, Model: record.Model, User: *record.User, Assistant: *record.Assistant, Status: record.Status, Timestamp: record.Timestamp, ToolRounds: record.ToolRounds}
 	if u := record.Usage; u != nil {
 		if u.Input == nil || u.Output == nil || u.Total == nil {
 			return Turn{}, bad
@@ -182,7 +183,7 @@ func encodeTurn(t Turn) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := diskTurn{EstimatedCost: t.EstimatedCost, CostSource: t.CostSource, Model: t.Model, User: &t.User, Assistant: &t.Assistant, Status: t.Status, Timestamp: t.Timestamp, Saved: now(), Attachments: b}
+	r := diskTurn{EstimatedCost: t.EstimatedCost, CostSource: t.CostSource, Model: t.Model, User: &t.User, Assistant: &t.Assistant, Status: t.Status, Timestamp: t.Timestamp, Saved: now(), Attachments: b, ToolRounds: t.ToolRounds}
 	if u := t.Usage; u != nil {
 		r.Usage = &diskUsage{Input: &u.InputTokens, Output: &u.OutputTokens, Total: &u.TotalTokens}
 		if u.CacheReadTokens != 0 {

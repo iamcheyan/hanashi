@@ -102,6 +102,7 @@ type Result struct {
 	StopReason string
 	Err        error
 	ToolCalls  []ToolCall
+	ToolTurns  []ToolTurn
 }
 
 // Backend sends a request synchronously, calling onText (if non-nil) for each

@@ -55,6 +55,9 @@ func TestOpenAIToolLoopHandlesMissingIDAndContinuesThroughManyRounds(t *testing.
 		if got.Err != nil || got.StopReason != "end_turn" || got.Text != "Found README.md." || calls != 2 {
 			t.Fatalf("calls=%d result=%+v", calls, got)
 		}
+		if len(got.ToolTurns) != 1 || len(got.ToolTurns[0].Calls) != 1 || got.ToolTurns[0].Calls[0].Name != "ls" || got.ToolTurns[0].Calls[0].Arguments != "{}" || got.ToolTurns[0].Results[got.ToolTurns[0].Calls[0].ID] != "README.md\n" {
+			t.Fatalf("tool trace was not returned: %+v", got.ToolTurns)
+		}
 	})
 
 	t.Run("continues past former round and call limits", func(t *testing.T) {
@@ -278,6 +281,34 @@ func TestRunToolLoopExecutesParallelToolCalls(t *testing.T) {
 	}, nil)
 	if got.Err != nil || got.Text != "Read both files." || calls != 2 {
 		t.Fatalf("calls=%d result=%+v", calls, got)
+	}
+}
+
+func TestRunToolLoopReturnsCompletedToolsWhenInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tools := []ToolDefinition{{Name: "read", Parameters: map[string]any{"type": "object"}}}
+	result := runToolLoop(ctx, Request{
+		Tools: tools,
+		ToolHandler: func(_ context.Context, call ToolCall) (string, error) {
+			if call.ID == "c1" {
+				cancel()
+			}
+			return "result:" + call.ID, nil
+		},
+	}, nil, func(context.Context, Request, func(string)) Result {
+		return Result{StopReason: "tool_use", ToolCalls: []ToolCall{
+			{ID: "c1", Name: "read", Arguments: "{\"path\":\"a\"}"},
+			{ID: "c2", Name: "read", Arguments: "{\"path\":\"b\"}"},
+		}}
+	})
+	if result.StopReason != "interrupted" || len(result.ToolTurns) != 1 {
+		t.Fatalf("interrupted result lost tool round: %+v", result)
+	}
+	for _, id := range []string{"c1", "c2"} {
+		if got := result.ToolTurns[0].Results[id]; got != "result:"+id {
+			t.Errorf("tool %s result = %q", id, got)
+		}
 	}
 }
 
