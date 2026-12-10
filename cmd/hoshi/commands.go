@@ -29,7 +29,7 @@ type slashCommand struct {
 
 func (a *app) slashCommands() []slashCommand {
 	toolsState := a.tr("关闭", "off", "無効")
-	if a.cfg.Tools {
+	if a.toolsEnabled() {
 		toolsState = a.tr("开启", "on", "有効")
 	}
 	thinkState := string(a.cfg.Thinking)
@@ -53,6 +53,8 @@ func (a *app) slashCommands() []slashCommand {
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
 		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
+		{"/import", a.tr("导入 Pi JSONL 会话", "Import a Pi JSONL session", "Pi JSONL 会話を読み込む"), nil},
+		{"/copy", a.tr("复制最近一条回答", "Copy the latest assistant reply", "最新の回答をコピー"), nil},
 		{"/name", a.tr("设置当前会话名称", "Set session display name", "現在の会話名を設定"), nil},
 		{"/session", a.tr("显示会话信息与统计", "Show session info and stats", "会話情報と統計を表示"), nil},
 		{"/hotkeys", a.tr("显示快捷键", "Show keyboard shortcuts", "キーボード操作を表示"), nil},
@@ -60,7 +62,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
 		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
-		{"/style", a.tr("回答详略风格", "Response length style", "回答の詳しさ") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
+		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
 		{"/index", a.tr("语义索引（RAG）", "Semantic index (RAG)", "セマンティックインデックス") + " [" + indexState + "]", []string{"status", "build", "clear"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/tools", a.tr("只读文件工具", "Read-only workspace tools", "読み取り専用ツール") + " [" + toolsState + "]", []string{"on", "off"}},
@@ -199,6 +201,9 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/tools":
+		if a.cfg.Style == store.StyleChatOnly {
+			return nil, true
+		}
 		modes := []string{"on", "off"}
 		current := "off"
 		if a.cfg.Tools {
@@ -219,7 +224,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			current = "on"
 		}
 		idx, err := a.editor.Select(a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード")+" · "+current, []string{
-			"on · " + a.tr("开启（缩历史/工具/图片与输出预算）", "On (tighter history, tools, images & output)", "有効（履歴・ツール・画像・出力を節約）"),
+			"on · " + a.tr("开启（缩减历史、工具和图片用量）", "On (reduce history, tool and image usage)", "有効（履歴・ツール・画像を節約）"),
 			"off · " + a.tr("关闭（标准预算）", "Off (standard budgets)", "無効（標準予算）"),
 		}, slices.Index(modes, current))
 		if err != nil {
@@ -227,15 +232,16 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/style":
-		modes := []string{"brief", "normal", "detailed"}
+		modes := []string{"brief", "normal", "detailed", store.StyleChatOnly}
 		current := a.cfg.Style
 		if current == "" {
 			current = "normal"
 		}
-		idx, err := a.editor.Select(a.tr("回答详略风格", "Response style", "回答の詳しさ")+" · "+a.styleLabel(current), []string{
+		idx, err := a.editor.Select(a.tr("回答风格", "Response style", "回答スタイル")+" · "+a.styleLabel(current), []string{
 			"brief · " + a.tr("简洁（直给结论、零废话）", "Brief (direct answer, no filler)", "簡潔（結論優先、無駄なし）"),
 			"normal · " + a.tr("标准（模型默认，0 额外 Token）", "Normal (model default, 0 extra tokens)", "標準（モデル既定、追加トークンなし）"),
 			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
+			store.StyleChatOnly + " · " + a.tr("纯聊天（直接回答）", "Chat Only (answer directly)", "チャット専用（質問に直接回答）"),
 		}, slices.Index(modes, current))
 		if err != nil {
 			return nil, false
@@ -279,6 +285,9 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, ok
 		}
 		return []string{path}, ok
+	case "/import":
+		path, ok := a.promptText(a.tr("Pi 会话 JSONL 文件路径", "Pi session JSONL file path", "Pi 会話 JSONL ファイルのパス"))
+		return []string{path}, ok && path != ""
 	case "/clear":
 		return nil, a.confirm(a.tr("清空发送给模型的上下文？", "Clear the context sent to the model?", "モデルに送る文脈を消去しますか？"),
 			a.tr("清空上下文", "Clear context", "文脈を消去"))

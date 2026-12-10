@@ -115,7 +115,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 查看或切换模型 | `/model`（↑↓ + Enter 选择）、`/model <ID 或别名>` |
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
 | 省 Token 模式 | `/eco`、`/eco on`、`/eco off`（也可用 `--eco` / `--eco=false`） |
-| 回答详略风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`（也可用 `--style`） |
+| 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
 | 开关只读工作区工具 | `/tools`、`/tools on`、`/tools off`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
 | 语义索引（RAG） | `/index`、`/index build`、`/index status`、`/index clear`（需在 `[index]` 配置 embedding） |
 | 联网搜索 | 跟随 `/eco`；配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
@@ -125,7 +125,8 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 多行或长文本粘贴 | 终端普通粘贴；超过 10 行或 1000 字符会折叠 |
 | 展开粘贴文本继续编辑 | 光标放在文本块前或后，按 Ctrl+X 再 Ctrl+E |
 | 图片文件、列表或移除 | `/image <路径>`、`/image list`、`/image drop [序号或 all]` |
-| 会话记忆 | `/new`、`/history [关键词]`、`/session`（查看信息）、`/resume [ID]`（搜索并恢复）、`/name [名称]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export` |
+| 会话记忆 | `/new`、`/history [关键词]`、`/session`（查看信息）、`/resume [ID]`（搜索并恢复）、`/name [名称]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export`、`/import <Pi JSONL 路径>` |
+| 复制回答 | `/copy` 将最近一条回答复制到系统剪贴板（Linux 使用 wl-copy 或 xclip，macOS 使用 pbcopy，Windows 使用 clip.exe） |
 | 输入历史 | 方向键、Ctrl+R |
 | 用量与上下文 | `/tokens` 查看实际用量，`/clear` 只清空发送上下文 |
 | 界面语言 | `/lang zh`、`/lang en`、`/lang ja`，也可用 `--lang` |
@@ -161,11 +162,11 @@ hoshi --provider openai --model qwen2.5:1.5b
 
 Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，支持文本、PNG/JPEG、流式与非流式回复。其余登记渠道使用 OpenAI 兼容接口和 Bearer 鉴权。所有这些渠道在内部统一使用 provider=openai，AWS Bedrock 继续使用已有 AWS 凭据链，Ollama 继续自动发现本机模型。
 
-云端登记渠道在默认输出上限 256000 时，兼容接口省略 max_tokens 以使用服务默认值，Anthropic 使用 4096。用 --max-output-tokens 指定其他值可明确控制上限。兼容云端的 /think off 使用模型默认推理行为并过滤回复中的推理标记，/think on 仍要求模型支持 reasoning_effort=low。Anthropic 显式 /think on 暂未支持，可用 /think auto 或 /think off。各服务的图片能力、推理参数和可用模型由实际账号决定。
+OpenAI 兼容端点在默认输出上限 256000 时省略 max_tokens，以使用服务默认值。本机 Ollama 沿用其输出预算，Anthropic 使用 4096。用 --max-output-tokens 指定其他值可明确控制上限。兼容云端的 /think off 使用模型默认推理行为并过滤回复中的推理标记，/think on 仍要求模型支持 reasoning_effort=low。Anthropic 显式 /think on 暂未支持，可用 /think auto 或 /think off。各服务的图片能力、推理参数和可用模型由实际账号决定。
 
 识别依据是环境变量名称和登记端点。任意裸 Token、订阅账号 OAuth、AWS 以外的云平台凭据链仍需各自适配。自动发现覆盖凭据存在性与模型目录查询，实际发送时由服务验证授权。
 
-实现参考 Pi 的环境凭据映射、可用模型过滤，以及 Go 项目 Mister Morph 的供应商协议适配。常用源码已保存在 ~/development/pi-mono 和 ~/development/mistermorph，分别可查看 packages/ai/src/env-api-keys.ts、packages/coding-agent/src/core/model-registry.ts，以及 providers/uniai/client.go、internal/agentsettings/llm.go。[Pi 源码](https://github.com/badlogic/pi-mono) · [Mister Morph 源码](https://github.com/quailyquaily/mistermorph)
+实现参考 Pi 的环境凭据映射、可用模型过滤，以及 Go 项目 Mister Morph 的供应商协议适配。上游源码可查看 packages/ai/src/env-api-keys.ts、packages/coding-agent/src/core/model-registry.ts，以及 providers/uniai/client.go、internal/agentsettings/llm.go。[Pi 源码](https://github.com/badlogic/pi-mono) · [Mister Morph 源码](https://github.com/quailyquaily/mistermorph)
 
 ### 记住最后的设置
 
@@ -177,30 +178,31 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
-只在发送时才请求模型。关闭工具时不发送额外系统提示词，不重发历史图片，不自动总结、自动重试或后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/tools off` 或 `--no-tools` 切换为纯聊天模式。输入预算按完整轮次裁剪，模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
+只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/tools off` 或 `--no-tools` 切换为纯聊天模式。输入预算按完整轮次裁剪，模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
 
 ### 省 Token 模式（`/eco`）
 
-`/eco on` 会同时从历史、上下文、工具、图片和输出五个方向收紧用量，适合按 Token 计费的在线模型；`/eco off` 或 `--eco=false` 恢复普通预算。开启后底栏显示 `• eco`。
+`/eco on` 会减少历史、工具和图片用量，适合按 Token 计费的在线模型；`/eco off` 或 `--eco=false` 恢复普通预算。开启后底栏显示 `• eco`。
 
-- 历史只发送最近 4 轮，输入预算软上限 12000 Token。
+- 历史只发送最近 4 轮。
 - 跳过自动注入的 `AGENTS.md`，顶层目录列表从 32 项降到 16 项。
 - 工具返回量收紧：`read` 默认 80 行 / 4 KiB，`grep` 默认 20 条，搜索和列目录上限同步降低。
 - 每轮最多 4 次工具轮次 / 8 次调用，达到上限后让模型基于已有内容收尾。
 - 图片最长边压到 1024 px、编码后不超过 500 KiB。
-- 输出上限压到 1024 Token；未单独指定风格时默认按简洁风格回答。
+- 未单独指定风格时默认按简洁风格回答。
 
-前缀在会话内保持稳定，仍可继续利用服务端的 Prompt Cache 折扣。显式设置的 `max_input_tokens`、`max_output_tokens` 和图片上限不会被提高，只会在此基础上收紧。
+前缀在会话内保持稳定，仍可继续利用服务端的 Prompt Cache 折扣。输入与输出沿用常规 Token 预算，图片上限会进一步收紧。
 
-### 回答详略风格（`/style`）
+### 回答风格（`/style`）
 
-`/style` 支持 `brief`、`normal` 和 `detailed` 三档，默认 `normal` 不注入任何额外风格词。选择会立即保存：
+`/style` 支持 `brief`、`normal`、`detailed` 和 `chat-only`，默认 `normal` 不注入任何额外风格词。选择会立即保存：
 
 - `brief`：短英文指令要求先给结论、只保留必要细节、答完即止，禁止开场白、重复和结束语；未显式设置输出上限时，兜底限制为 768 Token。对 4B 小模型比“请回答简单一点”这类抽象措辞更有效。
 - `detailed`：要求展开推理、关键细节、边界条件和具体示例；涉及代码时给出准确的文件与行号。
+- `chat-only`：纯聊天。明确要求模型直接回答问题，并暂停文件工具、语义检索和联网搜索。切回其他风格后按原工具设置运行。
 - 回复语言始终跟随用户提问，不会因为指令是英文而改成英文回答。
 
-推理过程已由 `/think` 单独控制；`/style` 只影响最终回答的详略。
+推理过程已由 `/think` 单独控制。
 
 ### 语义索引（RAG，可选）
 
@@ -263,7 +265,7 @@ OpenAI 兼容、Anthropic 与 AWS Bedrock 后端默认可在需要代码或文�
 - `grep`：按正则或字面量搜索 UTF-8 文本文件（尊重 `.gitignore`、单行截断 240 字符），默认最多 50 条匹配。
 - `read`：按 1-based `offset` 与 `limit` 流式读取 UTF-8 文本片段，默认最多 200 行 / 12 KiB。若模型把目录传给 `read`，会返回该目录的受限列表并提示优先使用 `ls`，不再直接报错。
 
-所有工具只读，默认允许用绝对路径或 `~/` 访问其他本地目录（例如 `~/development/pi-mono`），方便跨仓库查资料；相对路径仍以当前工作目录为基准。仍会屏蔽 `.git`、`.ssh`、`.aws`、`.gnupg`、`.kube`、`secrets`、`.env`（`.env.example` 除外）及密钥/证书文件，拒绝 `/proc`、`/sys`、`/dev`，并拒绝工作区内相对路径通过符号链接逃逸。用 `[chat] read_outside = false` 或 `--no-read-outside` 可恢复为仅限当前工作区。不会执行命令或修改任何文件。达到单轮工具预算时会自动让模型基于已读取的内容收尾作答。纯聊天时可用 `/tools off` 或 `--no-tools` 关闭工具以获得零工具开销。`@` 仍可用于手动附加文件。
+所有工具只读，默认允许用绝对路径或 `~/` 访问其他本地目录，方便跨仓库查资料；相对路径仍以当前工作目录为基准。仍会屏蔽 `.git`、`.ssh`、`.aws`、`.gnupg`、`.kube`、`secrets`、`.env`（`.env.example` 除外）及密钥/证书文件，拒绝 `/proc`、`/sys`、`/dev`，并拒绝工作区内相对路径通过符号链接逃逸。用 `[chat] read_outside = false` 或 `--no-read-outside` 可恢复为仅限当前工作区。不会执行命令或修改任何文件。达到单轮工具预算时会自动让模型基于已读取的内容收尾作答。纯聊天时可用 `/tools off` 或 `--no-tools` 关闭工具以获得零工具开销。`@` 仍可用于手动附加文件。
 
 ### 用 @ 附上本地文件
 
@@ -283,7 +285,7 @@ OpenAI 兼容、Anthropic 与 AWS Bedrock 后端默认可在需要代码或文�
 
 ### 本地视觉模型响应超时
 
-Qwen3-VL 等本地模型可能需要较长时间加载权重或编码图片。兼容后端默认允许等待 **5 分钟**而不是旧版的 60 秒；这是等待响应数据的空闲上限，每收到一批数据会重新计时，不是总运行时限。连接超时仍为 5 秒，Bedrock 的等待设置不变。可用 `Ctrl+C` 随时取消，不会自动重试请求。
+Qwen3-VL 等本地模型可能需要较长时间加载权重或编码图片。兼容后端默认允许等待 **5 分钟**而不是旧版的 60 秒；这是等待响应数据的空闲上限，每收到一批数据会重新计时，不是总运行时限。连接超时仍为 5 秒，Bedrock 的等待设置不变。可用 `Ctrl+C` 随时取消，连接超时、读取超时和已开始的回复都不会自动重试。
 
 例如，在 Ollama 已运行并下载模型后：
 
@@ -298,7 +300,7 @@ hoshi --provider openai --model qwen3-vl:4b --response-timeout 10m
 `/think on` 请求开启扩展推理，`/think off` 请求关闭，`/think auto` 恢复模型默认行为。默认值现在是 **off**，首次启动和没有 `[chat] thinking` 配置时不会主动请求思考。切换立即影响后续请求并保存到本地偏好，重启后继续使用；不改写 TOML 配置文件。`/think` 或 `/config` 可查看当前模式。启动时用 `hoshi --thinking off`，或在配置的 `[chat]` 中设置 `thinking = "off"` 来固定启动模式；命令行参数优先。
 
 - **AWS Bedrock**：支持识别出的 Claude 推理模型，包括 `jp.anthropic.claude-haiku-5-5`。旧版手动推理模型使用 1024 Token 的思考预算，开启时 `--max-output-tokens` 必须大于 1024，例如 2048。不能关闭推理的模型或未识别的模型 ID 会报提示，可用 `auto` 恢复兼容模式。
-- **Ollama / OpenAI 兼容端点**：分别发送 `reasoning_effort: "low"` 或 `"none"`。端点和模型必须支持相应值；例如 Ollama 的 GPT-OSS 会把 `none` 当作低推理而不是完全关闭。端点拒绝参数时，请用 `auto`，程序不会自动重发请求。
+- **Ollama / OpenAI 兼容端点**：分别发送 `reasoning_effort: "low"` 或 `"none"`。端点和模型必须支持相应值；例如 Ollama 的 GPT-OSS 会把 `none` 当作低推理而不是完全关闭。若服务以结构化错误明确拒绝关闭推理参数，Hoshi 会省略该参数重试一次，并继续过滤推理标记。若服务明确拒绝流式用量参数，Hoshi 可省略该参数重试一次，继续流式输出。开启推理被拒绝时，可用 `auto`。
 
 单独返回的推理字段不会显示、保存或加入下一轮。启用推理可能增加耗时和输出 Token。参考 [AWS Bedrock 自适应推理](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html)和 [Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)。
 

@@ -47,7 +47,7 @@ func (a *app) footerView() terminal.Footer {
 		ContextWindow: a.cfg.MaxInput,
 		Auto:          a.cfg.MaxInput > 0,
 		Color:         a.color,
-		ToolsOff:      !a.cfg.Tools,
+		ToolsOff:      !a.toolsEnabled(),
 		Eco:           a.cfg.Eco,
 		Style:         a.cfg.Style,
 	}

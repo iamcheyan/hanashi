@@ -78,8 +78,10 @@ func validModel(id string) bool {
 
 func validLanguage(code string) bool { return code == "zh" || code == "en" || code == "ja" }
 
-func validStyle(mode string) bool {
-	return mode == "normal" || mode == "brief" || mode == "detailed"
+const StyleChatOnly = "chat-only"
+
+func ValidStyle(mode string) bool {
+	return mode == "normal" || mode == "brief" || mode == "detailed" || mode == StyleChatOnly
 }
 
 func validSearchProvider(provider string) bool {
@@ -474,8 +476,8 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		s.Eco = *o.Eco
 	}
 	s.Style = r.text(prefer(o.Style, fallback(conversation, "style", "normal")), "chat.style", true)
-	if !validStyle(s.Style) {
-		r.reject("chat.style", "expected brief, normal, or detailed")
+	if !ValidStyle(s.Style) {
+		r.reject("chat.style", "expected brief, normal, detailed, or chat-only")
 	}
 	s.MaxEdge = r.integer(fallback(images, "max_edge", int64(1568)), 64, 8000, "images.max_edge")
 	s.MaxBytes = r.integer(fallback(images, "max_bytes", int64(1500000)), 1024, 3750000, "images.max_bytes")

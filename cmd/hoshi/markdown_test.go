@@ -90,3 +90,32 @@ func TestWaitingSpinner(t *testing.T) {
 		}
 	})
 }
+
+func TestImmediateSpinnerIsLeftAligned(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		p := replyPreview{out: &out, color: true, immediate: true}
+		stop := p.showSpinner("回答を生成中…")
+		time.Sleep(610 * time.Millisecond)
+		stop()
+		if !strings.HasPrefix(out.String(), clearPreview+"\x1b[35m⠋") || !strings.Contains(out.String(), "回答を生成中… · 0.6s") {
+			t.Fatalf("unexpected spinner: %q", out.String())
+		}
+	})
+}
+
+func TestPreviewRepaintKeepsPhysicalRowsAndClearsToOrigin(t *testing.T) {
+	var out bytes.Buffer
+	p := replyPreview{out: &out, render: func(s string) string { return s }}
+	p.feed("一行\ntwo\nthree")
+	if !strings.HasPrefix(out.String(), "\x1b[?7l") || !strings.HasSuffix(out.String(), "\x1b[?7h") {
+		t.Fatalf("preview must bracket repaint with wrapping disabled: %q", out.String())
+	}
+	out.Reset()
+	p.text.Reset()
+	p.last = time.Time{}
+	p.feed(" ")
+	if p.rows != 0 || strings.Count(out.String(), "\x1b[2A") != 2 || strings.Contains(out.String(), "\x1b[3A") {
+		t.Fatalf("clearing the preview must return to its first row: %q", out.String())
+	}
+}

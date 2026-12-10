@@ -60,7 +60,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Profile, "profile", "", "AWS Profile")
 	flags.StringVar(&opt.Model, "model", "", "model ID or alias")
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
-	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, or detailed")
+	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, detailed, or chat-only")
 	flags.StringVar(&opt.ResponseTimeout, "response-timeout", "", "OpenAI-compatible response idle timeout, e.g. 5m or 10m")
 	flags.StringVar(&opt.Language, "lang", "", "zh, en or ja")
 	flags.StringVar(&prompt, "prompt", "", "send one message and exit")
@@ -73,7 +73,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&opt.NoTools, "no-tools", false, "disable read-only workspace tools (chat only)")
 	flags.BoolVar(&opt.NoReadOutside, "no-read-outside", false, "restrict read-only tools to the current workspace")
 	flags.BoolVar(&toolsFlag, "tools", true, "enable read-only workspace tools (ls, find, grep, read); use --tools=false to disable")
-	flags.BoolVar(&ecoFlag, "eco", false, "enable token-saver mode (tighter history, tool, image, and output budgets)")
+	flags.BoolVar(&ecoFlag, "eco", false, "enable token-saver mode (tighter history, tool, and image budgets)")
 	flags.BoolVar(&saveImages, "save-images", false, "save new image bytes; use --save-images=false to disable")
 	flags.BoolVar(&stream, "stream", true, "OpenAI-compatible streaming; use --stream=false for JSON")
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
@@ -446,7 +446,13 @@ func (a *app) showThinking() {
 	}
 	a.line(a.tr("推理模式：", "Thinking mode: ", "推論モード：") + string(mode))
 }
+func (a *app) toolsEnabled() bool { return a.cfg.Tools && a.cfg.Style != store.StyleChatOnly }
+
 func (a *app) showTools() {
+	if a.cfg.Style == store.StyleChatOnly {
+		a.line(a.tr("只读工具：纯聊天期间暂停", "Read-only tools: paused in Chat Only", "読み取り専用ツール：チャット専用モード中は停止"))
+		return
+	}
 	if a.cfg.Tools {
 		a.line(a.tr("只读工具：开启（ls / find / grep / read）", "Read-only tools: on (ls / find / grep / read)", "読み取り専用ツール：有効（ls / find / grep / read）"))
 	} else {
@@ -463,7 +469,7 @@ func (a *app) showEco() {
 		extras = append(extras, a.tr("联网搜索", "web search", "ウェブ検索"))
 	}
 	if a.cfg.Eco {
-		line := a.tr("省 Token 模式：开启（历史 4 轮 · 输入 12k · 输出 1024 · 工具与图片收紧", "Token-saver mode: on (4 turns · 12k in · 1024 out · compact tools & images", "トークン節約モード：有効（履歴 4 ターン · 入力 12k · 出力 1024 · ツールと画像を節約")
+		line := a.tr("省 Token 模式：开启（历史 4 轮 · 工具与图片收紧", "Token-saver mode: on (4 turns · compact tools & images", "トークン節約モード：有効（履歴 4 ターン · ツールと画像を節約")
 		if len(extras) > 0 {
 			line += " · " + strings.Join(extras, " / ") + a.tr(" 已关闭", " off", " 停止")
 		}
@@ -483,6 +489,8 @@ func (a *app) styleLabel(mode string) string {
 		return a.tr("简洁", "brief", "簡潔")
 	case "detailed":
 		return a.tr("详细", "detailed", "詳細")
+	case store.StyleChatOnly:
+		return a.tr("纯聊天", "Chat Only", "チャット専用")
 	default:
 		return a.tr("标准", "normal", "標準")
 	}
@@ -547,6 +555,9 @@ func (a *app) showWelcome() {
 func (a *app) handleHotkey(k byte) (string, bool) {
 	switch k {
 	case 15: // Ctrl+O toggles read-only workspace tools
+		if a.cfg.Style == store.StyleChatOnly {
+			return a.tr("· 纯聊天期间工具暂停", "· Tools paused in Chat Only", "· チャット専用モード中はツール停止"), true
+		}
 		a.cfg.Tools = !a.cfg.Tools
 		value := a.cfg.Tools
 		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
@@ -701,7 +712,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	rag := a.ragAvailable()
 	web := a.webSearchAvailable()
 	type toolCapable interface{ SupportsTools() bool }
-	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.cfg.Tools && a.cfg.MaxInput > toolInputReserve+schemaBudget {
+	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && a.cfg.MaxInput > toolInputReserve+schemaBudget {
 		requestSystem = workspaceSystemPrompt(requestSystem, a.cfg.Eco, rag, web, a.cfg.ReadOutside)
 		toolDefinitions = workspaceTools
 		if rag {
@@ -715,9 +726,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	requestSystem = appendSystemInstruction(requestSystem, styleInstruction(a.cfg.Style, a.cfg.Eco))
 	inputBudget := a.cfg.MaxInput
-	if a.cfg.Eco && inputBudget > ecoMaxInput {
-		inputBudget = ecoMaxInput
-	}
 	if len(toolDefinitions) > 0 {
 		reserve := toolInputReserve
 		if a.cfg.Eco && reserve > 3000 {
@@ -730,9 +738,6 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	maxOutput := a.cfg.MaxOutput
 	if a.cfg.Style == "brief" && maxOutput == 256000 {
 		maxOutput = briefMaxOutput
-	}
-	if a.cfg.Eco && maxOutput > ecoMaxOutput {
-		maxOutput = ecoMaxOutput
 	}
 	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: maxOutput, Thinking: a.cfg.Thinking}, inputBudget)
 	if err == nil && len(toolDefinitions) > 0 {
@@ -996,10 +1001,10 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 			last := s.Turns[len(s.Turns)-1]
 			preview += " · " + strings.Join(strings.Fields(last.User), " ")
 		}
-		options = append(options, terminal.Choice{Label: preview, Search: search.String()})
+		options = append(options, terminal.Choice{Label: preview, Search: search.String(), Sort: s.Name + " " + s.ID})
 	}
 	initial := slices.IndexFunc(sessions, func(s store.Session) bool { return s.ID == a.session.ID })
-	idx, err := a.editor.SelectItems(title, options, initial)
+	idx, err := a.editor.SelectSessions(title, options, initial)
 	if err != nil || idx < 0 || idx >= len(sessions) {
 		return store.Session{}, false
 	}
@@ -1231,6 +1236,36 @@ func (a *app) command(msg string) bool {
 		} else {
 			a.line(p)
 		}
+	case "/copy":
+		if len(args) != 0 {
+			bad()
+			break
+		}
+		var reply string
+		for i := len(a.session.Turns) - 1; i >= 0; i-- {
+			if text := strings.TrimSpace(a.session.Turns[i].Assistant); text != "" {
+				reply = text
+				break
+			}
+		}
+		if reply == "" {
+			a.line(a.tr("当前会话没有可复制的回答。", "This session has no assistant reply to copy.", "コピーできる回答がありません。"))
+		} else if err := copyText(reply); err != nil {
+			a.problem(err)
+		} else {
+			a.line(a.tr("已复制最近一条回答。", "Copied the latest assistant reply.", "最新の回答をコピーしました。"))
+		}
+	case "/import":
+		if len(args) != 1 {
+			bad()
+			break
+		}
+		session, err := importPiFile(expandPath(args[0]), a.history, a.effectiveModel())
+		if err != nil {
+			a.problem(err)
+			break
+		}
+		a.openSession(session)
 	case "/image":
 		a.imageCommand(args)
 	case "/editor":
@@ -1261,6 +1296,10 @@ func (a *app) command(msg string) bool {
 			a.showModel()
 		}
 	case "/tools":
+		if a.cfg.Style == store.StyleChatOnly {
+			a.showTools()
+			break
+		}
 		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 			enabled := args[0] == "on"
 			a.cfg.Tools = enabled
@@ -1289,14 +1328,18 @@ func (a *app) command(msg string) bool {
 		}
 		a.showEco()
 	case "/style":
-		if len(args) == 1 && (args[0] == "brief" || args[0] == "normal" || args[0] == "detailed") {
-			a.cfg.Style = args[0]
+		mode := strings.ToLower(strings.Join(args, " "))
+		if mode == "chat only" {
+			mode = store.StyleChatOnly
+		}
+		if store.ValidStyle(mode) {
+			a.cfg.Style = mode
 			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-				p.Style = args[0]
+				p.Style = mode
 				return nil
 			}))
 		} else if len(args) != 0 {
-			a.line(a.tr("用法：/style [brief|normal|detailed]", "Usage: /style [brief|normal|detailed]", "使い方：/style [brief|normal|detailed]"))
+			a.line(a.tr("用法：/style [brief|normal|detailed|chat-only]", "Usage: /style [brief|normal|detailed|chat-only]", "使い方：/style [brief|normal|detailed|chat-only]"))
 			break
 		}
 		a.showStyle()

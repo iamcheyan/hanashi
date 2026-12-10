@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -16,6 +17,7 @@ import (
 type Choice struct {
 	Label  string
 	Search string
+	Sort   string
 }
 
 // Select presents a keyboard-driven list using the same input buffer as Read.
@@ -27,15 +29,20 @@ func (e *Editor) Select(title string, options []string, initial ...int) (int, er
 	for i, option := range options {
 		items[i] = Choice{Label: option}
 	}
-	return e.selectItems(title, items, true, initial...)
+	return e.selectItems(title, items, true, false, initial...)
 }
 
 // SelectItems searches both visible labels and the additional item text.
 func (e *Editor) SelectItems(title string, items []Choice, initial ...int) (int, error) {
-	return e.selectItems(title, items, false, initial...)
+	return e.selectItems(title, items, false, false, initial...)
 }
 
-func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ...int) (int, error) {
+// SelectSessions supports recent and alphabetical session ordering.
+func (e *Editor) SelectSessions(title string, items []Choice, initial ...int) (int, error) {
+	return e.selectItems(title, items, false, true, initial...)
+}
+
+func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, initial ...int) (int, error) {
 	options := make([]string, len(items))
 	searchText := make([]string, len(items))
 	for i, item := range items {
@@ -84,7 +91,39 @@ func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ..
 		filter = filterLabels
 	}
 	filtered := filter(searchText, "")
+	sortMode := 0
+	applySort := func(indices []int) []int {
+		result := append([]int(nil), indices...)
+		if !sortable || sortMode == 0 {
+			return result
+		}
+		sort.SliceStable(result, func(i, j int) bool {
+			left, right := items[result[i]].Sort, items[result[j]].Sort
+			if left == "" {
+				left = options[result[i]]
+			}
+			if right == "" {
+				right = options[result[j]]
+			}
+			left, right = strings.ToLower(left), strings.ToLower(right)
+			if sortMode == 2 {
+				return left > right
+			}
+			return left < right
+		})
+		return result
+	}
+	filtered = applySort(filtered)
 	selected := initialIdx
+	if sortable {
+		selected = 0
+		for i, index := range filtered {
+			if index == initialIdx {
+				selected = i
+				break
+			}
+		}
+	}
 	start := 0
 	renderedLines := 0
 
@@ -106,10 +145,13 @@ func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ..
 			fmt.Fprintf(&frame, "\x1b[%dA", renderedLines)
 		}
 		header := title
+		if sortable {
+			header += "  [" + []string{"recent", "name ↑", "name ↓"}[sortMode] + "] Ctrl+S"
+		}
 		if query != "" {
-			header = fmt.Sprintf("%s  /%s (%d/%d)", title, query, len(filtered), len(options))
+			header = fmt.Sprintf("%s  /%s (%d/%d)", header, query, len(filtered), len(options))
 		} else if len(options) > maxVisible {
-			header = fmt.Sprintf("%s  (%d/%d)", title, selected+1, len(options))
+			header = fmt.Sprintf("%s  (%d/%d)", header, selected+1, len(options))
 		}
 		header = truncatePlain(singleLine(header), max(1, width-2))
 		if e.Color {
@@ -186,6 +228,18 @@ func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ..
 			return -1, err
 		}
 		switch k {
+		case 19: // Ctrl-S, matching Pi's session sort toggle without stealing Tab.
+			if !sortable {
+				continue
+			}
+			sortMode = (sortMode + 1) % 3
+			filtered = applySort(filter(searchText, query))
+			selected = 0
+			start = 0
+			if err := draw(); err != nil {
+				clearMenu()
+				return -1, err
+			}
 		case keyUp, 16:
 			if len(filtered) > 0 {
 				if selected > 0 {
@@ -237,7 +291,7 @@ func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ..
 			if query != "" {
 				_, size := utf8.DecodeLastRuneInString(query)
 				query = query[:len(query)-size]
-				filtered = filter(searchText, query)
+				filtered = applySort(filter(searchText, query))
 				selected = 0
 				start = 0
 				if err := draw(); err != nil {
@@ -248,7 +302,7 @@ func (e *Editor) selectItems(title string, items []Choice, wrap bool, initial ..
 		case keyText, keyPaste:
 			if text != "" {
 				query += singleLine(text)
-				filtered = filter(searchText, query)
+				filtered = applySort(filter(searchText, query))
 				selected = 0
 				start = 0
 				if err := draw(); err != nil {

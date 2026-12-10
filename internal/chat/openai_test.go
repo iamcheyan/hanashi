@@ -457,3 +457,53 @@ func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
 		t.Fatalf("requests=%d tool calls=%d result=%+v", calls, toolCalls, got)
 	}
 }
+
+func TestOpenAICompatibleRejectedOptionalParameter(t *testing.T) {
+	for _, tc := range []struct {
+		code, param string
+		thinking    Thinking
+		wantRetry   bool
+	}{
+		{"unsupported_parameter", "reasoning_effort", ThinkingOff, true},
+		{"unknown_parameter", "stream_options", ThinkingAuto, true},
+		{"unsupported_parameter", "reasoning_effort", ThinkingOn, false},
+		{"invalid_request", "reasoning_effort", ThinkingOff, false},
+	} {
+		t.Run(tc.code+"/"+tc.param+"/"+string(tc.thinking), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var wire map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+					t.Error(err)
+				}
+				if _, ok := wire["max_tokens"]; ok || wire["stream"] != true {
+					t.Errorf("unexpected default output cap or stream flag: %v", wire)
+				}
+				if calls.Add(1) == 1 {
+					if _, ok := wire[tc.param]; !ok {
+						t.Errorf("first request omitted %s", tc.param)
+					}
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprintf(w, "{\"error\":{\"code\":%q,\"param\":%q,\"message\":\"private\"}}", tc.code, tc.param)
+					return
+				}
+				if _, ok := wire[tc.param]; ok {
+					t.Errorf("retried with rejected parameter %s", tc.param)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer server.Close()
+			var streamed strings.Builder
+			req := Request{Model: "mlx-community/Qwen4-35B-A3B-6bit", Text: "hi", MaxOutput: 256000, Thinking: tc.thinking}
+			got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), req, func(s string) { streamed.WriteString(s) })
+			if tc.wantRetry {
+				if calls.Load() != 2 || got.Err != nil || got.Text != "OK" || streamed.String() != "OK" {
+					t.Fatalf("calls=%d, result=%+v, streamed=%q", calls.Load(), got, streamed.String())
+				}
+			} else if calls.Load() != 1 || got.Err == nil || strings.Contains(got.Err.Error(), "private") {
+				t.Fatalf("calls=%d, result=%+v", calls.Load(), got)
+			}
+		})
+	}
+}

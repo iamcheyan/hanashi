@@ -150,7 +150,7 @@ func validatePreferences(p RuntimePreferences) error {
 	if p.Thinking != "" && p.Thinking != "auto" && p.Thinking != "on" && p.Thinking != "off" {
 		return errors.New("invalid thinking mode")
 	}
-	if p.Style != "" && !validStyle(p.Style) {
+	if p.Style != "" && !ValidStyle(p.Style) {
 		return errors.New("invalid style mode")
 	}
 	if p.ResponseTimeout != "" {

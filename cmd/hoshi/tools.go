@@ -19,6 +19,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	"github.com/iamcheyan/hoshi/internal/store"
 )
 
 const (
@@ -47,8 +48,6 @@ const (
 	projectContextMaxBytes = 6 << 10
 
 	ecoHistoryTurns = 4
-	ecoMaxInput     = 12000
-	ecoMaxOutput    = 1024
 	ecoToolRounds   = 4
 	ecoToolCalls    = 8
 	briefMaxOutput  = 768
@@ -97,6 +96,8 @@ func styleInstruction(style string, eco bool) string {
 		effective = "brief"
 	}
 	switch effective {
+	case store.StyleChatOnly:
+		return "Answer the user's questions directly from the conversation and your knowledge. Do not attempt to call tools or output tool-call syntax. If the conversation lacks necessary information, ask the user for it."
 	case "brief":
 		return "Reply concisely in the user's language. Lead with the direct answer, include only essential details, and stop when the question is answered. No greetings, filler, repetition, or closing remarks."
 	case "detailed":
@@ -198,7 +199,7 @@ func workspaceSystemPrompt(base string, eco bool, semantic bool, webSearch bool,
 		b.WriteString(" For current events, external documentation, package versions, or facts that are not in local files, call web_search.")
 	}
 	if readOutside {
-		b.WriteString(" You can also inspect other local directories read-only by passing an absolute path or a ~/ path (for example ~/development/pi-mono). Do not claim files are unavailable without checking them.")
+		b.WriteString(" You can also inspect other local directories read-only by passing an absolute path or a ~/ path. Do not claim files are unavailable without checking them.")
 	}
 	if semantic {
 		b.WriteString(" When you know the behavior or concept you need but not the exact identifier, call semantic_search first, then read the returned files and line ranges.")

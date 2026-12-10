@@ -1,0 +1,62 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/store"
+)
+
+func TestReadPiSessionFollowsCurrentBranchAndIgnoresToolPayloads(t *testing.T) {
+	input := strings.Join([]string{
+		`{"type":"session","version":3,"id":"session"}`,
+		`{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"What is this?"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","model":"qwen4","content":[{"type":"text","text":"First part."}]}}`,
+		`{"type":"message","id":"tool","parentId":"a1","message":{"role":"toolResult","content":[{"type":"text","text":"tool output"}]}}`,
+		`{"type":"message","id":"a2","parentId":"tool","message":{"role":"assistant","content":[{"type":"text","text":"Second part."}]}}`,
+		`{"type":"message","id":"u2","parentId":"a2","message":{"role":"user","content":"Next question"}}`,
+		`{"type":"message","id":"a3","parentId":"u2","message":{"role":"assistant","content":[{"type":"text","text":"Next answer"}]}}`,
+	}, "\n")
+	name, turns, err := readPiSession(strings.NewReader(input), "fallback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "" || len(turns) != 2 || turns[0].Assistant != "First part.\nSecond part." || turns[0].Model != "qwen4" || turns[1].Model != "fallback" {
+		t.Fatalf("unexpected imported transcript: name=%q turns=%+v", name, turns)
+	}
+}
+
+func TestImportPiFilePersistsSessionAndRejectsMalformedInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	valid := strings.Join([]string{
+		`{"type":"session","version":3,"id":"session"}`,
+		`{"type":"message","id":"u","message":{"role":"user","content":"Imported topic"}}`,
+		`{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":"Imported reply"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(valid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	history := store.Store{Root: filepath.Join(dir, "history"), Enabled: true}
+	session, err := importPiFile(path, history, "test.model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := history.Load(session.ID)
+	if err != nil || loaded.Name != "Imported topic" || len(loaded.Turns) != 1 || loaded.Turns[0].Assistant != "Imported reply" {
+		t.Fatalf("import was not persisted: session=%+v err=%v", loaded, err)
+	}
+	badPath := filepath.Join(dir, "broken.jsonl")
+	if err := os.WriteFile(badPath, []byte("not-json\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importPiFile(badPath, history, "test.model"); err == nil {
+		t.Fatal("malformed Pi JSONL was accepted")
+	}
+	sessions, err := history.List("")
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("invalid import created a session: %d, %v", len(sessions), err)
+	}
+}

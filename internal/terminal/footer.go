@@ -84,7 +84,7 @@ func RenderStatusBar(f Footer, width int) string {
 	if f.Eco {
 		right += " • eco"
 	}
-	if f.Style == "brief" || f.Style == "detailed" {
+	if f.Style == "brief" || f.Style == "detailed" || f.Style == "chat-only" {
 		right += " • " + f.Style
 	}
 	if f.Provider != "" {

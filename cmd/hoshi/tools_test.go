@@ -557,7 +557,7 @@ func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
 	a.command("/eco on")
 	a.dispatch([]terminal.Part{{Text: "check sample.txt"}})
 	req3 := backend.requests[3]
-	if len(req3.History) != ecoHistoryTurns || req3.MaxOutput != ecoMaxOutput || req3.MaxToolRounds != ecoToolRounds || req3.MaxToolCalls != ecoToolCalls {
+	if len(req3.History) != ecoHistoryTurns || req3.MaxOutput != a.cfg.MaxOutput || req3.MaxToolRounds != ecoToolRounds || req3.MaxToolCalls != ecoToolCalls {
 		t.Fatalf("eco mode limits wrong: history=%d maxOut=%d rounds=%d calls=%d", len(req3.History), req3.MaxOutput, req3.MaxToolRounds, req3.MaxToolCalls)
 	}
 	if strings.Contains(req3.System, "Secret project guide marker") || !strings.Contains(req3.System, "Reply concisely") {
@@ -623,5 +623,41 @@ func TestReadToolsAllowOutsideAccessWhenEnabled(t *testing.T) {
 	a := &app{cfg: store.Settings{ReadOutside: true}}
 	if got, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: string(readArgs)}); err != nil || !strings.Contains(got.Text, "SearchAgent") {
 		t.Fatalf("app outside read failed: %q %v", got.Text, err)
+	}
+}
+
+func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg, err := store.Load(store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tools = true
+	cfg.System = "Custom system instructions."
+	cfg.Index.Enabled = true
+	cfg.Search.Enabled = true
+	backend := &toolCapableTestBackend{}
+	var out bytes.Buffer
+	a := app{cfg: cfg, backend: backend, out: &out, lang: "en",
+		prefs: store.Store{Root: cfg.StateDir, Enabled: true}, session: store.Store{}.New("fixture", "test.model")}
+	a.command("/style chat only")
+	if status, handled := a.handleHotkey(15); !handled || !strings.Contains(status, "paused in Chat Only") || !a.cfg.Tools {
+		t.Fatalf("unexpected tools shortcut in Chat Only: %q, handled=%t, tools=%t", status, handled, a.cfg.Tools)
+	}
+	a.dispatch([]terminal.Part{{Text: "Read README.md"}})
+	req := backend.requests[0]
+	if len(req.Tools) != 0 || req.ToolHandler != nil || req.ToolRichHandler != nil || req.OnToolCall != nil ||
+		!strings.Contains(req.System, "Do not attempt to call tools") || !strings.Contains(req.System, cfg.System) || strings.Contains(req.System, "Top-level entries:") {
+		t.Fatalf("unexpected chat-only request: %+v", req)
+	}
+	restarted, err := store.Load(store.Options{})
+	if err != nil || restarted.Style != store.StyleChatOnly || !restarted.Tools {
+		t.Fatalf("unexpected persisted settings: %s, tools=%t, %v", restarted.Style, restarted.Tools, err)
+	}
+	a.command("/style normal")
+	a.dispatch([]terminal.Part{{Text: "Read README.md"}})
+	if req = backend.requests[1]; len(req.Tools) != 6 || strings.Contains(req.System, "Do not attempt to call tools") {
+		t.Fatalf("tools did not resume: %+v", req)
 	}
 }

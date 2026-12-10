@@ -56,13 +56,16 @@ func (p *replyPreview) showSpinner(label string) func() {
 			}
 			glyph := spinnerFrames[frame%len(spinnerFrames)]
 			if p.immediate && p.color {
-				text := "  " + glyph + " " + status
+				text := glyph + " " + status
 				if p.size != nil {
 					width, _ := p.size()
 					text = ansi.Truncate(text, max(0, width-1), "")
 				}
-				rest := strings.TrimPrefix(text, "  "+glyph)
-				fmt.Fprintf(p.out, "\r\x1b[2K  \x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, rest)
+				if text == "" {
+					return
+				}
+				rest := strings.TrimPrefix(text, glyph)
+				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, rest)
 			} else {
 				text := glyph + " " + status
 				if p.size != nil {
@@ -121,6 +124,9 @@ func (p *replyPreview) feed(chunk string) {
 		reset = "\x1b[0m"
 	}
 	var frame strings.Builder
+	// Keep preview rows on one physical line even if the terminal measures
+	// ambiguous-width characters differently from the renderer.
+	frame.WriteString("\x1b[?7l")
 	if p.rows > 1 {
 		fmt.Fprintf(&frame, "\x1b[%dA", p.rows-1)
 	}
@@ -134,10 +140,11 @@ func (p *replyPreview) feed(chunk string) {
 			frame.WriteString(rows[i])
 		}
 	}
-	if lineCount > len(rows) {
-		fmt.Fprintf(&frame, "\x1b[%dA", lineCount-len(rows))
+	if up := lineCount - max(1, len(rows)); up > 0 {
+		fmt.Fprintf(&frame, "\x1b[%dA", up)
 	}
 	frame.WriteString(reset)
+	frame.WriteString("\x1b[?7h")
 	fmt.Fprint(p.out, frame.String())
 	p.rows, p.last = len(rows), now
 }

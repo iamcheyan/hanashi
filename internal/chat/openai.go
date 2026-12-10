@@ -327,45 +327,53 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	if err != nil {
 		return fail(err)
 	}
-	if _, registered := ProviderForEndpoint(b.endpoint.String()); registered && !b.LocalOllama() {
-		// Let cloud services choose their own limit when the app ceiling is unset.
-		if req.MaxOutput == 256000 {
-			payload.MaxTokens = 0
+	// Let compatible services use their own default instead of sending the
+	// application's default ceiling, which can exceed the model's context.
+	if req.MaxOutput == 256000 && !b.LocalOllama() {
+		payload.MaxTokens = 0
+	}
+	if _, registered := ProviderForEndpoint(b.endpoint.String()); registered && !b.LocalOllama() && req.Thinking == ThinkingOff {
+		payload.ReasoningEffort = ""
+	}
+	response, err := b.postCompletion(ctx, payload)
+	if err != nil {
+		return fail(err)
+	}
+	if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity {
+		param := rejectedOpenAIParameter(response.Body)
+		// Retry only an explicitly rejected optional parameter, before any
+		// response text or tool calls can have been delivered.
+		retry := false
+		switch param {
+		case "reasoning_effort":
+			if req.Thinking == ThinkingOff && payload.ReasoningEffort != "" {
+				payload.ReasoningEffort = ""
+				retry = true
+			}
+		case "stream_options":
+			if payload.StreamOptions != nil {
+				payload.StreamOptions = nil
+				retry = true
+			}
 		}
-		// Most compatible providers reject "none". Auto/off use model defaults.
-		if req.Thinking == ThinkingOff {
-			payload.ReasoningEffort = ""
+		if retry {
+			response.Body.Close()
+			response, err = b.postCompletion(ctx, payload)
+			if err != nil {
+				return fail(err)
+			}
 		}
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fail(errOANetwork)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, b.endpoint.String(), bytes.NewReader(body))
-	if err != nil {
-		return fail(errEndpoint)
-	}
-	request.GetBody = nil // the request must not be replayed
-	request.Header.Set("Content-Type", "application/json")
-	accept := "application/json"
-	if b.stream {
-		accept = "text/event-stream, " + accept
-	}
-	request.Header.Set("Accept", accept)
-	if b.apiKey != "" {
-		request.Header.Set("Authorization", "Bearer "+b.apiKey)
-	}
-	response, err := b.client.Do(request)
-	if err != nil {
-		return fail(openAIIoError(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if instruct && response.StatusCode == http.StatusNotFound {
 			return fail(fmt.Errorf("model %s is unavailable; run ollama pull %s", req.Model, qwen4BInstruct))
 		}
-		if payload.ReasoningEffort != "" && (response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity) {
-			return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d); check thinking support or use /think auto", response.StatusCode))
+		if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity {
+			if payload.ReasoningEffort != "" {
+				return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d); check thinking support or use /think auto", response.StatusCode))
+			}
+			return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d); check the model's context, image and tool support", response.StatusCode))
 		}
 		return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d)", response.StatusCode))
 	}
@@ -428,6 +436,50 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 		return reply.result(ctx, "content_filtered", errOAFilter)
 	default:
 		return fail(errOAIncomplete)
+	}
+}
+
+func (b *OpenAI) postCompletion(ctx context.Context, payload oaPayload) (*http.Response, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, errOANetwork
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, b.endpoint.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, errEndpoint
+	}
+	request.GetBody = nil // Disable automatic transport replay.
+	request.Header.Set("Content-Type", "application/json")
+	accept := "application/json"
+	if payload.Stream {
+		accept = "text/event-stream, " + accept
+	}
+	request.Header.Set("Accept", accept)
+	if b.apiKey != "" {
+		request.Header.Set("Authorization", "Bearer "+b.apiKey)
+	}
+	response, err := b.client.Do(request)
+	if err != nil {
+		return nil, openAIIoError(err)
+	}
+	return response, nil
+}
+
+func rejectedOpenAIParameter(body io.Reader) string {
+	var reply struct {
+		Error struct {
+			Code  string
+			Param string
+		}
+	}
+	if json.NewDecoder(io.LimitReader(body, 8192)).Decode(&reply) != nil {
+		return ""
+	}
+	switch reply.Error.Code {
+	case "unsupported_parameter", "unknown_parameter", "unsupported_value":
+		return reply.Error.Param
+	default:
+		return ""
 	}
 }
 
