@@ -227,6 +227,7 @@ func TestFormatToolCallSummary(t *testing.T) {
 		{chat.ToolCall{Name: "find", Arguments: `{"pattern":"*.go","path":"cmd"}`}, "find *.go in cmd"},
 		{chat.ToolCall{Name: "grep", Arguments: `{"pattern":"SupportsTools","path":"internal","glob":"*.go"}`}, `grep "SupportsTools" internal (*.go)`},
 		{chat.ToolCall{Name: "read", Arguments: `{"path":"README.md","offset":10,"limit":20}`}, "read README.md:10-29"},
+		{chat.ToolCall{Name: "semantic_search", Arguments: `{"query":"vim session"}`}, `XERJ "vim session"`},
 	}
 	for _, tc := range cases {
 		if got := formatToolCallSummary(tc.call); got != tc.want {
@@ -437,6 +438,10 @@ func TestCompactContextAndTailPreviewAndToolResultLine(t *testing.T) {
 	styled := formatToolResultStyled(chat.ToolCall{Name: "read", Arguments: `{"path":"README.md"}`}, 3_000_000, chat.ToolOutput{Text: "a\nb\n"}, nil, true)
 	if !strings.Contains(styled, "\x1b[32m✓\x1b[0m") || !strings.Contains(styled, "\x1b[36mread\x1b[0m") {
 		t.Fatalf("unexpected styled tool line: %q", styled)
+	}
+	xerjLine := formatToolResultStyled(chat.ToolCall{Name: "semantic_search", Arguments: `{"query":"vim"}`}, 3_000_000, chat.ToolOutput{Text: "a\n"}, nil, true)
+	if !strings.Contains(xerjLine, "\x1b[35m✶\x1b[0m") || !strings.Contains(xerjLine, "\x1b[35mXERJ\x1b[0m") {
+		t.Fatalf("unexpected XERJ tool line: %q", xerjLine)
 	}
 }
 
@@ -656,7 +661,7 @@ func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
 		t.Fatalf("unexpected persisted settings: %s, tools=%t, %v", restarted.Style, restarted.Tools, err)
 	}
 	a.command("/style normal")
-	a.dispatch([]terminal.Part{{Text: "Read README.md"}})
+	a.dispatch([]terminal.Part{{Text: "hello"}})
 	if req = backend.requests[1]; len(req.Tools) != 6 || strings.Contains(req.System, "Do not attempt to call tools") {
 		t.Fatalf("tools did not resume: %+v", req)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -54,14 +55,18 @@ func (r *replyMarkdown) renderPreview(source string, width int, color bool) stri
 func (r *replyMarkdown) renderWithOptions(source string, width int, color, highlight bool) string {
 	layout := markdownLayout{source: []byte(strings.ReplaceAll(source, "\t", "   ")), color: color, highlight: highlight}
 	doc := r.parser.Parser().Parse(text.NewReader(layout.source))
-	rows := layout.blocks(doc, max(1, width-2), 0)
+	indent := terminal.ChatIndent
+	if width < len(indent)+2 {
+		indent = ""
+	}
+	rows := layout.blocks(doc, max(1, width-len(indent)-1), 0)
 	if len(rows) == 0 {
 		return ""
 	}
-	if width >= 4 {
+	if indent != "" {
 		for i, row := range rows {
 			if strings.TrimSpace(ansi.Strip(row)) != "" {
-				rows[i] = " " + row
+				rows[i] = indent + row
 			} else {
 				rows[i] = ""
 			}

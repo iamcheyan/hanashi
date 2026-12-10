@@ -36,6 +36,16 @@ type replyPreview struct {
 // showSpinner updates a single status line until the first response chunk
 // arrives. It returns a function that stops and clears the line.
 func (p *replyPreview) showSpinner(label string) func() {
+	return p.showSpinnerStyle(label, false)
+}
+
+// showXerjSpinner uses the same line as showSpinner and paints it magenta
+// so an index build or a local XERJ call is distinct from ordinary tools.
+func (p *replyPreview) showXerjSpinner(label string) func() {
+	return p.showSpinnerStyle(label, true)
+}
+
+func (p *replyPreview) showSpinnerStyle(label string, xerj bool) func() {
 	if p.out == nil {
 		return func() {}
 	}
@@ -55,28 +65,21 @@ func (p *replyPreview) showSpinner(label string) func() {
 				}
 			}
 			glyph := spinnerFrames[frame%len(spinnerFrames)]
-			if p.immediate && p.color {
-				text := " " + glyph + " " + status
-				if p.size != nil {
-					width, _ := p.size()
-					text = ansi.Truncate(text, max(0, width-1), "")
-				}
-				if !strings.HasPrefix(text, " "+glyph) {
-					return
-				}
-				rest := strings.TrimPrefix(text, " "+glyph)
-				fmt.Fprintf(p.out, "\r\x1b[2K \x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, rest)
-			} else {
-				text := " " + glyph + " " + status
-				if p.size != nil {
-					width, _ := p.size()
-					text = ansi.Truncate(text, max(0, width-1), "")
-				}
-				if p.color {
-					fmt.Fprintf(p.out, "\r\x1b[2K\x1b[90m%s\x1b[39m", text)
-				} else {
-					fmt.Fprint(p.out, "\r\x1b[2K", text)
-				}
+			text := glyph + " " + status
+			if p.size != nil {
+				width, _ := p.size()
+				text = ansi.Truncate(text, max(0, width-1), "")
+			}
+			if text == "" {
+				return
+			}
+			switch {
+			case p.color && (xerj || p.immediate):
+				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, strings.TrimPrefix(text, glyph))
+			case p.color:
+				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[90m%s\x1b[39m", text)
+			default:
+				fmt.Fprint(p.out, clearPreview, text)
 			}
 			frame++
 		}

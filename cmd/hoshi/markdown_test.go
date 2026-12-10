@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
@@ -91,15 +92,24 @@ func TestWaitingSpinner(t *testing.T) {
 	})
 }
 
-func TestImmediateSpinnerUsesOneSpace(t *testing.T) {
+func TestConversationTextSharesLeftMargin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
 		p := replyPreview{out: &out, color: true, immediate: true}
 		stop := p.showSpinner("回答を生成中…")
 		time.Sleep(610 * time.Millisecond)
 		stop()
-		if !strings.HasPrefix(out.String(), clearPreview+" \x1b[35m⠋") || !strings.Contains(out.String(), "回答を生成中… · 0.6s") {
+		if !strings.HasPrefix(out.String(), clearPreview+"\x1b[35m⠋") || !strings.Contains(out.String(), "回答を生成中… · 0.6s") {
 			t.Fatalf("unexpected spinner: %q", out.String())
+		}
+		spinner := ansi.Strip(strings.Split(out.String(), clearPreview)[1])
+		column := ansi.StringWidth(strings.TrimSuffix(spinner, "回答を生成中…"))
+		renderer := newReplyRenderer(40)
+		for _, reply := range []string{renderer.render("回答", 40, true), renderer.renderPreview("回答", 40, false)} {
+			indent, _, _ := strings.Cut(ansi.Strip(reply), "回答")
+			if ansi.StringWidth(indent) != column || column != ansi.StringWidth(terminal.PromptPrefix) {
+				t.Fatalf("prompt, spinner and reply have different text columns: %q, %q", spinner, reply)
+			}
 		}
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
@@ -15,7 +16,11 @@ func (a *app) footerLines(width int) []string {
 	if line == "" {
 		return nil
 	}
-	return []string{line}
+	lines := []string{line}
+	if status := a.backgroundStatus(width); status != "" {
+		lines = append(lines, a.statusText(ansi.Truncate(status, width, "…")))
+	}
+	return lines
 }
 
 func (a *app) headerLine(width int) string {

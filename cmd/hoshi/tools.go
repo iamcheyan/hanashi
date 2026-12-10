@@ -166,15 +166,16 @@ func workspaceSystemPrompt(base string, semantic, webSearch, readOutside bool) s
 		tools += ", web_search"
 	}
 	fmt.Fprintf(&b, "Tools: %s.\n", tools)
-	b.WriteString("For questions about this workspace or its files, inspect layout with ls or find, locate symbols or text with grep, and read relevant sections with read.")
+	if semantic {
+		b.WriteString("For questions about this workspace, its code, or its files, call semantic_search before grep, find, or read. Hoshi may already have put one XERJ result in <workspace_index>; treat that block as retrieval, confirm the files with read, and call semantic_search again when it misses the behavior you need. Use grep only after semantic_search, or immediately when you already have an exact symbol, path, or error string. If the user mentions XERJ or the project index, semantic_search is mandatory.")
+	} else {
+		b.WriteString("For questions about this workspace or its files, inspect layout with ls or find, locate symbols or text with grep, and read relevant sections with read.")
+	}
 	if webSearch {
 		b.WriteString(" For current events, external documentation, package versions, or facts that are not in local files, call web_search.")
 	}
 	if readOutside {
 		b.WriteString(" You can also inspect other local directories read-only by passing an absolute path or a ~/ path. Do not claim files are unavailable without checking them.")
-	}
-	if semantic {
-		b.WriteString(" When you know the behavior or concept you need but not the exact identifier, call semantic_search first, then read the returned files and line ranges.")
 	}
 	b.WriteString(" When multiple files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. Do not claim to modify files. For general chat unrelated to files, answer directly without calling tools.")
 	if label, content := discoverProjectContext(); content != "" {
@@ -353,9 +354,9 @@ func formatToolCallSummary(call chat.ToolCall) string {
 		_ = decodeToolArgs(call.Arguments, &args)
 		q := clean(strings.TrimSpace(args.Query))
 		if q == "" {
-			return "semantic_search"
+			return "XERJ"
 		}
-		return fmt.Sprintf("semantic_search %q", q)
+		return fmt.Sprintf("XERJ %q", q)
 	case "read", "read_file":
 		var args readArgs
 		_ = decodeToolArgs(call.Arguments, &args)
@@ -397,7 +398,13 @@ func formatToolResultStyled(call chat.ToolCall, elapsed time.Duration, out chat.
 	}
 	summary := formatToolCallSummary(call)
 	toolName, rest, hasRest := strings.Cut(summary, " ")
-	nameStyled := "\x1b[36m" + toolName + "\x1b[0m"
+	nameColor := "36"
+	mark := "✓"
+	if toolName == "XERJ" {
+		nameColor = "35"
+		mark = "✶"
+	}
+	nameStyled := "\x1b[" + nameColor + "m" + toolName + "\x1b[0m"
 	if hasRest {
 		nameStyled += " " + rest
 	}
@@ -405,14 +412,18 @@ func formatToolResultStyled(call chat.ToolCall, elapsed time.Duration, out chat.
 	if err != nil {
 		return fmt.Sprintf("  \x1b[31m✗\x1b[0m %s  \x1b[90m%s\x1b[0m  \x1b[31m%s\x1b[0m", nameStyled, dur, clean(err.Error()))
 	}
+	markStyled := "\x1b[32m" + mark + "\x1b[0m"
+	if toolName == "XERJ" {
+		markStyled = "\x1b[35m" + mark + "\x1b[0m"
+	}
 	if len(out.Images) > 0 {
-		return fmt.Sprintf("  \x1b[32m✓\x1b[0m %s  \x1b[90m%s · %s\x1b[0m", nameStyled, clean(out.Text), dur)
+		return fmt.Sprintf("  %s %s  \x1b[90m%s · %s\x1b[0m", markStyled, nameStyled, clean(out.Text), dur)
 	}
 	lines := strings.Count(out.Text, "\n")
 	if lines > 0 {
-		return fmt.Sprintf("  \x1b[32m✓\x1b[0m %s  \x1b[90m%dL · %s\x1b[0m", nameStyled, lines, dur)
+		return fmt.Sprintf("  %s %s  \x1b[90m%dL · %s\x1b[0m", markStyled, nameStyled, lines, dur)
 	}
-	return fmt.Sprintf("  \x1b[32m✓\x1b[0m %s  \x1b[90m%s\x1b[0m", nameStyled, dur)
+	return fmt.Sprintf("  %s %s  \x1b[90m%s\x1b[0m", markStyled, nameStyled, dur)
 }
 
 func formatToolDuration(d time.Duration) string {
