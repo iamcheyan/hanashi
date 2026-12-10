@@ -25,10 +25,14 @@ const xerjIndexModel = "xerj-lexical-" + xerjVersion
 // Install into a versioned cache using a private staging directory so readers
 // only see a complete install, even when another Hoshi is installing it.
 func installIndexXerj(ctx context.Context, state string, out io.Writer) (string, error) {
+	return installIndexXerjObserved(ctx, state, out, nil)
+}
+
+func installIndexXerjObserved(ctx context.Context, state string, out io.Writer, observe func(string, int64, int64)) (string, error) {
 	if state == "" {
 		return "", errors.New("state directory is unavailable")
 	}
-	asset, format, err := query1Asset()
+	asset, format, err := xerjAsset()
 	if err != nil {
 		return "", err
 	}
@@ -40,7 +44,7 @@ func installIndexXerj(ctx context.Context, state string, out io.Writer) (string,
 		return "", errors.New("XERJ cache must be a real directory")
 	}
 	dest := filepath.Join(root, xerjVersion)
-	binary := (&query1Client{root: dest}).binary()
+	binary := xerjBinaryPath(dest)
 	installed := func() bool {
 		info, err := os.Lstat(binary)
 		return err == nil && info.Mode().IsRegular()
@@ -53,13 +57,13 @@ func installIndexXerj(ctx context.Context, state string, out io.Writer) (string,
 		return "", err
 	}
 	defer os.RemoveAll(stage)
-	progress := terminal.NewProgress(out, "XERJ")
+	progress := terminal.NewProgressObserved(out, "XERJ", observe)
 	defer progress.Close()
 	archive, err := downloadXerjAsset(ctx, stage, asset, 0, progress)
 	if err != nil {
 		return "", err
 	}
-	want := query1BinarySHA256(asset)
+	want := xerjBinarySHA256(asset)
 	if hash, err := sha256File(archive); err != nil || want == "" || hash != want {
 		return "", errors.New("XERJ archive checksum verification failed")
 	}
@@ -72,7 +76,7 @@ func installIndexXerj(ctx context.Context, state string, out io.Writer) (string,
 	if err != nil {
 		return "", err
 	}
-	exe := (&query1Client{root: staged}).binary()
+	exe := xerjBinaryPath(staged)
 	if info, err := os.Lstat(exe); err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("XERJ executable missing from archive")
 	}

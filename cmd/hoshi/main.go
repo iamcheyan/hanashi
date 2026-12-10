@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -49,11 +50,14 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		args = args[1:]
 	}
 	var opt store.Options
+	var startup startupOptions
 	var showVersion, clipboard, current bool
 	var saveImages, stream, toolsFlag, ecoFlag bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	startup.register(flags)
+	systemSet := false
 	flags.StringVar(&opt.ConfigPath, "config", "", "TOML config file")
 	flags.StringVar(&opt.Provider, "provider", "", "bedrock, openai, or npu")
 	flags.StringVar(&opt.Endpoint, "endpoint", "", "full Chat Completions URL")
@@ -70,6 +74,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.IntVar(&opt.MaxInput, "max-input-tokens", 0, "legacy option (accepted for compatibility)")
 	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "legacy option (accepted for compatibility)")
 	flags.BoolVar(&opt.NoHistory, "no-history", false, "do not read or save chat history or preferences")
+	flags.BoolVar(&opt.NoHistory, "no-session", false, "temporary session (alias of --no-history)")
 	flags.BoolVar(&opt.NoSaveImages, "no-save-images", false, "remember not to save new image bytes")
 	flags.BoolVar(&opt.NoTools, "no-tools", false, "disable read-only workspace tools (chat only)")
 	flags.BoolVar(&opt.NoReadOutside, "no-read-outside", false, "restrict read-only tools to the current workspace")
@@ -80,11 +85,13 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
 	flags.BoolVar(&current, "current-model", false, "print the effective model and exit")
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
+	flags.BoolVar(&showVersion, "v", false, "print version and exit (shorthand)")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: hoshi [options] [--prompt TEXT] [--stdin -] | hoshi model [options] | hoshi update")
+		fmt.Fprintln(stderr, "Usage: hoshi [options] [--] [@files...] [messages...] | hoshi model [options] | hoshi update")
 		flags.PrintDefaults()
 	}
-	if err := flags.Parse(args); err != nil {
+	positionals, err := parseStartupFlags(flags, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -92,6 +99,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "system-prompt":
+			systemSet = true
 		case "max-output-tokens":
 			opt.MaxOutputSet = true
 		case "save-images":
@@ -104,18 +113,26 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			opt.Eco = &ecoFlag
 		}
 	})
-	if flags.NArg() != 0 {
-		flags.Usage()
-		return 2
-	}
 	if showVersion {
 		fmt.Fprintln(out, "hoshi", version)
 		return 0
+	}
+	if err := startup.validate(positionals, prompt, stdinFlag, current || manageModels || clipboard); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
 	cfg, err := store.Load(opt)
 	if err != nil {
 		fmt.Fprintln(stderr, clean(err.Error()))
 		return 1
+	}
+	if startup.sessionDir != "" {
+		startup.sessionDir, err = startupHistoryDir(startup.sessionDir)
+		if err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 2
+		}
+		cfg.ConversationDir = startup.sessionDir
 	}
 	if clipboard {
 		img, e := images.Paste(context.Background(), cfg.MaxEdge, cfg.MaxBytes)
@@ -127,6 +144,17 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		return 0
 	}
 	h := store.Store{Root: cfg.ConversationDir, Enabled: cfg.History, SaveImages: cfg.SaveImages}
+	if startup.export != "" {
+		if err := startupExport(h, startup.export, positionals, out); err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+		return 0
+	}
+	if startup.selectsSession() && !h.Enabled {
+		fmt.Fprintln(stderr, "session selection requires history to be enabled")
+		return 2
+	}
 	p := store.Store{Root: cfg.StateDir, Enabled: cfg.History}
 	lang := cfg.Language
 	if opt.Language == "" {
@@ -140,17 +168,22 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			model = last
 		}
 	}
-	interactive := in != nil && term.IsTerminal(int(in.Fd())) && prompt == "" && stdinFlag == ""
-	if !current && !interactive && stdinFlag == "" && in != nil && !term.IsTerminal(int(in.Fd())) {
+	hasTerminal := in != nil && term.IsTerminal(int(in.Fd()))
+	interactive := hasTerminal && !startup.print && prompt == "" && stdinFlag == ""
+	if startup.resume && !interactive {
+		fmt.Fprintln(stderr, "--resume requires an interactive terminal")
+		return 2
+	}
+	if !current && !manageModels && !startup.list && !interactive && stdinFlag == "" && in != nil && !hasTerminal && len(positionals) == 0 {
 		// A pipe is a convenient one-shot input source.
 		stdinFlag = "-"
 	}
-	if !current && !interactive && prompt == "" && stdinFlag == "" {
-		fmt.Fprintln(stderr, "hoshi requires an interactive terminal or --prompt/--stdin")
+	if !current && !manageModels && !startup.list && !interactive && prompt == "" && stdinFlag == "" && len(positionals) == 0 && !startup.print {
+		fmt.Fprintln(stderr, "hoshi requires an interactive terminal or a message")
 		return 1
 	}
 	editor := terminal.New(in, out)
-	firstSetup := !current && model == "" && !cfg.ProviderConfigured &&
+	firstSetup := !current && !startup.list && !startup.selectsSession() && model == "" && !cfg.ProviderConfigured &&
 		cfg.Region == "" && cfg.Profile == "" && len(cfg.Models) == 0
 	if firstSetup && interactive {
 		ui := app{lang: lang}
@@ -178,6 +211,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 				fmt.Fprintln(stderr, clean(err.Error()))
 				return 1
 			}
+			if startup.sessionDir != "" {
+				cfg.ConversationDir = startup.sessionDir
+			}
 			h = store.Store{Root: cfg.ConversationDir, Enabled: cfg.History, SaveImages: cfg.SaveImages}
 			model = cfg.Model
 			if last := h.LastModel(); last != "" {
@@ -203,15 +239,35 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return 0
 	}
-	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor}
+	a := &app{cfg: cfg, history: h, prefs: p, lang: lang, backend: backend, out: out, editor: editor, interactive: interactive}
 	defer func() {
-		if a.query1 != nil {
-			a.query1.close()
+		if a.downloads != nil {
+			a.downloads.Close()
 		}
 	}()
 	a.session = h.New(a.tr("未命名", "Untitled", "無題"), model)
-	if !interactive && !current && model == "" {
-		fmt.Fprintln(stderr, "select a model with --model or configure one before using --prompt/--stdin")
+	if startup.list {
+		if err := a.listStartupModels(strings.Join(positionals, " ")); err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+		return 0
+	}
+	if startup.print {
+		a.printErrors = stderr
+	}
+	initialID := a.session.ID
+	selected, err := startup.selectSession(a, model, opt.Model != "")
+	if err != nil {
+		fmt.Fprintln(stderr, clean(err.Error()))
+		return 1
+	}
+	if !selected {
+		return 0
+	}
+	model = a.session.Model
+	if !interactive && model == "" {
+		fmt.Fprintln(stderr, "select a model with --model or configure one before sending a message")
 		return 1
 	}
 	if interactive && (manageModels || model == "" || firstSetup && cfg.Provider == "openai") {
@@ -228,12 +284,49 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			return 0
 		}
 	}
-	a.rememberStartup(opt)
 	if manageModels {
+		a.rememberStartup(opt)
 		a.showModel()
 		return 0
 	}
-	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
+	if systemSet {
+		a.cfg.System = startup.system
+	}
+	for _, extra := range startup.appendSystem {
+		text, err := startupSystemText(extra)
+		if err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 2
+		}
+		a.cfg.System = appendSystemInstruction(a.cfg.System, text)
+	}
+	inputs, err := startupInput(a, in, prompt, stdinFlag, positionals)
+	if err != nil {
+		fmt.Fprintln(stderr, clean(err.Error()))
+		return 2
+	}
+	if !interactive && len(inputs) == 0 {
+		fmt.Fprintln(stderr, "empty message")
+		return 2
+	}
+	if startup.name != "" {
+		a.session.Name = startup.name
+	}
+	if startup.fork != "" {
+		copy, err := a.history.Fork(a.session, a.session.Name, a.session.Model)
+		if err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+		a.session = copy
+	} else if startup.name != "" || startup.sessionID != "" {
+		if err := a.history.State(&a.session); err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+	}
+	a.rememberStartup(opt)
+	if f, ok := out.(*os.File); !startup.print && ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
 		a.replySize = func() (int, int) {
 			width, height, _ := term.GetSize(int(f.Fd()))
@@ -245,9 +338,15 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		width, _ := a.replySize()
 		a.markdown = newReplyRenderer(width)
 	}
+	a.editor.IsTransientCommand = transientUICommand
+	a.editor.Transcript = a.browseTranscript
+	a.editor.TranscriptHelp = func() string {
+		return a.tr("会话浏览  ·  方向键移动  ·  j/k 翻页  ·  Esc 返回", "Conversation  ·  Arrows move  ·  j/k page  ·  Esc back", "会話閲覧  ·  矢印で移動  ·  j/k でページ移動  ·  Esc 戻る")
+	}
 	a.editor.ReadFile = a.readFile
 	a.editor.Suggest = a.commandSuggestions
 	a.editor.OnHotkey = a.handleHotkey
+	a.editor.OnIdle = a.pollBackground
 	a.editor.Color = a.color
 	a.editor.ImageLabel = func(img chat.Image) string {
 		name := img.Name
@@ -265,24 +364,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		return fmt.Sprintf(a.tr("[粘贴 #%d · %d 字符]", "[Pasted #%d · %d chars]", "[貼り付け #%d · %d 文字]"), number, chars)
 	}
-	if !interactive {
-		message, readErr := readOneShot(in, prompt, stdinFlag)
-		if readErr != nil {
-			fmt.Fprintln(stderr, clean(readErr.Error()))
-			return 2
-		}
-		if strings.TrimSpace(message) == "" {
-			fmt.Fprintln(stderr, "empty message")
-			return 2
-		}
-		a.literalInput = true
-		a.dispatch([]terminal.Part{{Text: message}})
-		if a.requestFailed {
-			return 1
-		}
-		return 0
-	}
-	if a.replySize != nil {
+	if interactive && a.replySize != nil {
 		base := a.replySize
 		a.replySize = func() (int, int) {
 			width, height := base()
@@ -296,9 +378,25 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.editor.PaintBottom()
 		a.showWelcome()
 	}
-	if interactive {
-		a.editor.VimMode = cfg.VimMode
+	if interactive && a.session.ID != initialID && len(a.session.Turns) > 0 {
+		a.showRestoredSession()
 	}
+	a.literalInput = true
+	for _, parts := range inputs {
+		a.dispatch(parts)
+		if a.requestFailed {
+			if !interactive {
+				return 1
+			}
+			break
+		}
+	}
+	a.literalInput = false
+	if !interactive {
+		return 0
+	}
+	a.editor.VimMode = cfg.VimMode
+	a.editor.PaintBottom()
 	var lastEmptyCtrlC time.Time
 	for {
 		parts, e := a.editor.Read(a.draft, a.paste, func(e error) { a.problem(e) })
@@ -338,6 +436,7 @@ type app struct {
 	lang           string
 	backend        chat.Backend
 	out            io.Writer
+	printErrors    io.Writer
 	editor         *terminal.Editor
 	draft          []terminal.Part
 	markdown       *replyMarkdown
@@ -349,7 +448,8 @@ type app struct {
 	branchAt       time.Time
 	indexMu        sync.Mutex
 	index          *codeIndex
-	query1         *query1Client
+	interactive    bool
+	downloads      *backgroundManager
 }
 
 func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {
@@ -417,13 +517,17 @@ func clean(s string) string {
 
 // line prints application text, not the user's message or the model's reply.
 func (a *app) line(s string) {
+	fmt.Fprintln(a.out, a.statusText(s))
+}
+
+func (a *app) statusText(s string) string {
 	s = clean(s)
 	if a.color {
-		fmt.Fprintf(a.out, "\x1b[90m%s\x1b[39m\n", s)
-		return
+		return "\x1b[90m" + s + "\x1b[39m"
 	}
-	fmt.Fprintln(a.out, s)
+	return s
 }
+
 func (a *app) accent(text string) {
 	if a.color {
 		fmt.Fprintf(a.out, "\x1b[1;35m%s\x1b[0m\n", text)
@@ -433,8 +537,14 @@ func (a *app) accent(text string) {
 }
 
 func (a *app) problem(e error) {
-	if e != nil {
-		a.line(a.tr("错误：", "Error: ", "エラー：") + e.Error())
+	if e == nil {
+		return
+	}
+	message := a.tr("错误：", "Error: ", "エラー：") + e.Error()
+	if a.printErrors != nil {
+		fmt.Fprintln(a.printErrors, clean(message))
+	} else {
+		a.line(message)
 	}
 }
 func (a *app) effectiveModel() string {
@@ -463,6 +573,10 @@ func (a *app) showThinking() {
 }
 func (a *app) toolsEnabled() bool {
 	return a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
+}
+
+func (a *app) xerjEnabled() bool {
+	return a.cfg.Index.Enabled && !a.cfg.Eco && a.cfg.Style != store.StyleChatOnly
 }
 
 func (a *app) showEco() {
@@ -525,18 +639,27 @@ func (a *app) runUpdate() {
 		a.line(a.tr("已取消更新。", "Update cancelled.", "更新をキャンセルしました。"))
 		return
 	}
-	ctx, cancel = context.WithTimeout(interrupt, 10*time.Minute)
-	err = a.installUpdate(ctx)
-	cancel()
-	if err != nil {
-		a.problem(err)
-		return
-	}
-	if runtime.GOOS == "windows" {
-		a.line(a.tr("更新已准备完成，退出 hoshi 后自动安装。", "Update prepared; it installs after hoshi exits.", "更新の準備ができました。hoshi の終了後にインストールされます。"))
-	} else {
-		a.line(a.tr("更新完成。退出并重新启动 hoshi 后生效。", "Update installed. Restart hoshi to use it.", "更新が完了しました。hoshi を再起動すると反映されます。"))
-	}
+	a.startBackground("hoshi-update", a.tr("下载 Hoshi 更新", "Download Hoshi update", "Hoshi の更新をダウンロード"), func(ctx context.Context, report func(string, int64, int64)) (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		var result bytes.Buffer
+		err := update.Run(ctx, version, &result, func(stage update.Stage, done, total int64) {
+			label := a.tr("正在下载并验证更新", "Downloading and verifying update", "更新をダウンロード・検証中")
+			if stage == update.Installing {
+				label = a.tr("正在安装更新", "Installing update", "更新をインストール中")
+			}
+			report(label, done, total)
+		})
+		return runtime.GOOS, err
+	}, func(result any, err error) string {
+		if err != nil {
+			return a.tr("更新失败：", "Update failed: ", "更新に失敗しました：") + err.Error()
+		}
+		if result == "windows" {
+			return a.tr("更新已准备完成，退出 Hoshi 后自动安装。", "Update prepared; it installs after Hoshi exits.", "更新の準備ができました。Hoshi の終了後にインストールされます。")
+		}
+		return a.tr("更新已安装。退出并重新启动 Hoshi 后生效。", "Update installed. Restart Hoshi to use it.", "更新をインストールしました。Hoshi を再起動すると反映されます。")
+	})
 }
 
 func (a *app) showWelcome() {
@@ -631,10 +754,18 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	msg := text.String()
 	if !a.literalInput && !hasPaste && isSlashCommand(msg) {
 		a.draft = pending
-		if a.editor != nil {
+		transient := false
+		for _, part := range parts {
+			transient = transient || part.Transient
+		}
+		if a.editor != nil && !transient {
 			a.editor.RememberCommand(msg)
 		}
-		return a.command(msg)
+		keepRunning := a.command(msg)
+		if transient && keepRunning && a.editor != nil {
+			a.editor.PaintBottom()
+		}
+		return keepRunning
 	}
 	if strings.TrimSpace(msg) == "" && len(imgs) == 0 {
 		a.draft = nil
@@ -703,6 +834,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		req.ToolRichHandler = a.workspaceRichToolHandler
 	}
 	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style, a.cfg.Eco))
+	indexCtx, indexCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	a.prependWorkspaceIndex(indexCtx, &req, msg)
+	indexCancel()
 	if a.editor != nil && msg != "" {
 		if msg == beforeInlineImages {
 			a.editor.RememberPrompt(recallPrompt(msg), parts)
@@ -712,7 +846,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
-	} else {
+	} else if a.printErrors == nil {
 		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · Ctrl+C 中断", "Estimated input: %d tokens · Ctrl+C to cancel", "入力推定 %d トークン · Ctrl+C で中断"), chat.EstimateInput(req)))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -738,14 +872,31 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			preview.reset()
 			streamed = false
 			if a.markdown != nil {
-				stopSpinner = preview.showSpinner(formatToolCallSummary(call) + "…")
+				label := formatToolCallSummary(call) + "…"
+				xerj := false
+				switch call.Name {
+				case semanticSearchTool.Name:
+					xerj = true
+					if a.needsWorkspaceIndex() {
+						label = a.tr("XERJ · 正在创建项目索引…", "XERJ · creating the project index…", "XERJ · プロジェクト索引を作成中…")
+					} else {
+						label = a.tr("XERJ · 正在检索项目…", "XERJ · searching the project…", "XERJ · プロジェクトを検索中…")
+					}
+				}
+				if xerj {
+					stopSpinner = preview.showXerjSpinner(label)
+				} else {
+					stopSpinner = preview.showSpinner(label)
+				}
 			}
 		}
 		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
 			turnToolCalls++
 			stopSpinner()
 			preview.reset()
-			fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
+			if a.printErrors == nil {
+				fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
+			}
 			if a.markdown != nil {
 				stopSpinner = preview.showSpinner(a.tr("继续分析中…", "Continuing…", "分析を続けています…"))
 			}
@@ -804,10 +955,10 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.requestFailed = true
 	}
 	a.problem(result.Err)
-	if result.Err == nil && result.StopReason == "max_tokens" {
+	if a.printErrors == nil && result.Err == nil && result.StopReason == "max_tokens" {
 		a.line(a.tr("模型服务报告输出被截断，请继续提问以接续回答。", "The model service truncated the response. Ask to continue.", "モデルサービスが回答を打ち切りました。続きを依頼してください。"))
 	}
-	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), ToolRounds: storeToolRounds(result.ToolTurns)}
 	if price, ok := a.modelPrice(t.Model); ok {
 		if cost, ok := chat.EstimateCost(price, t.Usage); ok {
 			t.EstimatedCost, t.CostSource = &cost, price.Source
@@ -838,6 +989,9 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.draft = nil
 	} else {
 		a.draft = parts
+	}
+	if a.printErrors != nil {
+		return true
 	}
 	elapsed := time.Since(started)
 	if a.replySize == nil {
@@ -875,6 +1029,35 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		fmt.Fprintln(a.out)
 	}
 	return true
+}
+
+const maxSavedToolText = 64 << 10
+
+func storeToolRounds(turns []chat.ToolTurn) []store.ToolRound {
+	if len(turns) == 0 {
+		return nil
+	}
+	out := make([]store.ToolRound, 0, len(turns))
+	for _, turn := range turns {
+		round := store.ToolRound{Text: limitSavedToolText(turn.Text), Calls: make([]store.ToolCallTrace, 0, len(turn.Calls))}
+		for _, call := range turn.Calls {
+			round.Calls = append(round.Calls, store.ToolCallTrace{ID: call.ID, Name: call.Name, Arguments: limitSavedToolText(call.Arguments), Result: limitSavedToolText(turn.Results[call.ID])})
+		}
+		out = append(out, round)
+	}
+	return out
+}
+
+func limitSavedToolText(text string) string {
+	if len(text) <= maxSavedToolText {
+		return text
+	}
+	const suffix = " [tool trace truncated]"
+	limit := maxSavedToolText - len(suffix)
+	for limit > 0 && !utf8.ValidString(text[:limit]) {
+		limit--
+	}
+	return text[:limit] + suffix
 }
 
 func (a *app) tokens(usage *chat.Usage, model string, elapsed time.Duration) {
@@ -1272,7 +1455,11 @@ func (a *app) command(msg string) bool {
 	case "/eco":
 		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
 			enabled := args[0] == "on"
+			wasEnabled := a.cfg.Eco
 			a.cfg.Eco = enabled
+			if enabled && !wasEnabled {
+				a.disableXerjForEco()
+			}
 			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 				value := enabled
 				p.Eco = &value
@@ -1332,15 +1519,19 @@ func (a *app) command(msg string) bool {
 		default:
 			bad()
 		}
-	case "/query1":
-		a.query1Command(args)
+	case "/xerj":
+		if len(args) != 0 || a.editor == nil || !a.interactive {
+			bad()
+			break
+		}
+		a.xerjSettings()
 	case "/vim":
 		if len(args) == 0 {
 			state := "off"
 			if a.cfg.VimMode {
 				state = "on"
 			}
-			a.line(a.tr("Vim 输入模式：", "Vim prompt mode: ", "Vim 入力モード：") + state)
+			a.line(a.tr("Vim 会话浏览：", "Vim conversation browsing: ", "Vim 会話閲覧：") + state)
 			break
 		}
 		if len(args) != 1 || args[0] != "on" && args[0] != "off" {
@@ -1357,7 +1548,7 @@ func (a *app) command(msg string) bool {
 			p.VimMode = &value
 			return nil
 		}))
-		a.line(a.tr("Vim 输入模式：", "Vim prompt mode: ", "Vim 入力モード：") + a.onOff(enabled))
+		a.line(a.tr("Vim 会话浏览：", "Vim conversation browsing: ", "Vim 会話閲覧：") + a.onOff(enabled))
 	case "/update":
 		if len(args) != 0 {
 			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))

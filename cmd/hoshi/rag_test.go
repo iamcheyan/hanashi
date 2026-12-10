@@ -25,7 +25,7 @@ func testEmbeddingVector(text string) []float64 {
 	}
 }
 
-func TestSemanticIndexSearchIncrementalAndAvailableInEco(t *testing.T) {
+func TestSemanticIndexSearchIncrementalAndDisabledInEco(t *testing.T) {
 	chdirTempWorkspace(t)
 	if err := os.WriteFile("alpha.go", []byte("package demo\n\nfunc AlphaThing() {}\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -95,9 +95,13 @@ func TestSemanticIndexSearchIncrementalAndAvailableInEco(t *testing.T) {
 		t.Fatal("/eco on did not enable token-saver mode")
 	}
 	a.dispatch([]terminal.Part{{Text: "hello in eco"}})
-	if len(backend.requests) != 2 || !requestHasTool(backend.requests[1], "semantic_search") {
-		t.Fatalf("eco mode should expose semantic_search: %+v", backend.requests[1])
+	if len(backend.requests) != 2 || requestHasTool(backend.requests[1], "semantic_search") {
+		t.Fatalf("eco mode must not expose semantic_search: %+v", backend.requests[1])
 	}
+	if _, err := a.runSemanticSearch(context.Background(), `{"query":"alpha"}`); err == nil || !strings.Contains(err.Error(), "Eco") {
+		t.Fatalf("semantic search should be unavailable in Eco: %v", err)
+	}
+	a.command("/eco off")
 	result, err := a.runSemanticSearch(context.Background(), `{"query":"alpha"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +129,51 @@ func TestSemanticIndexSearchIncrementalAndAvailableInEco(t *testing.T) {
 	}
 	if third := inputCount(&mu, &inputs); third <= firstInputs+1 {
 		t.Fatalf("changed file was not re-embedded: %d -> %d", firstInputs+1, third)
+	}
+}
+
+func TestHostSearchesExistingIndex(t *testing.T) {
+	chdirTempWorkspace(t)
+	if err := os.WriteFile("alpha.go", []byte("package demo\n\nfunc AlphaThing() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		type item struct {
+			Index     int       `json:"index"`
+			Embedding []float64 `json:"embedding"`
+		}
+		data := make([]item, len(payload.Input))
+		for i, text := range payload.Input {
+			data[i] = item{Index: i, Embedding: testEmbeddingVector(text)}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer server.Close()
+	var out bytes.Buffer
+	backend := &toolCapableTestBackend{}
+	a := &app{
+		cfg: store.Settings{
+			Provider: "openai", Tools: true, Style: "normal", StateDir: t.TempDir(),
+			Index: store.IndexSettings{Enabled: true, Endpoint: server.URL, Model: "test-embed", TopK: 3, MaxChars: 6000, MaxFiles: 100, MaxFileBytes: 1 << 20},
+		},
+		session: store.Session{ID: "0123456789abcdef0123456789abcdef", Model: "test"},
+		backend: backend, out: &out, lang: "en",
+	}
+	a.dispatch([]terminal.Part{{Text: "请先用 XERJ 搜索 alpha 是怎样组装的"}})
+	if len(backend.requests) != 1 || !strings.Contains(backend.requests[0].System, "<workspace_index>") || !strings.Contains(backend.requests[0].System, "alpha.go") {
+		t.Fatalf("host did not search the existing index: %+v", backend.requests)
+	}
+	if !strings.Contains(out.String(), "XERJ") {
+		t.Fatalf("user did not see an XERJ line:\n%s", out.String())
+	}
+	backend.requests = nil
+	a.dispatch([]terminal.Part{{Text: "hello"}})
+	if len(backend.requests) != 1 || strings.Contains(backend.requests[0].System, "<workspace_index>\n") {
+		t.Fatalf("greeting should not search the index: %+v", backend.requests)
 	}
 }
 

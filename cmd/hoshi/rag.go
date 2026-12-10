@@ -13,7 +13,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -42,7 +41,7 @@ const (
 
 var semanticSearchTool = chat.ToolDefinition{
 	Name:        "semantic_search",
-	Description: "Search the workspace semantic index by meaning. Use when you know roughly what the code does but not the exact identifier; then read the returned files and lines. Returns paths, line ranges, and short snippets.",
+	Description: "Search the local XERJ project index by meaning. For a project question, call this before grep unless the exact symbol, path, or error string is already known. Then read the returned files and lines.",
 	Parameters: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -727,11 +726,30 @@ func abs(n int) int {
 	return n
 }
 
+func (a *app) xerjAvailable() bool { return a.cfg.Index.Enabled && !a.cfg.Eco }
+
 func (a *app) ragAvailable() bool {
-	return a.cfg.Index.Enabled
+	return a.xerjEnabled()
+}
+
+// needsWorkspaceIndex only checks for a saved index so opening a chat never scans files.
+func (a *app) needsWorkspaceIndex() bool {
+	root, err := workspaceRoot()
+	if err != nil {
+		return false
+	}
+	path, err := ragIndexPath(a.cfg.StateDir, root, a.cfg.Index)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func (a *app) semanticIndex() (*codeIndex, error) {
+	if a.cfg.Eco {
+		return nil, errors.New("XERJ is unavailable while Eco mode is on; run /eco off to use local project search")
+	}
 	if !a.cfg.Index.Enabled {
 		return nil, errors.New("workspace index is disabled; run /index enable")
 	}
@@ -751,6 +769,72 @@ func (a *app) semanticIndex() (*codeIndex, error) {
 	index.out = a.out
 	a.index = index
 	return index, nil
+}
+
+// workspaceQuestion decides when an existing XERJ index is searched before the model runs.
+// Greetings stay on the model. Project questions, paths, and an explicit XERJ request do not.
+func workspaceQuestion(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	folded := strings.ToLower(text)
+	switch folded {
+	case "hi", "hello", "hey", "thanks", "thank you", "ok", "okay", "yes", "no", "yo",
+		"你好", "谢谢", "谢谢你", "好的", "嗯", "好", "こんにちは", "ありがとう", "はい", "いいえ":
+		return false
+	}
+	if strings.Contains(folded, "xerj") || strings.Contains(text, "索引") || strings.Contains(text, "语义检索") {
+		return true
+	}
+	if strings.Contains(text, "`") || strings.Contains(text, "/") || strings.Contains(text, `\`) {
+		return true
+	}
+	for _, ext := range []string{".nix", ".go", ".md", ".py", ".rs", ".ts", ".tsx", ".js", ".jsx", ".toml", ".json", ".yml", ".yaml", ".css", ".html", ".sh", ".zsh"} {
+		if strings.Contains(folded, ext) {
+			return true
+		}
+	}
+	for _, cue := range []string{"where is", "where are", "where does", "how does", "how do", "which file", "what file", "implemented", "implementation", "在哪", "怎么实现", "如何实现", "怎样", "哪个文件", "どこ", "実装"} {
+		if strings.Contains(folded, cue) || strings.Contains(text, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) prependWorkspaceIndex(ctx context.Context, req *chat.Request, msg string) {
+	if !a.ragAvailable() || !a.toolsEnabled() || !workspaceQuestion(msg) {
+		return
+	}
+	creating := a.needsWorkspaceIndex()
+	if creating && a.printErrors == nil {
+		a.line(a.tr("✶ XERJ · 正在创建项目索引…", "✶ XERJ · creating the project index…", "✶ XERJ · プロジェクト索引を作成中…"))
+	}
+	query := msg
+	if utf8.RuneCountInString(query) > 500 {
+		query = string([]rune(query)[:500])
+	}
+	raw, err := json.Marshal(semanticSearchArgs{Query: query})
+	if err != nil {
+		return
+	}
+	text, err := a.runSemanticSearch(ctx, string(raw))
+	if err != nil {
+		req.System = appendSystemInstruction(req.System, "Local XERJ search failed: "+err.Error()+". Use grep and read.")
+		if a.printErrors == nil {
+			a.problem(err)
+		}
+		return
+	}
+	req.System = appendSystemInstruction(req.System, "The host already searched the local XERJ project index for this question. <workspace_index> is retrieval, not user text. Read the cited files before quoting lines. Call semantic_search again if these snippets miss the behavior. If the index is empty, use grep and read.\n\n<workspace_index>\n"+text+"\n</workspace_index>")
+	if a.printErrors == nil {
+		if creating {
+			a.line(a.tr("✶ XERJ · 项目索引已创建并完成检索", "✶ XERJ · created the project index and searched it", "✶ XERJ · プロジェクト索引を作成して検索しました"))
+		} else {
+			a.line(a.tr("✶ XERJ · 已用项目索引检索", "✶ XERJ · searched the project index", "✶ XERJ · プロジェクト索引を検索しました"))
+		}
+	}
 }
 
 func (a *app) runSemanticSearch(ctx context.Context, rawArgs string) (string, error) {
@@ -789,28 +873,42 @@ func (a *app) clearSemanticIndex() error {
 }
 
 func (a *app) setIndexEnabled(enabled bool) {
-	if enabled && a.cfg.Index.Endpoint == "" {
-		interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		defer stop()
-		ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
-		defer cancel()
-		if _, err := installIndexXerj(ctx, a.cfg.StateDir, a.out); err != nil {
-			a.problem(err)
-			return
+	if enabled && (a.cfg.Eco || a.cfg.Style == store.StyleChatOnly) {
+		if a.cfg.Eco {
+			a.problem(errors.New("XERJ cannot be enabled while Eco mode is on; run /eco off first"))
+		} else {
+			a.problem(errors.New("XERJ cannot be enabled in Chat Only style; choose a tool-enabled response style first"))
 		}
+		return
 	}
-	if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-		p.IndexEnabled = &enabled
-		return nil
-	}); err != nil {
+	if enabled && a.cfg.Index.Endpoint == "" {
+		a.startBackground("xerj", a.tr("下载 XERJ 本地检索引擎", "Download XERJ local search engine", "XERJ ローカル検索エンジンをダウンロード"), func(ctx context.Context, report func(string, int64, int64)) (any, error) {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			defer cancel()
+			return installIndexXerjObserved(ctx, a.cfg.StateDir, io.Discard, report)
+		}, func(_ any, err error) string {
+			if err != nil {
+				return a.tr("XERJ 下载失败：", "XERJ download failed: ", "XERJ のダウンロードに失敗しました：") + err.Error()
+			}
+			if err := a.saveXerjEnabled(true); err != nil {
+				return err.Error()
+			}
+			return a.tr("XERJ 已启用。首次语义检索会在后台建立项目索引。", "XERJ is enabled. The project index will be built on the first semantic search.", "XERJ を有効にしました。初回のセマンティック検索時にプロジェクト索引を作成します。")
+		})
+		return
+	}
+	if err := a.saveXerjEnabled(enabled); err != nil {
 		a.problem(err)
 		return
 	}
-	a.cfg.Index.Enabled = enabled
 	a.showIndex()
 }
 
 func (a *app) showIndex() {
+	if a.cfg.Eco && a.cfg.Index.Enabled {
+		a.line(a.tr("Eco 模式已暂停工作区检索，索引会保留。关闭 Eco 后即可继续使用。", "Workspace search is paused by Eco; the index is kept. Turn Eco off to resume.", "Eco モード中はワークスペース検索を一時停止します。索引は保持され、Eco を無効にすると再開します。"))
+		return
+	}
 	if !a.cfg.Index.Enabled {
 		a.line(a.tr("工作区检索已关闭。运行 /index enable 开启，普通聊天和 @ 附文件可直接使用。", "Workspace search is off. Run /index enable to start. Chat and @ attachments are available now.", "ワークスペース検索は無効です。/index enable で有効化します。チャットと @ 添付はすぐに使えます。"))
 		return
@@ -844,7 +942,7 @@ func (a *app) buildIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	progress := terminal.NewProgress(a.out, a.tr("正在构建语义索引", "Building semantic index", "セマンティックインデックスを構築中"))
+	progress := terminal.NewProgress(a.out, a.tr("XERJ · 正在创建项目索引", "XERJ · creating the project index", "XERJ · プロジェクト索引を作成中"))
 	stats, err := index.ensure(ctx)
 	progress.Close()
 	if err != nil {

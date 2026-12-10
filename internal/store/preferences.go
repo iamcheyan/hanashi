@@ -19,24 +19,24 @@ const maxPreferencesBytes = 16 * 1024
 // RuntimePreferences contains validated runtime settings safe to persist in
 // the shared state directory. Model and UI language are stored elsewhere.
 type RuntimePreferences struct {
-	Provider        string `json:"provider,omitempty"`
-	Endpoint        string `json:"endpoint,omitempty"`
-	Region          string `json:"region,omitempty"`
-	Profile         string `json:"profile,omitempty"`
-	Thinking        string `json:"thinking,omitempty"`
-	ResponseTimeout string `json:"response_timeout,omitempty"`
-	MaxInput        int    `json:"max_input,omitempty"`
-	MaxOutput       *int   `json:"max_output,omitempty"`
-	SaveImages      *bool  `json:"save_images,omitempty"`
-	Stream          *bool  `json:"stream,omitempty"`
-	Tools           *bool  `json:"tools,omitempty"`
-	Eco             *bool  `json:"eco,omitempty"`
-	IndexEnabled    *bool  `json:"index_enabled,omitempty"`
-	Query1Enabled   *bool  `json:"query1_enabled,omitempty"`
-	VimMode         *bool  `json:"vim_mode,omitempty"`
-	Style           string `json:"style,omitempty"`
-	MaxEdge         int    `json:"max_edge,omitempty"`
-	MaxBytes        int    `json:"max_bytes,omitempty"`
+	Provider            string `json:"provider,omitempty"`
+	Endpoint            string `json:"endpoint,omitempty"`
+	Region              string `json:"region,omitempty"`
+	Profile             string `json:"profile,omitempty"`
+	Thinking            string `json:"thinking,omitempty"`
+	ResponseTimeout     string `json:"response_timeout,omitempty"`
+	MaxInput            int    `json:"max_input,omitempty"`
+	MaxOutput           *int   `json:"max_output,omitempty"`
+	SaveImages          *bool  `json:"save_images,omitempty"`
+	Stream              *bool  `json:"stream,omitempty"`
+	Tools               *bool  `json:"tools,omitempty"`
+	Eco                 *bool  `json:"eco,omitempty"`
+	IndexEnabled        *bool  `json:"index_enabled,omitempty"`
+	LegacyQuery1Enabled *bool  `json:"query1_enabled,omitempty"`
+	VimMode             *bool  `json:"vim_mode,omitempty"`
+	Style               string `json:"style,omitempty"`
+	MaxEdge             int    `json:"max_edge,omitempty"`
+	MaxBytes            int    `json:"max_bytes,omitempty"`
 }
 
 var profileRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -95,6 +95,7 @@ func (s Store) UpdateRuntimePreferences(update func(*RuntimePreferences) error) 
 	if err := update(&prefs); err != nil {
 		return errors.New("invalid runtime preferences update")
 	}
+	prefs.LegacyQuery1Enabled = nil
 	if err := validatePreferences(prefs); err != nil {
 		return errors.New("invalid runtime preferences")
 	}

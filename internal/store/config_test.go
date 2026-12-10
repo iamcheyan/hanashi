@@ -18,8 +18,6 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 	prefs := Store{Root: initial.StateDir, Enabled: true}
 	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
 		p.Provider = "openai"
-		query1 := true
-		p.Query1Enabled = &query1
 		p.Thinking = "off"
 		p.ResponseTimeout = "10m"
 		limit := 2048
@@ -29,7 +27,7 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := Load(Options{})
-	if err != nil || saved.Provider != "openai" || !saved.Query1Enabled || saved.Thinking != "off" || saved.ResponseTimeout != 10*time.Minute || saved.MaxOutput != 2048 {
+	if err != nil || saved.Provider != "openai" || saved.Thinking != "off" || saved.ResponseTimeout != 10*time.Minute || saved.MaxOutput != 2048 {
 		t.Fatalf("saved state: %+v, %v", saved, err)
 	}
 	explicit, err := Load(Options{Thinking: "on", MaxOutput: 512})
@@ -67,27 +65,31 @@ func TestOpenAIResponseTimeoutConfigAndOverride(t *testing.T) {
 	}
 }
 
-func TestQuery1EnableConfigAndRuntimePreference(t *testing.T) {
+func TestLegacyQuery1SettingsAreIgnoredAndRemovedOnPreferenceUpdate(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	initial, err := Load(Options{})
-	if err != nil || initial.Query1Enabled {
-		t.Fatalf("Query-1 should default off: %+v %v", initial, err)
-	}
-	prefs := Store{Root: initial.StateDir, Enabled: true}
-	enabled := true
-	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.Query1Enabled = &enabled; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := Load(Options{})
-	if err != nil || !saved.Query1Enabled {
-		t.Fatalf("saved Query-1 enablement lost: %+v %v", saved, err)
-	}
 	path := filepath.Join(t.TempDir(), "config.toml")
 	writeTestFile(t, path, "[query1]\nenabled = true\n")
 	configured, err := Load(Options{ConfigPath: path})
-	if err != nil || !configured.Query1Enabled {
-		t.Fatalf("TOML Query-1 enablement lost: %+v %v", configured, err)
+	if err != nil || configured.Index.Enabled {
+		t.Fatalf("legacy Query-1 configuration should be ignored: %+v %v", configured, err)
+	}
+	prefs := Store{Root: configured.StateDir, Enabled: true}
+	if err := os.MkdirAll(configured.StateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configured.StateDir, "runtime-preferences.json"), []byte("{\"query1_enabled\":true}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prefs.RuntimePreferences(); err != nil {
+		t.Fatalf("legacy runtime preference rejected: %v", err)
+	}
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.Eco = new(bool); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(configured.StateDir, "runtime-preferences.json"))
+	if err != nil || strings.Contains(string(data), "query1_enabled") {
+		t.Fatalf("legacy setting was not removed: %s, %v", data, err)
 	}
 }
 

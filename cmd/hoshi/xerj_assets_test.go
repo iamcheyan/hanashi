@@ -5,8 +5,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,8 +12,8 @@ import (
 	"testing"
 )
 
-func TestQuery1AssetSelection(t *testing.T) {
-	asset, format, err := query1Asset()
+func TestXerjAssetSelection(t *testing.T) {
+	asset, format, err := xerjAsset()
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		if err == nil {
 			t.Fatal("unsupported architecture accepted")
@@ -31,12 +29,12 @@ func TestQuery1AssetSelection(t *testing.T) {
 	if asset == "" {
 		t.Fatal("empty release asset")
 	}
-	if query1BinarySHA256(asset) == "" {
+	if xerjBinarySHA256(asset) == "" {
 		t.Fatalf("missing pinned executable checksum for %q", asset)
 	}
 }
 
-func TestQuery1PinnedOfficialChecksums(t *testing.T) {
+func TestXerjPinnedOfficialChecksums(t *testing.T) {
 	checksums := []string{
 		"xerj-aarch64-apple-darwin.tar.gz", "xerj-x86_64-apple-darwin.tar.gz",
 		"xerj-aarch64-pc-windows-msvc.zip", "xerj-x86_64-pc-windows-msvc.zip",
@@ -44,7 +42,7 @@ func TestQuery1PinnedOfficialChecksums(t *testing.T) {
 	}
 	for _, asset := range checksums {
 		name := "xerj-" + xerjVersion + "-" + strings.TrimPrefix(asset, "xerj-")
-		if len(query1BinarySHA256(name)) != 64 {
+		if len(xerjBinarySHA256(name)) != 64 {
 			t.Errorf("missing checksum for %s", asset)
 		}
 	}
@@ -103,36 +101,5 @@ func TestExtractZipStripsReleaseDirectory(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(destination, "xerj.exe")); err != nil || string(data) != "binary" {
 		t.Fatalf("extracted executable = %q, %v", data, err)
-	}
-}
-
-func TestQuery1FactsImportAndAskUseFactsAPI(t *testing.T) {
-	var imported bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("method = %s", r.Method)
-		}
-		switch r.URL.Path {
-		case "/_facts/team/_bulk":
-			imported = true
-			w.WriteHeader(http.StatusCreated)
-		case "/_facts/team/_ask":
-			if !imported {
-				t.Error("ask ran before import")
-			}
-			_, _ = w.Write([]byte(`{"final_status":"ANSWER","final_answer":"170 cm"}`))
-		default:
-			t.Errorf("unexpected path %s", r.URL.Path)
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	q := &query1Client{base: server.URL, http: server.Client()}
-	if err := q.importFacts(t.Context(), "team", []byte(`{"facts":[]}`)); err != nil {
-		t.Fatal(err)
-	}
-	answer, err := q.ask(t.Context(), "team", "How tall is Ana?")
-	if err != nil || answer["final_answer"] != "170 cm" {
-		t.Fatalf("answer = %#v, %v", answer, err)
 	}
 }

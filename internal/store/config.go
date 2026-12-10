@@ -38,7 +38,6 @@ type Settings struct {
 	Thinking                                                                                       chat.Thinking
 	ResponseTimeout                                                                                time.Duration
 	Index                                                                                          IndexSettings
-	Query1Enabled                                                                                  bool
 	Search                                                                                         SearchSettings
 }
 
@@ -361,7 +360,6 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style")
 	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
 	search := table("search", "enabled", "provider", "endpoint", "api_key_env", "max_results", "timeout")
-	query1 := table("query1", "enabled")
 	s.Thinking = chat.Thinking(r.text(prefer(o.Thinking, fallback(conversation, "thinking", "off")), "chat.thinking", true))
 	if !s.Thinking.Valid() {
 		r.reject("chat.thinking", "expected auto, on, or off")
@@ -534,7 +532,6 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	s.Index.MaxChars = r.integer(fallback(index, "max_chars", int64(6000)), 1000, 40000, "index.max_chars")
 	s.Index.MaxFiles = r.integer(fallback(index, "max_files", int64(2000)), 1, 20000, "index.max_files")
 	s.Index.MaxFileBytes = r.integer(fallback(index, "max_file_bytes", int64(262144)), 1024, 16777216, "index.max_file_bytes")
-	s.Query1Enabled = r.boolean(fallback(query1, "enabled", false), "query1.enabled")
 	s.Search.Provider = strings.ToLower(strings.TrimSpace(r.text(fallback(search, "provider", ""), "search.provider", false)))
 	if s.Search.Provider == "" {
 		if os.Getenv("TAVILY_API_KEY") != "" {

@@ -41,10 +41,6 @@ func (a *app) slashCommands() []slashCommand {
 	if a.cfg.Index.Enabled {
 		indexState = a.tr("开启", "on", "有効")
 	}
-	query1State := a.tr("关闭", "off", "無効")
-	if a.cfg.Query1Enabled {
-		query1State = a.tr("开启", "on", "有効")
-	}
 	vimState := a.tr("关闭", "off", "無効")
 	if a.cfg.VimMode {
 		vimState = a.tr("开启", "on", "有効")
@@ -64,9 +60,9 @@ func (a *app) slashCommands() []slashCommand {
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
 		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
+		{"/xerj", "XERJ · " + a.xerjModeLabel(), nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
-		{"/query1", a.tr("本地 Query-1 facts 问答", "Local Query-1 facts Q&A", "ローカル Query-1 facts 問答") + " [" + query1State + "]", []string{"enable", "disable", "import", "ask", "status"}},
-		{"/vim", a.tr("Vim 输入模式", "Vim prompt mode", "Vim 入力モード") + " [" + vimState + "]", []string{"on", "off"}},
+		{"/vim", a.tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧") + " [" + vimState + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
@@ -120,8 +116,8 @@ func (a *app) showHotkeys() {
 	a.info(tr("命令与附件", "Commands and attachments", "コマンドと添付"),
 		infoRow{"Tab", tr("补全命令", "Complete a command", "コマンドを補完")},
 		infoRow{"Ctrl+T", tr("切换推理模式", "Cycle thinking mode", "思考モードを切り替える")},
-		infoRow{"Esc", tr("Vim 模式下切换普通模式/插入模式", "Toggle Vim normal/insert mode when enabled", "Vim モード時にノーマル/挿入を切り替え")},
-		infoRow{"Vim 普通模式", tr("h/j/k/l 移动，w/b 按词移动，0/$ 行首行尾，x 删除，i/a/I/A 插入，Ctrl+F/Ctrl+B 翻页", "h/j/k/l move, w/b by word, 0/$ line edges, x deletes, i/a/I/A insert, Ctrl+F/Ctrl+B page", "h/j/k/l 移動、w/b 単語移動、0/$ 行端、x 削除、i/a/I/A 挿入、Ctrl+F/Ctrl+B ページ")},
+		infoRow{"Esc", tr("Vim 开启时切换会话浏览和输入", "Switch between conversation browsing and input when Vim is enabled", "Vim 有効時に会話閲覧と入力を切り替え")},
+		infoRow{"Vim", tr("h/l 左右移动，方向键逐步移动，j/k 翻页，g/G 到首尾，Esc 或 A 返回输入", "Move with h/l or arrows, page with j/k, jump with g/G, return with Esc or A", "h/l または矢印で移動、j/k でページ移動、g/G で先頭・末尾、Esc または A で入力に戻る")},
 		infoRow{"Ctrl+G", tr("粘贴剪贴板图片", "Paste a clipboard image", "クリップボードの画像を貼り付ける")},
 		infoRow{"@", tr("选择文件", "Choose a file", "ファイルを選ぶ")},
 		infoRow{"Ctrl+X → Ctrl+E", tr("展开光标旁的粘贴块", "Expand the adjacent pasted block", "隣の貼り付けブロックを展開")},
@@ -176,12 +172,9 @@ func (a *app) promptText(label string) (string, bool) {
 	return value, true
 }
 
-func (a *app) openSession(s store.Session) {
+func (a *app) restoreSession(s store.Session) {
 	a.session = s
 	a.draft = nil
-	if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
-		fmt.Fprint(a.out, "\x1b[2J\x1b[H")
-	}
 	if a.editor != nil {
 		var messages []string
 		for _, turn := range s.Turns {
@@ -189,7 +182,18 @@ func (a *app) openSession(s store.Session) {
 		}
 		a.editor.ResetHistory(messages, recallPrompt)
 	}
-	a.line(s.ID + " · " + s.Name)
+}
+
+func (a *app) openSession(s store.Session) {
+	a.restoreSession(s)
+	if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
+		fmt.Fprint(a.out, "\x1b[2J\x1b[H")
+	}
+	a.showRestoredSession()
+}
+
+func (a *app) showRestoredSession() {
+	a.line(a.session.ID + " · " + a.session.Name)
 	a.showModel()
 	a.showTurns(0)
 }
@@ -275,24 +279,13 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
-	case "/query1":
-		modes := []string{"disable", "enable"}
-		selected := 0
-		if a.cfg.Query1Enabled {
-			selected = 1
-		}
-		idx, err := a.editor.Select(a.tr("本地 Query-1（只回答已导入 facts）", "Local Query-1 (answers imported facts only)", "ローカル Query-1（インポート済み facts のみ回答）"), []string{"off", "on · download ~408 MB"}, selected)
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
 	case "/vim":
 		modes := []string{"off", "on"}
 		selected := 0
 		if a.cfg.VimMode {
 			selected = 1
 		}
-		idx, err := a.editor.Select(a.tr("Vim 输入模式", "Vim prompt mode", "Vim 入力モード"), []string{"off", "on"}, selected)
+		idx, err := a.editor.Select(a.tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧"), []string{"off", "on"}, selected)
 		if err != nil {
 			return nil, false
 		}
@@ -620,20 +613,44 @@ func (a *app) showTurns(start int) {
 		return
 	}
 	a.accent(a.tr("对话记录", "Transcript", "会話記録"))
+	a.writeTurns(a.out, start, a.replySize != nil, a.line, a.formatReply)
+}
+
+func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(string), formatReply func(string) string) {
 	for i, turn := range a.session.Turns[start:] {
 		if i > 0 {
-			fmt.Fprintln(a.out)
+			fmt.Fprintln(out)
 		}
-		a.line(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, turn.Timestamp, turn.Model, turn.Status))
-		if a.replySize != nil {
-			fmt.Fprint(a.out, "❯ ")
+		status(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, turn.Timestamp, turn.Model, turn.Status))
+		if showPrompt {
+			if a.color {
+				fmt.Fprint(out, "\x1b[1;35m"+terminal.PromptPrefix+"\x1b[0m")
+			} else {
+				fmt.Fprint(out, terminal.PromptPrefix)
+			}
 		}
-		fmt.Fprintln(a.out, clean(historyPrompt(turn.User)))
+		fmt.Fprintln(out, clean(historyPrompt(turn.User)))
 		for j, img := range turn.Attachments {
-			a.line(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
+			status(fmt.Sprintf("  #%d %s · %d×%d · %d B", j+1, img.Name, img.Width, img.Height, img.Size))
 		}
-		a.renderReply(turn.Assistant)
+		fmt.Fprint(out, formatReply(turn.Assistant))
 	}
+}
+
+func (a *app) browseTranscript(width int) string {
+	if len(a.session.Turns) == 0 {
+		return a.tr("当前会话还没有消息。", "No messages in this conversation yet.", "この会話にはまだメッセージがありません。")
+	}
+	var transcript strings.Builder
+	a.writeTurns(&transcript, 0, true, func(status string) {
+		fmt.Fprintln(&transcript, a.statusText(status))
+	}, func(reply string) string {
+		if a.markdown == nil {
+			return clean(reply) + "\n"
+		}
+		return safeMarkdownOutput(a.markdown.render(clean(reply), width, a.color))
+	})
+	return transcript.String()
 }
 
 func (a *app) sessionInfo() {
@@ -652,7 +669,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/eco", "/style", "/index", "/query1", "/vim", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/eco", "/style", "/xerj", "/vim", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))
@@ -666,6 +683,10 @@ func (a *app) settingsMenu() {
 			return
 		}
 		selected = i
-		a.command(commands[i])
+		if commands[i] == "/xerj" {
+			a.xerjSettings()
+		} else {
+			a.command(commands[i])
+		}
 	}
 }
