@@ -13,9 +13,9 @@
 
 输入 `/` 会在输入框下方显示命令补全。方向键选择，Tab 填入，Enter 执行，Esc 关闭补全。`/session` 显示当前会话信息，`/resume` 搜索并恢复历史会话。回复完成后，正文下方显示耗时。后端提供用量时，还会显示输入（↑）、输出（↓）、平均速度和本次预估费用。/tokens 可展开累计用量。
 
-### Vim 输入模式
+### Vim 会话浏览
 
-用 `/vim on` 启用，`/vim off` 关闭，也可在 `/settings` 中切换。每条新提示词从插入模式开始（❯、细光标），Esc 切换普通模式（❮、块状光标）。普通模式下 `h/l` 按字符移动，`j/k` 按屏幕行移动，`Ctrl+F` / `Ctrl+B` 按页移动，`A` 到行尾继续输入。配置项为 `[ui] vim_mode`，默认关闭。完整按键见 [Vim 输入模式手册](https://hoshi.iamcheyan.com/vim.html)。
+用 `/vim on` 启用，`/vim off` 关闭，也可在 `/settings` 中切换。输入时按 Esc，打开当前会话的只读浏览界面。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
 
 ## HX90 实测 · Qwen4
 
@@ -83,6 +83,25 @@ go build -o ./dist/hoshi ./cmd/hoshi
 
 示例：hoshi --provider openai --model qwen2.5:1.5b --prompt "解释这段日志"。也可用 cat source.go | hoshi --provider openai --model qwen2.5:1.5b --stdin - 将文件作为消息发送。
 
+### 启动时打开会话
+
+~~~bash
+hoshi -c                                 # 继续最近的会话
+hoshi -r                                 # 打开可搜索的会话选择器
+hoshi --session 9f42c8                   # 用 ID 或唯一前缀直接打开
+hoshi --fork 9f42c8 --name "另一个思路"  # 复制会话并独立继续
+hoshi --name "读书笔记" @notes.md "概括第三章"
+hoshi --session 9f42c8 --print "接着解释上一个问题"
+hoshi --list-models qwen
+hoshi --export 9f42c8 notes.html
+~~~
+
+- 用 /history 查看会话 ID。恢复会话时，可用 --model 指定本次使用的模型。
+- 可在启动时提供一条或多条消息，Hoshi 会依次发送。有终端时回答后进入交互界面。用 --print 只输出回答，错误写入标准错误。原有的 -p TEXT 和 --prompt TEXT 继续可用。用 -- 传入以连字符开头的消息。
+- @文件 会附到第一条消息，支持 UTF-8 文本、PNG 和 JPEG。
+- --session-id 接受完整的 32 位小写十六进制 ID，存在时恢复，缺少时以该 ID 创建。--session-dir 可指定专用的会话目录，请使用尚未创建或仅当前用户可访问的目录。--no-session 等同于 --no-history，用于临时聊天。
+- --system-prompt TEXT 覆盖本次基础系统提示，可多次用 --append-system-prompt 追加文字或文件内容。--export 接受 Hoshi 会话 ID 或 Pi JSONL 路径，默认导出 HTML，也可指定 .md 路径。
+
 交互会话的首条成功消息会自动成为会话标题，手动命名的会话不会被覆盖。发送前显示输入 Token 估算及因预算限制省略的历史轮数。请求失败或被中断后，完整文字和图片附件会保留在输入草稿中，可编辑后重试。输入 /editor 可用 VISUAL（优先）或 EDITOR 编写长消息，编辑内容会载入输入框，确认后再按 Enter 发送。
 
 Bedrock 仍是默认后端。已有 AWS 配置时，例如：
@@ -121,8 +140,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 省 Token 模式 | `/eco`、`/eco on`、`/eco off`（也可用 `--eco` / `--eco=false`） |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
 | 纯聊天与工具边界 | `/style chat-only`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
-| 工作区检索 | `/index` 打开菜单。也可用 `/index enable`、`/index disable`、`/index status`、`/index build` 或 `/index clear` |
-| Query-1 本地 facts 问答 | `/query1 enable` 后按需下载；`/query1 import <命名空间> <bulk.json>` 导入，`/query1 ask <命名空间> <问题>` 提问 |
+| XERJ | 在设置中选择开启项目检索，或关闭并清除 |
 | 联网搜索 | 配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
 | 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
 | 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hoshi --check-clipboard` |
@@ -206,27 +224,14 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 推理过程已由 `/think` 单独控制。
 
-### 工作区检索（可选）
+### XERJ 项目搜索
 
-输入 `/index` 打开菜单，选择「开启本机检索」，或直接运行 `/index enable`。首次开启会下载约 38 MB 的官方 [XERJ](https://github.com/xerj-org/xerj) 程序并校验 SHA-256。默认关闭，日常聊天和 `@` 附件照常可用。
+在设置中打开 **XERJ**，也可以输入 /xerj。
 
-- `/index build` 立即建立或刷新当前目录的索引。也可以直接问项目相关问题，模型调用检索工具时会按需构建。之后只重新索引变动的文件。
-- `/index status` 显示状态和已索引的文件数。`/index clear` 清除当前项目的索引。`/index disable` 关闭检索，保留下载和索引缓存。
-- 本机 XERJ 使用词汇特征定位相关片段。检索在本机临时运行，文件扫描遵守 `.gitignore`，并跳过常见密钥、二进制文件和符号链接。模型调用检索时，返回的少量代码片段会进入聊天上下文。`/style chat-only` 会暂停模型使用此工具。
+- **打开**：直接问「这个项目在哪里实现 Vim 会话浏览？」。首次项目检索自动建立索引，以后只重新索引变动文件。本机检索首次下载约 38 MB 的官方 XERJ 程序并校验哈希。配置了自定义向量服务时，项目检索沿用该服务。
+- **关闭并清除**：确认后，删除 Hoshi 管理的 XERJ 下载和所有项目索引。原始文件和聊天历史会保留。
 
-有自己的向量模型时，可在 `[index]` 同时填写 `endpoint` 和 `model`。这会切换到该服务生成向量，并按该服务计费或在本机运行。远程服务会收到参与索引的文本。已有配置继续生效。
-
-### Query-1 本地 facts 问答（可选）
-
-Query-1 是 XERJ 提供的本地模型，专门针对已经导入的结构化 facts 回答事实与计数问题。默认关闭；运行 `/query1 enable` 会启动本地服务，首次启用时下载官方 XERJ 程序和约 408 MB 的模型包，并显示下载进度。下载文件保存在 Hoshi 状态目录的 `query1/` 下，并按官方 SHA-256 校验。它不会读取工作区文件，也不会从文档自动抽取 facts。
-
-推理在本机 CPU 上运行，问答内容不会发送给云端模型。XERJ 上游说明 Query-1 模型及其发布二进制中的相关组件采用专有许可，下载前请查看 [XERJ 上游说明](https://github.com/xerj-org/xerj#try-it-with-the-model)。
-
-也可在配置中设置 `[query1] enabled = true` 作为默认状态。运行时用 `/query1 enable` 或 `/query1 disable` 切换会保存偏好，已下载文件和导入数据会保留；禁用只会停止本次 Hoshi 启动的服务。
-
-先准备符合 [XERJ facts API](https://github.com/xerj-org/xerj/blob/main/docs/FACTS_API.md) 的 `_bulk` JSON，例如包含 `documents` 和逐条引用来源的 `facts`，然后运行 `/query1 import team ./facts-bulk.json`，再运行 `/query1 ask team Ana 的身高是多少？`。问答仅使用该命名空间中已导入的 facts，缺少证据时会返回 `UNKNOWN`。`/query1 disable` 可关闭此功能，已经下载的程序、模型和本地数据会保留。
-
-
+使用项目检索时需启用聊天工具。输入 `/index status` 查看索引状态，或用 `/index build` 手动建索引。
 
 ### 联网搜索（可选）
 

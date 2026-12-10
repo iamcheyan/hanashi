@@ -28,3 +28,5 @@ runtime-preferences.json
 .preferences.lock
 /hanashi-*.md
 /hoshi-*.md
+/hanashi-*.html
+/hoshi-*.html
