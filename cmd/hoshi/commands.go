@@ -64,7 +64,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
 		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
-		{"/index", a.tr("语义索引（RAG）", "Semantic index (RAG)", "セマンティックインデックス") + " [" + indexState + "]", []string{"status", "build", "clear"}},
+		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/query1", a.tr("本地 Query-1 facts 问答", "Local Query-1 facts Q&A", "ローカル Query-1 facts 問答") + " [" + query1State + "]", []string{"enable", "disable", "import", "ask", "status"}},
 		{"/vim", a.tr("Vim 输入模式", "Vim prompt mode", "Vim 入力モード") + " [" + vimState + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
@@ -255,6 +255,23 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			store.StyleChatOnly + " · " + a.tr("纯聊天（直接回答）", "Chat Only (answer directly)", "チャット専用（質問に直接回答）"),
 		}, slices.Index(modes, current))
 		if err != nil {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
+	case "/index":
+		modes := []string{"status", "enable"}
+		labels := []string{a.tr("查看状态", "View status", "状態を見る"), a.tr("开启工作区检索", "Enable workspace search", "ワークスペース検索を有効にする")}
+		if a.cfg.Index.Enabled {
+			modes = []string{"status", "build", "clear", "disable"}
+			labels = []string{labels[0], a.tr("建立或刷新索引", "Build or refresh the index", "索引を作成・更新"), a.tr("清除当前项目索引", "Clear this project’s index", "このプロジェクトの索引を削除"), a.tr("关闭工作区检索", "Disable workspace search", "ワークスペース検索を無効にする")}
+		} else if a.cfg.Index.Endpoint == "" {
+			labels[1] = a.tr("开启本机检索（首次下载约 38 MB）", "Enable local search (first download about 38 MB)", "ローカル検索を有効にする（初回約 38 MB）")
+		}
+		idx, err := a.editor.Select(a.tr("工作区检索 · 帮模型查找项目文件中的相关片段", "Workspace search · finds relevant passages in project files", "ワークスペース検索 · プロジェクト内の関連箇所を探す"), labels)
+		if err != nil {
+			return nil, false
+		}
+		if modes[idx] == "clear" && !a.confirm(labels[idx], labels[idx]) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
@@ -635,7 +652,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/eco", "/style", "/query1", "/vim", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/eco", "/style", "/index", "/query1", "/vim", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

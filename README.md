@@ -121,7 +121,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 省 Token 模式 | `/eco`、`/eco on`、`/eco off`（也可用 `--eco` / `--eco=false`） |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
 | 纯聊天与工具边界 | `/style chat-only`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
-| 语义索引（RAG） | `/index`、`/index build`、`/index status`、`/index clear`（需在 `[index]` 配置 embedding） |
+| 工作区检索 | `/index` 打开菜单。也可用 `/index enable`、`/index disable`、`/index status`、`/index build` 或 `/index clear` |
 | Query-1 本地 facts 问答 | `/query1 enable` 后按需下载；`/query1 import <命名空间> <bulk.json>` 导入，`/query1 ask <命名空间> <问题>` 提问 |
 | 联网搜索 | 配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
 | 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
@@ -206,29 +206,15 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 推理过程已由 `/think` 单独控制。
 
-### 语义索引（RAG，可选）
+### 工作区检索（可选）
 
-默认关闭。填写 `endpoint` 和 `model` 后自动启用，可设置 `enabled = false` 关闭。切换 `/style chat-only` 会暂停模型调用该工具。
+输入 `/index` 打开菜单，选择「开启本机检索」，或直接运行 `/index enable`。首次开启会下载约 38 MB 的官方 [XERJ](https://github.com/xerj-org/xerj) 程序并校验 SHA-256。默认关闭，日常聊天和 `@` 附件照常可用。
 
-严格说，RAG 不是省 Token 技术：embedding 调用很小，但检索出的代码片段会进入上下文。它的价值是用相近或更多 Token 找到更相关的代码。因此 hoshi 不把 RAG 结果自动塞进每轮请求，而是做成按需工具：模型先 `semantic_search` 定位，再用 `read` 精读。精确符号、定义和调用关系仍优先用 `grep` / `find`；语义索引只补“知道大概逻辑但不知道关键词”的场景。
+- `/index build` 立即建立或刷新当前目录的索引。也可以直接问项目相关问题，模型调用检索工具时会按需构建。之后只重新索引变动的文件。
+- `/index status` 显示状态和已索引的文件数。`/index clear` 清除当前项目的索引。`/index disable` 关闭检索，保留下载和索引缓存。
+- 本机 XERJ 使用词汇特征定位相关片段。检索在本机临时运行，文件扫描遵守 `.gitignore`，并跳过常见密钥、二进制文件和符号链接。模型调用检索时，返回的少量代码片段会进入聊天上下文。`/style chat-only` 会暂停模型使用此工具。
 
-```toml
-[index]
-# endpoint 和 model 同时填写时自动启用；enabled = false 可显式关闭。
-endpoint = "http://localhost:11434/v1/embeddings"
-model = "nomic-embed-text"
-# api_key_env = "OPENAI_API_KEY"  # 需要鉴权的云端 embedding 填这里
-top_k = 6                         # 每次最多返回的片段数
-max_chars = 6000                  # 检索结果总字符预算
-max_files = 2000                  # 最多索引的文件数
-max_file_bytes = 262144           # 单文件上限，超过则跳过
-```
-
-本地 Ollama 示例：先 `ollama pull nomic-embed-text`，再用上面的配置。索引文件保存在状态目录的 `index/rag-*.gob`，权限 `0600`，按工作区、embedding 端点和模型分开。首次 `semantic_search` 或 `/index build` 会懒构建索引；之后按文件大小和修改时间增量更新。索引遵守 `.gitignore`，跳过 `.git`、密钥/证书、`.env`、二进制文件、超大文件和符号链接。
-
-`/index` 查看状态，`/index build` 主动构建/刷新，`/index clear` 删除当前工作区索引。
-
-隐私与成本：开启后，被索引的代码文本会发送到你配置的 embedding 端点。使用本机 Ollama 时不出本机；使用云端时按该服务计费。当前实现按行切块，没有 AST、LSP 或跨仓库语义图，因此不应期待它替代 grep 或符号索引。
+有自己的向量模型时，可在 `[index]` 同时填写 `endpoint` 和 `model`。这会切换到该服务生成向量，并按该服务计费或在本机运行。远程服务会收到参与索引的文本。已有配置继续生效。
 
 ### Query-1 本地 facts 问答（可选）
 

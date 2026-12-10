@@ -57,6 +57,9 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.Style != "" {
 		set("chat", "style", p.Style)
 	}
+	if p.IndexEnabled != nil {
+		set("index", "enabled", *p.IndexEnabled)
+	}
 	if p.Query1Enabled != nil {
 		set("query1", "enabled", *p.Query1Enabled)
 	}

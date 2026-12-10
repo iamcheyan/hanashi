@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -108,9 +109,14 @@ type codeIndex struct {
 	client    *http.Client
 	data      ragIndexData
 	loaded    bool
+	out       io.Writer
+	xerj      *indexXerj
 }
 
 func ragIndexPath(stateDir, root string, cfg store.IndexSettings) (string, error) {
+	if cfg.Endpoint == "" {
+		cfg.Model = xerjIndexModel
+	}
 	if strings.TrimSpace(stateDir) == "" {
 		return "", errors.New("state directory is unavailable")
 	}
@@ -130,6 +136,10 @@ func newCodeIndex(cfg store.IndexSettings, stateDir, root string) (*codeIndex, e
 	if !cfg.Enabled {
 		return nil, errors.New("semantic index is disabled; set [index] enabled = true")
 	}
+	if cfg.Endpoint == "" {
+		cfg.Model = xerjIndexModel
+		cfg.APIKeyEnv = ""
+	}
 	path, err := ragIndexPath(stateDir, root, cfg)
 	if err != nil {
 		return nil, err
@@ -142,6 +152,7 @@ func newCodeIndex(cfg store.IndexSettings, stateDir, root string) (*codeIndex, e
 		apiKeyEnv: cfg.APIKeyEnv,
 		client:    &http.Client{Timeout: ragRequestTimeout},
 		data:      emptyRagIndex(root, cfg),
+		out:       io.Discard,
 	}
 	if cfg.APIKeyEnv != "" {
 		x.apiKey = os.Getenv(cfg.APIKeyEnv)
@@ -257,6 +268,7 @@ func (x *codeIndex) status() (ragStats, string) {
 func (x *codeIndex) ensure(ctx context.Context) (ragStats, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	defer x.stopXerj()
 	return x.ensureLocked(ctx)
 }
 
@@ -503,7 +515,27 @@ func (x *codeIndex) embed(ctx context.Context, inputs []string) ([][]float32, er
 	return vectors, nil
 }
 
+func (x *codeIndex) stopXerj() {
+	if x.xerj != nil {
+		x.xerj.close()
+		x.xerj = nil
+	}
+}
+
 func (x *codeIndex) embedBatch(ctx context.Context, inputs []string) ([][]float32, error) {
+	if x.cfg.Endpoint == "" {
+		if x.xerj == nil {
+			binary, err := installIndexXerj(ctx, x.stateDir, x.out)
+			if err != nil {
+				return nil, err
+			}
+			x.xerj, err = startIndexXerj(ctx, binary)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return x.xerj.embedBatch(ctx, inputs)
+	}
 	payload, err := json.Marshal(struct {
 		Model string   `json:"model"`
 		Input []string `json:"input"`
@@ -601,6 +633,7 @@ func cosineSimilarity(a, b []float32) float64 {
 func (x *codeIndex) search(ctx context.Context, query string, limit int) (string, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	defer x.stopXerj()
 	stats, err := x.ensureLocked(ctx)
 	if err != nil {
 		return "", err
@@ -700,7 +733,7 @@ func (a *app) ragAvailable() bool {
 
 func (a *app) semanticIndex() (*codeIndex, error) {
 	if !a.cfg.Index.Enabled {
-		return nil, errors.New("semantic index is disabled; configure [index] endpoint and model")
+		return nil, errors.New("workspace index is disabled; run /index enable")
 	}
 	a.indexMu.Lock()
 	defer a.indexMu.Unlock()
@@ -715,6 +748,7 @@ func (a *app) semanticIndex() (*codeIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	index.out = a.out
 	a.index = index
 	return index, nil
 }
@@ -739,9 +773,6 @@ func (a *app) clearSemanticIndex() error {
 	if a.index != nil {
 		return a.index.clear()
 	}
-	if !a.cfg.Index.Enabled {
-		return errors.New("semantic index is disabled; configure [index] endpoint and model")
-	}
 	root, err := workspaceRoot()
 	if err != nil {
 		return err
@@ -757,13 +788,31 @@ func (a *app) clearSemanticIndex() error {
 	return nil
 }
 
-func (a *app) showIndex() {
-	if !a.cfg.Index.Enabled {
-		if a.cfg.Index.Endpoint != "" && a.cfg.Index.Model != "" {
-			a.line(a.tr("语义索引：已明确关闭（[index] enabled = false）。", "Semantic index: explicitly off ([index] enabled = false).", "セマンティックインデックス：明示的に無効（[index] enabled = false）。"))
+func (a *app) setIndexEnabled(enabled bool) {
+	if enabled && a.cfg.Index.Endpoint == "" {
+		interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
+		defer cancel()
+		if _, err := installIndexXerj(ctx, a.cfg.StateDir, a.out); err != nil {
+			a.problem(err)
 			return
 		}
-		a.line(a.tr("语义索引：未启用（在 config.toml 的 [index] 中配置 endpoint 和 model 后自动启用）", "Semantic index: off (set [index] endpoint and model to enable it)", "セマンティックインデックス：無効（config.toml の [index] で endpoint と model を設定すると有効になります）"))
+	}
+	if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+		p.IndexEnabled = &enabled
+		return nil
+	}); err != nil {
+		a.problem(err)
+		return
+	}
+	a.cfg.Index.Enabled = enabled
+	a.showIndex()
+}
+
+func (a *app) showIndex() {
+	if !a.cfg.Index.Enabled {
+		a.line(a.tr("工作区检索已关闭。运行 /index enable 开启，普通聊天和 @ 附文件可直接使用。", "Workspace search is off. Run /index enable to start. Chat and @ attachments are available now.", "ワークスペース検索は無効です。/index enable で有効化します。チャットと @ 添付はすぐに使えます。"))
 		return
 	}
 	index, err := a.semanticIndex()
@@ -771,22 +820,25 @@ func (a *app) showIndex() {
 		a.problem(err)
 		return
 	}
-	stats, path := index.status()
+	backend := a.tr("本机 XERJ", "local XERJ", "ローカル XERJ")
+	if a.cfg.Index.Endpoint != "" {
+		backend = a.cfg.Index.Model
+	}
+	stats, _ := index.status()
 	if !stats.HasIndex {
-		a.line(a.tr("语义索引：尚未构建。发送 semantic_search 或运行 /index build。", "Semantic index: not built yet. Send semantic_search or run /index build.", "セマンティックインデックス：未構築です。semantic_search または /index build を実行してください。"))
+		a.line(a.tr("工作区检索已开启，尚未建立索引。运行 /index build 可立即建立，模型调用检索时也会自动建立。", "Workspace search is on. Run /index build now or let it build the first time the model uses search.", "ワークスペース検索は有効です。/index build で作成するか、モデルによる初回検索で自動作成されます。") + " · " + backend)
 		return
 	}
-	line := fmt.Sprintf(a.tr("语义索引：%d 个文件 · %d 个片段", "Semantic index: %d files · %d chunks", "セマンティックインデックス：%d ファイル · %d 断片"), stats.Files, stats.Chunks)
+	line := fmt.Sprintf(a.tr("工作区索引：%d 个文件 · %d 个片段", "Workspace index: %d files · %d chunks", "ワークスペース索引：%d ファイル · %d 断片"), stats.Files, stats.Chunks)
 	if stats.Truncated {
 		line += a.tr(" · 已达文件上限", " · file limit reached", " · ファイル上限に到達")
 	}
-	line += " · " + path
-	a.line(line)
+	a.line(line + " · " + backend)
 }
 
 func (a *app) buildIndex(ctx context.Context) error {
 	if !a.cfg.Index.Enabled {
-		return errors.New(a.tr("语义索引未启用；先在 [index] 中配置 endpoint 和 model", "Semantic index is disabled; configure [index] endpoint and model first", "セマンティックインデックスが無効です。[index] で endpoint と model を設定してください"))
+		return errors.New(a.tr("工作区检索未启用。请运行 /index enable", "Workspace search is disabled. Run /index enable", "ワークスペース検索は無効です。/index enable を実行してください"))
 	}
 	index, err := a.semanticIndex()
 	if err != nil {

@@ -31,7 +31,7 @@ type Settings struct {
 	Provider, Endpoint, Region, Profile, Model, Language, Style, System, StateDir, ConversationDir string
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
 	Stream, History, SaveImages, Tools, Eco, ReadOutside                                           bool
-	VimMode                                                                                         bool
+	VimMode                                                                                        bool
 	ProviderConfigured                                                                             bool
 	NPUModelDir, NPUPython                                                                         string
 	Models                                                                                         map[string]ModelInfo
@@ -51,8 +51,8 @@ type SearchSettings struct {
 	Timeout                       time.Duration
 }
 
-// IndexSettings configures the optional local semantic index. It is used only
-// while token-saver mode is off and never stores credentials.
+// IndexSettings configures workspace retrieval. An empty Endpoint and Model
+// select the managed local XERJ backend.
 type IndexSettings struct {
 	Enabled                                bool
 	Endpoint, Model, APIKeyEnv             string
@@ -516,15 +516,15 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 		r.reject("index.model", "invalid embedding model name")
 	}
 	// Configuring both endpoint and model enables the index unless disabled
-	// explicitly. Only /eco controls it at runtime.
+	// explicitly. Enabling with neither selects the managed local backend.
 	_, enabledSet := index["enabled"]
 	enabledByDefault := !enabledSet && s.Index.Endpoint != "" && s.Index.Model != ""
 	s.Index.Enabled = r.boolean(fallback(index, "enabled", enabledByDefault), "index.enabled")
-	if s.Index.Enabled && s.Index.Endpoint == "" {
-		r.reject("index.endpoint", "required when index is enabled")
+	if s.Index.Model != "" && s.Index.Endpoint == "" {
+		r.reject("index.endpoint", "required with a custom embedding backend")
 	}
-	if s.Index.Enabled && s.Index.Model == "" {
-		r.reject("index.model", "required when index is enabled")
+	if s.Index.Endpoint != "" && s.Index.Model == "" {
+		r.reject("index.model", "required with a custom embedding backend")
 	}
 	s.Index.APIKeyEnv = r.text(fallback(index, "api_key_env", ""), "index.api_key_env", false)
 	if s.Index.APIKeyEnv != "" && !envNameRE.MatchString(s.Index.APIKeyEnv) {

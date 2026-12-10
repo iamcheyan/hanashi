@@ -1305,10 +1305,12 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		if len(args) != 1 {
-			a.line(a.tr("用法：/index [status|build|clear]", "Usage: /index [status|build|clear]", "使い方：/index [status|build|clear]"))
+			a.line(a.tr("用法：/index [enable|disable|status|build|clear]", "Usage: /index [enable|disable|status|build|clear]", "使い方：/index [enable|disable|status|build|clear]"))
 			break
 		}
 		switch args[0] {
+		case "enable", "disable":
+			a.setIndexEnabled(args[0] == "enable")
 		case "build", "refresh":
 			interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 			ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
@@ -1322,7 +1324,10 @@ func (a *app) command(msg string) bool {
 				a.problem(err)
 			}
 		case "clear":
-			a.problem(a.clearSemanticIndex())
+			if err := a.clearSemanticIndex(); err != nil {
+				a.problem(err)
+				break
+			}
 			a.line(a.tr("语义索引已清除。", "Semantic index cleared.", "セマンティックインデックスを削除しました。"))
 		default:
 			bad()

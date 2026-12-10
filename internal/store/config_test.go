@@ -303,8 +303,13 @@ max_file_bytes = 131072
 		t.Fatalf("explicit enabled=false was ignored: %+v, %v", got.Index, err)
 	}
 
+	writeTestFile(t, path, "[index]\nenabled = true")
+	got, err = Load(Options{ConfigPath: path})
+	if err != nil || !got.Index.Enabled || got.Index.Endpoint != "" {
+		t.Fatalf("expected managed local index: %+v, %v", got.Index, err)
+	}
+
 	for _, text := range []string{
-		"[index]\nenabled = true",
 		"[index]\nenabled = true\nendpoint = 'https://example.com/v1/chat/completions'\nmodel = 'm'",
 		"[index]\nenabled = true\nendpoint = 'http://example.com/v1/embeddings'\nmodel = 'm'",
 		"[index]\nenabled = true\nendpoint = 'https://example.com/v1/embeddings'\nmodel = 'm'\napi_key_env = 'not valid'",

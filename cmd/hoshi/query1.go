@@ -165,40 +165,11 @@ func (q *query1Client) install(ctx context.Context, out io.Writer, lang string) 
 	if err := os.RemoveAll(filepath.Join(q.root, "bin")); err != nil {
 		return errors.New("cannot replace incomplete XERJ executable")
 	}
-	download := func(name string, expected int64) (string, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, query1BaseURL+"/"+name, nil)
-		if err != nil {
-			return "", err
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return "", err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("Query-1 download failed: %s", resp.Status)
-		}
-		if expected > 0 {
-			progress.Set("Downloading "+name, 0, expected)
-		}
-		temp, err := os.CreateTemp(q.root, ".query1-download-*.tmp")
-		if err != nil {
-			return "", err
-		}
-		downloads = append(downloads, temp.Name())
-		reader := &query1ProgressReader{reader: io.LimitReader(resp.Body, 500<<20), progress: progress, label: "Downloading " + name, total: expected}
-		_, copyErr := io.Copy(temp, reader)
-		closeErr := temp.Close()
-		if copyErr != nil {
-			return "", copyErr
-		}
-		if closeErr != nil {
-			return "", closeErr
-		}
-		return temp.Name(), nil
-	}
 	modelName := "xerj-model-bundle-v1-v" + xerjVersion + ".tar.gz"
-	model, err := download(modelName, 408019873)
+	model, err := downloadXerjAsset(ctx, q.root, modelName, 408019873, progress)
+	if err == nil {
+		downloads = append(downloads, model)
+	}
 	if err != nil {
 		return err
 	}
@@ -211,7 +182,10 @@ func (q *query1Client) install(ctx context.Context, out io.Writer, lang string) 
 	if _, err := os.Stat(filepath.Join(q.root, "model", "bundle.json")); err != nil {
 		return errors.New("Query-1 model bundle is incomplete")
 	}
-	assetPath, err := download(asset, 0)
+	assetPath, err := downloadXerjAsset(ctx, q.root, asset, 0, progress)
+	if err == nil {
+		downloads = append(downloads, assetPath)
+	}
 	if err != nil {
 		return err
 	}
@@ -239,6 +213,48 @@ func (q *query1Client) install(ctx context.Context, out io.Writer, lang string) 
 		return errors.New("cannot mark Query-1 installation complete")
 	}
 	return nil
+}
+
+func downloadXerjAsset(ctx context.Context, root, name string, expected int64, progress *terminal.Progress) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, query1BaseURL+"/"+name, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("XERJ download failed: %s", resp.Status)
+	}
+	if expected <= 0 {
+		expected = resp.ContentLength
+	}
+	if expected > 0 {
+		progress.Set("Downloading "+name, 0, expected)
+	}
+	temp, err := os.CreateTemp(root, ".xerj-download-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(temp.Name())
+		}
+	}()
+	reader := &query1ProgressReader{reader: io.LimitReader(resp.Body, 500<<20), progress: progress, label: "Downloading " + name, total: expected}
+	_, copyErr := io.Copy(temp, reader)
+	closeErr := temp.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	keep = true
+	return temp.Name(), nil
 }
 
 func extractTarGz(data []byte, destination string, stripRoot bool) error {
