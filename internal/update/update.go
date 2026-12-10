@@ -47,13 +47,32 @@ func Check(ctx context.Context, current string) (tag string, available bool, err
 	return rel.Tag, isNewer(candidate, version), nil
 }
 
+type Stage uint8
+
+const (
+	Checking Stage = iota
+	Checksums
+	Downloading
+	Verifying
+	Installing
+)
+
+// Progress receives the current stage and byte counts for the release binary.
+type Progress func(stage Stage, done, total int64)
+
+func (p Progress) report(stage Stage, done, total int64) {
+	if p != nil {
+		p(stage, done, total)
+	}
+}
+
 // Run checks for a newer stable release and replaces the running executable on
 // Linux, macOS, and Windows amd64 or arm64. A current version of "dev" or "(devel)" is older than any
 // stable release. Output is best effort; a completed install is not an error
 // just because its status message could not be written.
-func Run(ctx context.Context, current string, out io.Writer) error {
+func Run(ctx context.Context, current string, out io.Writer, progress Progress) error {
 	if !Supported() {
 		return fmt.Errorf("self-update is unavailable on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	return runPlatform(ctx, current, out)
+	return runPlatform(ctx, current, out, progress)
 }

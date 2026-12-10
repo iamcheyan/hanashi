@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -188,7 +189,20 @@ func TestUpdate(t *testing.T) {
 				return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
 			})}
 			var out bytes.Buffer
-			err = run(context.Background(), tc.current, &out, client, func() (string, os.FileInfo, error) { return path, running, nil })
+			var stages []Stage
+			var downloaded int64
+			progress := func(stage Stage, done, total int64) {
+				if len(stages) == 0 || stages[len(stages)-1] != stage {
+					stages = append(stages, stage)
+				}
+				if stage == Downloading {
+					if done < downloaded || done > total || total < 1 {
+						t.Errorf("unexpected progress %d / %d after %d", done, total, downloaded)
+					}
+					downloaded = done
+				}
+			}
+			err = run(context.Background(), tc.current, &out, client, progress, func() (string, os.FileInfo, error) { return path, running, nil })
 			if (err != nil) != tc.wantError {
 				t.Errorf("run returned %v, want error: %v", err, tc.wantError)
 			}
@@ -204,6 +218,9 @@ func TestUpdate(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.wantUpdate {
+				if want := []Stage{Checking, Checksums, Downloading, Verifying, Installing}; !slices.Equal(stages, want) || downloaded != int64(len(data)) {
+					t.Errorf("update progress: stages=%v bytes=%d", stages, downloaded)
+				}
 				if !bytes.Equal(got, data) || info.Mode() != 0750 || os.SameFile(before, info) || !strings.Contains(out.String(), tc.tag) {
 					t.Errorf("not replaced as expected; mode %v, output %q", info.Mode(), &out)
 				}

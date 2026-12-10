@@ -23,6 +23,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 const (
@@ -802,7 +803,9 @@ func (a *app) buildIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	progress := terminal.NewProgress(a.out, a.tr("正在构建语义索引", "Building semantic index", "セマンティックインデックスを構築中"))
 	stats, err := index.ensure(ctx)
+	progress.Close()
 	if err != nil {
 		return err
 	}

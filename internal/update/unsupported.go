@@ -8,6 +8,6 @@ import (
 	"io"
 )
 
-func runPlatform(context.Context, string, io.Writer) error {
+func runPlatform(context.Context, string, io.Writer, Progress) error {
 	return errors.New("self-update is unavailable on this platform")
 }

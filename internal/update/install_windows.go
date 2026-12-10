@@ -24,10 +24,10 @@ func status(out io.Writer, format string, args ...any) {
 	}
 }
 
-func runPlatform(ctx context.Context, current string, out io.Writer) error {
+func runPlatform(ctx context.Context, current string, out io.Writer, progress Progress) error {
 	client := newClient()
 	defer client.CloseIdleConnections()
-	return runWindows(ctx, current, out, client, func() (string, os.FileInfo, error) {
+	return runWindows(ctx, current, out, client, progress, func() (string, os.FileInfo, error) {
 		path, err := os.Executable()
 		if err != nil {
 			return "", nil, err
@@ -37,7 +37,7 @@ func runPlatform(ctx context.Context, current string, out io.Writer) error {
 	})
 }
 
-func runWindows(ctx context.Context, current string, out io.Writer, client *http.Client, executable func() (string, os.FileInfo, error)) error {
+func runWindows(ctx context.Context, current string, out io.Writer, client *http.Client, progress Progress, executable func() (string, os.FileInfo, error)) error {
 	var version []string
 	if current != "dev" && current != "(devel)" {
 		var err error
@@ -46,6 +46,7 @@ func runWindows(ctx context.Context, current string, out io.Writer, client *http
 			return fmt.Errorf("current version: %w", err)
 		}
 	}
+	progress.report(Checking, 0, 0)
 	rel, err := latest(ctx, client)
 	if err != nil {
 		return fmt.Errorf("check latest release: %w", err)
@@ -66,8 +67,9 @@ func runWindows(ctx context.Context, current string, out io.Writer, client *http
 	if err != nil {
 		return err
 	}
+	progress.report(Checksums, 0, 0)
 	var sums bytes.Buffer
-	if _, err := checksums.download(ctx, client, &sums); err != nil {
+	if _, err := checksums.download(ctx, client, &sums, nil); err != nil {
 		return fmt.Errorf("download %s: %w", checksumsName, err)
 	}
 	want, err := publishedChecksum(&sums, binary.Name)
@@ -81,14 +83,14 @@ func runWindows(ctx context.Context, current string, out io.Writer, client *http
 	if err != nil {
 		return fmt.Errorf("locate running executable: %w", err)
 	}
-	if err := installWindows(ctx, path, running, binary, want, client, os.Getpid()); err != nil {
+	if err := installWindows(ctx, path, running, binary, want, client, progress, os.Getpid()); err != nil {
 		return fmt.Errorf("install %s: %w", rel.Tag, err)
 	}
 	status(out, "Update prepared: hoshi will finish installing %s as this command exits.\n", rel.Tag)
 	return nil
 }
 
-func installWindows(ctx context.Context, path string, running os.FileInfo, binary asset, want string, client *http.Client, parentPID int) error {
+func installWindows(ctx context.Context, path string, running os.FileInfo, binary asset, want string, client *http.Client, progress Progress, parentPID int) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("executable path is not absolute")
 	}
@@ -111,11 +113,12 @@ func installWindows(ctx context.Context, path string, running os.FileInfo, binar
 			_ = os.Remove(stage)
 		}
 	}()
-	actual, err := binary.download(ctx, client, stageFile)
+	actual, err := binary.download(ctx, client, stageFile, progress)
 	if err != nil {
 		stageFile.Close()
 		return fmt.Errorf("download %s: %w", binary.Name, err)
 	}
+	progress.report(Verifying, 0, 0)
 	if actual != want {
 		stageFile.Close()
 		return errors.New("binary SHA-256 does not match SHA256SUMS")
@@ -124,6 +127,7 @@ func installWindows(ctx context.Context, path string, running os.FileInfo, binar
 		stageFile.Close()
 		return err
 	}
+	progress.report(Installing, 0, 0)
 	if err := stageFile.Sync(); err != nil {
 		stageFile.Close()
 		return err

@@ -102,8 +102,16 @@ func (b *OpenAI) ListModels(ctx context.Context) ([]string, error) {
 	return models, nil
 }
 
+// ModelPullProgress describes the current Ollama layer or preparation phase.
+type ModelPullProgress struct {
+	Status    string
+	Digest    string
+	Completed int64
+	Total     int64
+}
+
 // PullModel uses Ollama's streaming download API. A completed stream must report success.
-func (b *OpenAI) PullModel(ctx context.Context, model string, progress func(int64, int64)) error {
+func (b *OpenAI) PullModel(ctx context.Context, model string, progress func(ModelPullProgress)) error {
 	if !b.LocalOllama() {
 		return errors.New("model downloads require a local Ollama endpoint")
 	}
@@ -120,6 +128,7 @@ func (b *OpenAI) PullModel(ctx context.Context, model string, progress func(int6
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
 		var event struct {
+			Digest    string `json:"digest"`
 			Status    string `json:"status"`
 			Error     string `json:"error"`
 			Total     int64  `json:"total"`
@@ -134,8 +143,8 @@ func (b *OpenAI) PullModel(ctx context.Context, model string, progress func(int6
 		if event.Status == "success" {
 			return nil
 		}
-		if progress != nil && event.Total > 0 && event.Completed >= 0 && event.Completed <= event.Total {
-			progress(event.Completed, event.Total)
+		if progress != nil && event.Total >= 0 && event.Completed >= 0 && event.Completed <= event.Total {
+			progress(ModelPullProgress{Status: event.Status, Digest: event.Digest, Completed: event.Completed, Total: event.Total})
 		}
 	}
 	if ctx.Err() != nil {

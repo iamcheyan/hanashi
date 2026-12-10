@@ -157,7 +157,7 @@ func (a *app) openSession(s store.Session) {
 	if a.editor != nil {
 		var messages []string
 		for _, turn := range s.Turns {
-			messages = append(messages, turn.User)
+			messages = append(messages, recallPrompt(turn.User))
 		}
 		a.editor.ResetHistory(messages)
 	}

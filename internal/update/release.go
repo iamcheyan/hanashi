@@ -185,7 +185,8 @@ func validSHA256(s string) bool {
 	return err == nil
 }
 
-func (a asset) download(ctx context.Context, client *http.Client, dst io.Writer) (string, error) {
+func (a asset) download(ctx context.Context, client *http.Client, dst io.Writer, progress Progress) (string, error) {
+	progress.report(Downloading, 0, a.Size)
 	resp, err := get(ctx, client, a.URL)
 	if err != nil {
 		return "", err
@@ -195,7 +196,11 @@ func (a asset) download(ctx context.Context, client *http.Client, dst io.Writer)
 		return "", errors.New("Content-Length differs from release asset size")
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(resp.Body, a.Size+1))
+	writer := io.MultiWriter(dst, hash)
+	if progress != nil {
+		writer = &downloadWriter{Writer: writer, total: a.Size, progress: progress}
+	}
+	n, err := io.Copy(writer, io.LimitReader(resp.Body, a.Size+1))
 	if err != nil {
 		return "", err
 	}
@@ -207,6 +212,19 @@ func (a asset) download(ctx context.Context, client *http.Client, dst io.Writer)
 		return "", errors.New("GitHub SHA-256 digest mismatch")
 	}
 	return sum, nil
+}
+
+type downloadWriter struct {
+	io.Writer
+	done, total int64
+	progress    Progress
+}
+
+func (w *downloadWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	w.done += int64(n)
+	w.progress.report(Downloading, min(w.done, w.total), w.total)
+	return n, err
 }
 
 func publishedChecksum(data *bytes.Buffer, name string) (string, error) {

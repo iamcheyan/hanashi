@@ -2,15 +2,16 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
 type modelChoice struct {
@@ -127,7 +128,12 @@ func (a *app) modelChoicesWithOllama(ctx context.Context, ollama *chat.OpenAI) (
 
 func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 	for ctx.Err() == nil {
+		loading := terminal.NewProgress(a.out, a.tr("正在获取模型列表", "Loading models", "モデル一覧を取得中"))
 		choices, err := a.modelChoices(ctx)
+		loading.Close()
+		if ctx.Err() != nil {
+			return "", false
+		}
 		if err != nil {
 			a.problem(err)
 			if b, ok := a.backend.(*chat.OpenAI); ok && b.LocalOllama() {
@@ -202,13 +208,31 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 		}
 		download := b.EffectiveModel(c.id, a.cfg.Thinking)
 		a.line(a.tr("正在下载 ", "Downloading ", "ダウンロード中 ") + download + a.tr("（Ctrl+C 取消）", " (Ctrl+C cancels)", "（Ctrl+C で取消）"))
-		last := time.Time{}
-		err = b.PullModel(ctx, download, func(done, total int64) {
-			if time.Since(last) >= time.Second || done == total {
-				a.line(fmt.Sprintf("%.1f / %.1f MiB", float64(done)/(1<<20), float64(total)/(1<<20)))
-				last = time.Now()
+		manifest := a.tr("正在获取模型清单", "Fetching model manifest", "モデル情報を取得中")
+		progress := terminal.NewProgress(a.out, manifest)
+		err = b.PullModel(ctx, download, func(event chat.ModelPullProgress) {
+			label := a.tr("正在准备模型", "Preparing model", "モデルを準備中")
+			switch {
+			case event.Total > 0:
+				label = a.tr("下载模型层", "Downloading layer", "レイヤーをダウンロード中")
+				digest := strings.TrimPrefix(event.Digest, "sha256:")
+				if digest != "" {
+					label += " " + digest[:min(12, len(digest))]
+				}
+			case strings.Contains(event.Status, "verifying"):
+				label = a.tr("正在校验模型", "Verifying model", "モデルを検証中")
+			case strings.Contains(event.Status, "writing"):
+				label = a.tr("正在保存模型", "Saving model", "モデルを保存中")
+			case strings.Contains(event.Status, "manifest"):
+				label = manifest
 			}
+			progress.Set(label, event.Completed, event.Total)
 		})
+		progress.Close()
+		if ctx.Err() != nil {
+			a.line(a.tr("已取消模型下载，可重新选择模型继续。", "Download cancelled. Select the model again to resume.", "ダウンロードを中止しました。モデルを選び直すと再開できます。"))
+			return "", false
+		}
 		if err != nil {
 			a.problem(err)
 			continue

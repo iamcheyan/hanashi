@@ -15,10 +15,10 @@ import (
 	"syscall"
 )
 
-func runPlatform(ctx context.Context, current string, out io.Writer) error {
+func runPlatform(ctx context.Context, current string, out io.Writer, progress Progress) error {
 	client := newClient()
 	defer client.CloseIdleConnections()
-	return run(ctx, current, out, client, func() (string, os.FileInfo, error) {
+	return run(ctx, current, out, client, progress, func() (string, os.FileInfo, error) {
 		// On Linux, /proc/self/exe identifies the running inode even if another
 		// process replaces the pathname while this update is in progress.
 		running, err := os.Stat("/proc/self/exe")
@@ -30,7 +30,7 @@ func runPlatform(ctx context.Context, current string, out io.Writer) error {
 	})
 }
 
-func run(ctx context.Context, current string, out io.Writer, client *http.Client, executable func() (string, os.FileInfo, error)) error {
+func run(ctx context.Context, current string, out io.Writer, client *http.Client, progress Progress, executable func() (string, os.FileInfo, error)) error {
 	var version []string
 	if current != "dev" && current != "(devel)" {
 		var err error
@@ -39,6 +39,7 @@ func run(ctx context.Context, current string, out io.Writer, client *http.Client
 			return fmt.Errorf("current version: %w", err)
 		}
 	}
+	progress.report(Checking, 0, 0)
 	rel, err := latest(ctx, client)
 	if err != nil {
 		return fmt.Errorf("check latest release: %w", err)
@@ -59,8 +60,9 @@ func run(ctx context.Context, current string, out io.Writer, client *http.Client
 	if err != nil {
 		return err
 	}
+	progress.report(Checksums, 0, 0)
 	var sums bytes.Buffer
-	if _, err := checksums.download(ctx, client, &sums); err != nil {
+	if _, err := checksums.download(ctx, client, &sums, nil); err != nil {
 		return fmt.Errorf("download %s: %w", checksumsName, err)
 	}
 	want, err := publishedChecksum(&sums, binary.Name)
@@ -74,7 +76,7 @@ func run(ctx context.Context, current string, out io.Writer, client *http.Client
 	if err != nil {
 		return fmt.Errorf("locate running executable: %w", err)
 	}
-	if err := install(ctx, path, running, binary, want, client); err != nil {
+	if err := install(ctx, path, running, binary, want, client, progress); err != nil {
 		return fmt.Errorf("install %s: %w", rel.Tag, err)
 	}
 	status(out, "Updated hoshi from %s to %s.\n", current, rel.Tag)
@@ -102,7 +104,7 @@ func checkTarget(info, running os.FileInfo) error {
 	return nil
 }
 
-func install(ctx context.Context, path string, running os.FileInfo, binary asset, want string, client *http.Client) error {
+func install(ctx context.Context, path string, running os.FileInfo, binary asset, want string, client *http.Client, progress Progress) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("executable path is not absolute")
 	}
@@ -136,16 +138,18 @@ func install(ctx context.Context, path string, running os.FileInfo, binary asset
 	defer root.Remove(stage)
 	defer f.Close()
 
-	actual, err := binary.download(ctx, client, f)
+	actual, err := binary.download(ctx, client, f, progress)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", binary.Name, err)
 	}
+	progress.report(Verifying, 0, 0)
 	if actual != want {
 		return errors.New("binary SHA-256 does not match SHA256SUMS")
 	}
 	if err := checkELF(f, uint64(binary.Size), runtime.GOARCH); err != nil {
 		return err
 	}
+	progress.report(Installing, 0, 0)
 	initialStage, err := f.Stat()
 	if err != nil {
 		return err

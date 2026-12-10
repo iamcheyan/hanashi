@@ -94,6 +94,14 @@ func isSlashCommand(msg string) bool {
 	return true
 }
 
+// recallPrompt preserves literal slash-prefixed prompts when they are submitted again.
+func recallPrompt(text string) string {
+	if isSlashCommand(text) || strings.HasPrefix(text, "//") {
+		return "/" + text
+	}
+	return text
+}
+
 func isImageExt(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg":

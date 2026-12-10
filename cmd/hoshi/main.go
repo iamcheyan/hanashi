@@ -37,7 +37,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if err := update.Run(ctx, version, out); err != nil {
+		ui := app{out: out, lang: "en"}
+		if err := ui.installUpdate(ctx); err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
 		}
@@ -509,10 +510,17 @@ func (a *app) runUpdate() {
 		a.line(fmt.Sprintf(a.tr("当前平台 %s/%s 不支持在线更新。", "Self-update is unavailable on %s/%s.", "このプラットフォーム %s/%s ではオンライン更新を利用できません。"), runtime.GOOS, runtime.GOARCH))
 		return
 	}
-	a.line(a.tr("正在检查更新…", "Checking for updates…", "更新を確認中…"))
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	checking := terminal.NewProgress(a.out, a.tr("正在检查更新", "Checking for updates", "更新を確認中"))
+	ctx, cancel := context.WithTimeout(interrupt, 30*time.Second)
 	latest, available, err := update.Check(ctx, version)
 	cancel()
+	checking.Close()
+	if interrupt.Err() != nil {
+		a.line(a.tr("已取消更新。", "Update cancelled.", "更新をキャンセルしました。"))
+		return
+	}
 	if err != nil {
 		a.problem(err)
 		return
@@ -530,8 +538,8 @@ func (a *app) runUpdate() {
 		a.line(a.tr("已取消更新。", "Update cancelled.", "更新をキャンセルしました。"))
 		return
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
-	err = update.Run(ctx, version, a.out)
+	ctx, cancel = context.WithTimeout(interrupt, 10*time.Minute)
+	err = a.installUpdate(ctx)
 	cancel()
 	if err != nil {
 		a.problem(err)
@@ -648,7 +656,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	if !a.literalInput && !hasPaste && isSlashCommand(msg) {
 		a.draft = pending
 		if a.editor != nil {
-			a.editor.Remember(msg)
+			a.editor.RememberCommand(msg)
 		}
 		return a.command(msg)
 	}
@@ -754,7 +762,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		return true
 	}
 	if a.editor != nil && msg != "" {
-		a.editor.Remember(msg)
+		a.editor.Remember(recallPrompt(msg))
 	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
@@ -1358,10 +1366,17 @@ func (a *app) command(msg string) bool {
 				a.problem(errors.New(a.tr("省 Token 模式已开启，RAG 已停用。先关闭 eco 再构建索引。", "Token-saver mode is on; turn /eco off before building the index.", "トークン節約モードが有効なため、先に /eco をオフにしてください。")))
 				break
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
 			err := a.buildIndex(ctx)
 			cancel()
-			a.problem(err)
+			interrupted := interrupt.Err() != nil
+			stop()
+			if interrupted && err != nil {
+				a.line(a.tr("已取消索引构建。", "Index build cancelled.", "インデックスの構築をキャンセルしました。"))
+			} else {
+				a.problem(err)
+			}
 		case "clear":
 			a.problem(a.clearSemanticIndex())
 			a.line(a.tr("语义索引已清除。", "Semantic index cleared.", "セマンティックインデックスを削除しました。"))

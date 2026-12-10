@@ -129,6 +129,19 @@ func TestAtomicImagesAndMiddleInsertion(t *testing.T) {
 	}
 }
 
+func TestHistoryArrowsRecallPromptsOnly(t *testing.T) {
+	ed, _ := withKeys(t, "\x1b[A\x1b[A\r\x1b[A\x1b[A\x1b[B\r\x1b[A\x1b[B\r\x12/help\r\r")
+	ed.RememberCommand("/model")
+	ed.Remember("first prompt")
+	ed.RememberCommand("/help")
+	ed.Remember("second prompt")
+	ed.RememberCommand("/tokens")
+	for _, want := range []string{"first prompt", "second prompt", "draft", "/help"} {
+		parts, err := ed.Read([]Part{{Text: "draft"}}, nil, nil)
+		requireParts(t, parts, err, Part{Text: want})
+	}
+}
+
 func TestHistorySearchAndReuse(t *testing.T) {
 	ed, _ := withKeys(t, "\x1b[A\x1b[A\x1b[B\x1b[B\r\x12猫\x12\r!\r\x03\x04")
 	img := chat.Image{Name: "keep.png"}

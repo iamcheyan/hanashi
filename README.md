@@ -127,7 +127,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 图片文件、列表或移除 | `/image <路径>`、`/image list`、`/image drop [序号或 all]` |
 | 会话记忆 | `/new`、`/history [关键词]`、`/session`（查看信息）、`/resume [ID]`（搜索并恢复）、`/name [名称]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export`、`/import <Pi JSONL 路径>` |
 | 复制回答 | `/copy` 将最近一条回答复制到系统剪贴板（Linux 使用 wl-copy 或 xclip，macOS 使用 pbcopy，Windows 使用 clip.exe） |
-| 输入历史 | 方向键、Ctrl+R |
+| 输入历史 | ↑ / ↓ 只翻历史提问，Ctrl+R 可搜索提问和本次会话中执行的命令 |
 | 用量与上下文 | `/tokens` 查看实际用量，`/clear` 只清空发送上下文 |
 | 界面语言 | `/lang zh`、`/lang en`、`/lang ja`，也可用 `--lang` |
 

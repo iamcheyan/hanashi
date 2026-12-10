@@ -66,7 +66,7 @@ type Editor struct {
 	in      *os.File
 	out     io.Writer
 	input   input
-	history []string
+	history []historyEntry
 	bottom  func(int) []string
 	anchor  bottomAnchor
 }
@@ -108,19 +108,28 @@ func New(in *os.File, out io.Writer) *Editor {
 	return &Editor{in: in, out: out, input: input{r: bufio.NewReader(in)}}
 }
 
-// Remember adds text to this session's history. Call it only for input the
-// caller wants to recall; Read never records drafts or attachments itself.
-func (e *Editor) Remember(text string) {
-	text = cleanText(text)
-	if strings.TrimSpace(text) == "" || (len(e.history) > 0 && e.history[len(e.history)-1] == text) {
+type historyEntry struct {
+	text    string
+	command bool
+}
+
+// Remember records a prompt for arrow-key recall and history search.
+func (e *Editor) Remember(text string) { e.remember(text, false) }
+
+// RememberCommand records a command for history search only.
+func (e *Editor) RememberCommand(text string) { e.remember(text, true) }
+
+func (e *Editor) remember(text string, command bool) {
+	entry := historyEntry{cleanText(text), command}
+	if strings.TrimSpace(entry.text) == "" || (len(e.history) > 0 && e.history[len(e.history)-1] == entry) {
 		return
 	}
 	const limit = 500
 	if len(e.history) == limit {
 		copy(e.history, e.history[1:])
-		e.history[len(e.history)-1] = text
+		e.history[len(e.history)-1] = entry
 	} else {
-		e.history = append(e.history, text)
+		e.history = append(e.history, entry)
 	}
 }
 
@@ -234,7 +243,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			if search != nil {
 				lead = prompt + "(reverse search: " + singleLine(search.query) + ") "
 				if search.match >= 0 {
-					view = cellsFor(e.history[search.match])
+					view = cellsFor(e.history[search.match].text)
 					pos = len(view)
 				}
 			}
@@ -270,7 +279,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 				continue
 			default:
 				if search.match >= 0 {
-					d.recall(e.history[search.match])
+					d.recall(e.history[search.match].text)
 				}
 				search = nil
 				h = len(e.history)
@@ -406,21 +415,28 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 		case keyDelete:
 			d.remove(d.pos)
 		case keyUp:
-			if h > 0 {
+			previous := h - 1
+			for previous >= 0 && e.history[previous].command {
+				previous--
+			}
+			if previous >= 0 {
 				if h == len(e.history) {
 					saved = d
 					saved.cells = slices.Clone(d.cells)
 				}
-				h--
-				d.recall(e.history[h])
+				h = previous
+				d.recall(e.history[h].text)
 			}
 		case keyDown:
 			if h < len(e.history) {
 				h++
+				for h < len(e.history) && e.history[h].command {
+					h++
+				}
 				if h == len(e.history) {
 					d = saved
 				} else {
-					d.recall(e.history[h])
+					d.recall(e.history[h].text)
 				}
 			}
 		case 15, 20: // Ctrl+O / Ctrl+T live mode toggles
@@ -469,7 +485,7 @@ type historySearch struct {
 	match int
 }
 
-func (s *historySearch) update(k key, text string, history []string) {
+func (s *historySearch) update(k key, text string, history []historyEntry) {
 	from := len(history) - 1
 	switch k {
 	case keyText, keyPaste:
@@ -482,7 +498,7 @@ func (s *historySearch) update(k key, text string, history []string) {
 		from = s.match - 1
 	}
 	for i := from; i >= 0; i-- {
-		if strings.Contains(history[i], s.query) {
+		if strings.Contains(history[i].text, s.query) {
 			s.match = i
 			return
 		}
