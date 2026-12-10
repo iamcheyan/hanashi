@@ -297,6 +297,25 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 func (b *OpenAI) SupportsTools() bool { return b != nil }
 
 func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Result {
+	if b != nil && b.anthropic {
+		var reply reply
+		if err := ctx.Err(); err != nil {
+			return reply.result(ctx, "error", err)
+		}
+		if err := validateSend(req); err != nil {
+			return reply.result(ctx, "error", err)
+		}
+		if req.Thinking == ThinkingOn {
+			return reply.result(ctx, "error", errors.New("explicit Anthropic thinking is not supported; use /think auto or /think off"))
+		}
+		if req.MaxOutput == 0 {
+			limit, err := b.anthropicOutputLimit(ctx, req.Model)
+			if err != nil {
+				return reply.result(ctx, "error", err)
+			}
+			req.MaxOutput = limit
+		}
+	}
 	if len(req.Tools) == 0 || !req.hasToolHandler() || !b.SupportsTools() {
 		return b.sendOnce(ctx, req, onText)
 	}
@@ -326,11 +345,6 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	payload, err := openAIPayload(req, b.stream, isOllamaEndpoint(b.endpoint))
 	if err != nil {
 		return fail(err)
-	}
-	// Let compatible services use their own default instead of sending the
-	// application's default ceiling, which can exceed the model's context.
-	if req.MaxOutput == 256000 && !b.LocalOllama() {
-		payload.MaxTokens = 0
 	}
 	if _, registered := ProviderForEndpoint(b.endpoint.String()); registered && !b.LocalOllama() && req.Thinking == ThinkingOff {
 		payload.ReasoningEffort = ""

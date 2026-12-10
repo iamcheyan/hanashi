@@ -74,8 +74,12 @@ func cellsFor(text string) []cell {
 	return cells
 }
 
+func foldsPaste(text string) bool {
+	return pasteLines(text) > 10 || utf8.RuneCountInString(text) > 1000
+}
+
 func (d *draft) insertPaste(text string) {
-	if pasteLines(text) > 10 || utf8.RuneCountInString(text) > 1000 {
+	if foldsPaste(text) {
 		d.seq++
 		d.cells = slices.Insert(d.cells, d.pos, cell{Part: Part{Paste: &text}, seq: d.seq})
 		d.pos++
@@ -151,6 +155,18 @@ func (d *draft) dropNewest() {
 		}
 	}
 	d.remove(newest)
+}
+
+func (d *draft) recallDraft(recalled draft) {
+	// Only the current draft's pending images follow history navigation.
+	for _, c := range d.cells {
+		if c.Image != nil {
+			recalled.seq++
+			c.seq = recalled.seq
+			recalled.cells = append(recalled.cells, c)
+		}
+	}
+	*d = recalled
 }
 
 func (d *draft) recall(text string) {

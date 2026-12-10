@@ -110,18 +110,52 @@ func New(in *os.File, out io.Writer) *Editor {
 
 type historyEntry struct {
 	text    string
+	parts   []Part
 	command bool
 }
 
+func (h historyEntry) draft() draft {
+	if len(h.parts) != 0 {
+		return newDraft(h.parts)
+	}
+	return newDraft([]Part{{Text: h.text}})
+}
+
 // Remember records a prompt for arrow-key recall and history search.
-func (e *Editor) Remember(text string) { e.remember(text, false) }
+func (e *Editor) Remember(text string) { e.RememberRestoredPrompt(text, text) }
+
+// RememberRestoredPrompt reconstructs a draft from stored text. Editable can
+// escape slash commands when the prompt is recalled as ordinary text.
+func (e *Editor) RememberRestoredPrompt(text, editable string) {
+	entry := historyEntry{text: editable}
+	if text = cleanText(text); foldsPaste(text) {
+		entry.parts = []Part{{Paste: &text}}
+	}
+	e.remember(entry)
+}
+
+// RememberPrompt keeps the original input layout for in-session arrow recall.
+// Images remain separate from prompt history.
+func (e *Editor) RememberPrompt(text string, parts []Part) {
+	entry := historyEntry{text: text}
+	for _, part := range parts {
+		if part.Image == nil {
+			entry.parts = append(entry.parts, part)
+		}
+	}
+	e.remember(entry)
+}
 
 // RememberCommand records a command for history search only.
-func (e *Editor) RememberCommand(text string) { e.remember(text, true) }
+func (e *Editor) RememberCommand(text string) { e.remember(historyEntry{text: text, command: true}) }
 
-func (e *Editor) remember(text string, command bool) {
-	entry := historyEntry{cleanText(text), command}
-	if strings.TrimSpace(entry.text) == "" || (len(e.history) > 0 && e.history[len(e.history)-1] == entry) {
+func (e *Editor) remember(entry historyEntry) {
+	entry.text = cleanText(entry.text)
+	if strings.TrimSpace(entry.text) == "" {
+		return
+	}
+	if last := len(e.history) - 1; last >= 0 && e.history[last].text == entry.text && e.history[last].command == entry.command {
+		e.history[last] = entry
 		return
 	}
 	const limit = 500
@@ -134,10 +168,10 @@ func (e *Editor) remember(text string, command bool) {
 }
 
 // ResetHistory replaces recall history when switching sessions.
-func (e *Editor) ResetHistory(texts []string) {
+func (e *Editor) ResetHistory(texts []string, editText func(string) string) {
 	e.history = nil
 	for _, text := range texts {
-		e.Remember(text)
+		e.RememberRestoredPrompt(text, editText(text))
 	}
 }
 
@@ -425,7 +459,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 					saved.cells = slices.Clone(d.cells)
 				}
 				h = previous
-				d.recall(e.history[h].text)
+				d.recallDraft(e.history[h].draft())
 			}
 		case keyDown:
 			if h < len(e.history) {
@@ -436,7 +470,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 				if h == len(e.history) {
 					d = saved
 				} else {
-					d.recall(e.history[h].text)
+					d.recallDraft(e.history[h].draft())
 				}
 			}
 		case 15, 20: // Ctrl+O / Ctrl+T live mode toggles

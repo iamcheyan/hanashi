@@ -248,3 +248,13 @@ func TestBedrockSDKConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestBedrockDefaultDefersToModelOutputLimit(t *testing.T) {
+	input, err := bedrockInput(Request{Model: "anthropic.claude-sonnet-4-5", Text: "test", Thinking: ThinkingOn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.InferenceConfig != nil || input.AdditionalModelRequestFields == nil {
+		t.Fatalf("unexpected input: %+v", input)
+	}
+}

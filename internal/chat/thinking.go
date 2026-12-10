@@ -58,7 +58,7 @@ func bedrockThinking(req Request) (map[string]any, error) {
 			return nil, nil // Manual thinking on these models is opt-in.
 		}
 		const budget = 1024
-		if req.MaxOutput <= budget {
+		if req.MaxOutput > 0 && req.MaxOutput <= budget {
 			return nil, fmt.Errorf("this model needs --max-output-tokens greater than %d to enable thinking (or use /think off)", budget)
 		}
 		thinking["type"] = "enabled"

@@ -8,7 +8,7 @@ import (
 // or transient actions (--help, --current-model, --check-clipboard, update).
 func (a *app) rememberStartup(opt store.Options) {
 	if opt.Provider != "" || opt.Endpoint != "" || opt.Region != "" || opt.Profile != "" ||
-		opt.Thinking != "" || opt.ResponseTimeout != "" || opt.MaxInput != 0 || opt.MaxOutput != 0 ||
+		opt.Thinking != "" || opt.ResponseTimeout != "" || opt.MaxInput != 0 || opt.MaxOutputSet || opt.MaxOutput != 0 ||
 		opt.NoSaveImages || opt.SaveImages != nil || opt.Stream != nil || opt.NoTools || opt.Tools != nil ||
 		opt.Eco != nil || opt.Style != "" {
 		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
@@ -33,8 +33,9 @@ func (a *app) rememberStartup(opt store.Options) {
 			if opt.MaxInput != 0 {
 				p.MaxInput = a.cfg.MaxInput
 			}
-			if opt.MaxOutput != 0 {
-				p.MaxOutput = a.cfg.MaxOutput
+			if opt.MaxOutputSet || opt.MaxOutput != 0 {
+				limit := a.cfg.MaxOutput
+				p.MaxOutput = &limit
 			}
 			if opt.NoSaveImages || opt.SaveImages != nil {
 				value := a.cfg.SaveImages

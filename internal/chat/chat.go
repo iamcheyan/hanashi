@@ -116,7 +116,7 @@ var (
 	modelID          = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:_/-]*$`)
 	errModel         = errors.New("invalid model ID or ARN")
 	errManagedPrompt = errors.New("Prompt Management ARNs are not supported; use a model ID or inference profile ID/ARN")
-	errLimits        = errors.New("input and output token limits must be positive integers")
+	errLimits        = errors.New("input token budget must be positive and output limit must be nonnegative")
 	errEmpty         = errors.New("enter a message or attach an image")
 	errImageSize     = errors.New("image dimensions must be positive integers")
 	errImage         = errors.New("images must contain inline bytes in a supported format")
@@ -138,7 +138,7 @@ func validateCurrent(req Request) error {
 	if strings.Contains(req.Model, ":prompt/") || strings.Contains(req.Model, ":prompt-version/") {
 		return errManagedPrompt
 	}
-	if req.MaxOutput < 1 {
+	if req.MaxOutput < 0 {
 		return errLimits
 	}
 	if !hasText(req.Text) && len(req.Images) == 0 {

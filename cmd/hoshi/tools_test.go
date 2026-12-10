@@ -514,7 +514,7 @@ func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
 		cfg: store.Settings{
 			Provider:  "openai",
 			MaxInput:  4000000,
-			MaxOutput: 256000,
+			MaxOutput: 0,
 			MaxEdge:   1568,
 			MaxBytes:  1500000,
 			Tools:     true,
@@ -536,11 +536,11 @@ func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
 		t.Fatalf("normal mode unexpected: history=%d system=%q", len(req0.History), req0.System)
 	}
 
-	// /style brief injects concise instruction and caps default output at 768
+	// /style brief injects concise instruction and preserves the configured output budget
 	a.command("/style brief")
 	a.dispatch([]terminal.Part{{Text: "what is a mutex?"}})
 	req1 := backend.requests[1]
-	if !strings.Contains(req1.System, "Reply concisely") || req1.MaxOutput != briefMaxOutput {
+	if !strings.Contains(req1.System, "Reply concisely") || req1.MaxOutput != a.cfg.MaxOutput {
 		t.Fatalf("brief mode unexpected: maxOut=%d system=%q", req1.MaxOutput, req1.System)
 	}
 

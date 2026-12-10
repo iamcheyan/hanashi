@@ -68,7 +68,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&prompt, "p", "", "send one message and exit (shorthand)")
 	flags.StringVar(&stdinFlag, "stdin", "", "read message text from stdin (use --stdin -)")
 	flags.IntVar(&opt.MaxInput, "max-input-tokens", 0, "estimated input token budget")
-	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "maximum output tokens")
+	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "maximum output tokens (0 uses the service default)")
 	flags.BoolVar(&opt.NoHistory, "no-history", false, "do not read or save chat history or preferences")
 	flags.BoolVar(&opt.NoSaveImages, "no-save-images", false, "remember not to save new image bytes")
 	flags.BoolVar(&opt.NoTools, "no-tools", false, "disable read-only workspace tools (chat only)")
@@ -92,6 +92,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "max-output-tokens":
+			opt.MaxOutputSet = true
 		case "save-images":
 			opt.SaveImages = &saveImages
 		case "stream":
@@ -673,6 +675,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.requestFailed = true
 		return true
 	}
+	beforeInlineImages := msg
 	if !a.literalInput && strings.TrimSpace(msg) != "" {
 		rewritten, inlineImgs, imgErr := a.extractInlineImages(msg)
 		if imgErr != nil {
@@ -743,11 +746,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			inputBudget -= reserve + schemaBudget
 		}
 	}
-	maxOutput := a.cfg.MaxOutput
-	if a.cfg.Style == "brief" && maxOutput == 256000 {
-		maxOutput = briefMaxOutput
-	}
-	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: maxOutput, Thinking: a.cfg.Thinking}, inputBudget)
+	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: a.cfg.MaxOutput, Thinking: a.cfg.Thinking}, inputBudget)
 	if err == nil && len(toolDefinitions) > 0 {
 		estimated += schemaBudget
 		req.ToolRichHandler = a.workspaceRichToolHandler
@@ -762,7 +761,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		return true
 	}
 	if a.editor != nil && msg != "" {
-		a.editor.Remember(recallPrompt(msg))
+		if msg == beforeInlineImages {
+			a.editor.RememberPrompt(recallPrompt(msg), parts)
+		} else {
+			a.editor.RememberRestoredPrompt(msg, recallPrompt(msg))
+		}
 	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
@@ -838,7 +841,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	a.problem(result.Err)
 	if result.Err == nil && result.StopReason == "max_tokens" {
-		a.line(a.tr("已达到输出上限。", "Output token limit reached.", "出力トークン上限に達しました。"))
+		a.line(a.tr("模型服务报告输出被截断，请继续提问以接续回答。", "The model service truncated the response. Ask to continue.", "モデルサービスが回答を打ち切りました。続きを依頼してください。"))
 	}
 	t := store.Turn{Model: a.effectiveModel(), User: msg, Assistant: result.Text, Usage: result.Usage, Status: status, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
 	if price, ok := a.modelPrice(t.Model); ok {

@@ -495,7 +495,7 @@ func TestOpenAICompatibleRejectedOptionalParameter(t *testing.T) {
 			}))
 			defer server.Close()
 			var streamed strings.Builder
-			req := Request{Model: "mlx-community/Qwen4-35B-A3B-6bit", Text: "hi", MaxOutput: 256000, Thinking: tc.thinking}
+			req := Request{Model: "mlx-community/Qwen4-35B-A3B-6bit", Text: "hi", MaxOutput: 0, Thinking: tc.thinking}
 			got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), req, func(s string) { streamed.WriteString(s) })
 			if tc.wantRetry {
 				if calls.Load() != 2 || got.Err != nil || got.Text != "OK" || streamed.String() != "OK" {

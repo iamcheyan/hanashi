@@ -58,9 +58,6 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	if err := validateSend(req); err != nil {
 		return fail(err)
 	}
-	if req.Thinking == ThinkingOn {
-		return fail(errors.New("explicit Anthropic thinking is not supported; use /think auto or /think off"))
-	}
 	payload := struct {
 		Model      string          `json:"model"`
 		System     string          `json:"system,omitempty"`
@@ -70,9 +67,6 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		Tools      []anthropicTool `json:"tools,omitempty"`
 		ToolChoice map[string]any  `json:"tool_choice,omitempty"`
 	}{Model: req.Model, System: req.System, MaxTokens: req.MaxOutput, Stream: b.stream}
-	if payload.MaxTokens == 256000 {
-		payload.MaxTokens = 4096
-	}
 	for _, turn := range req.History {
 		payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: turn.User}, oaMessage{Role: "assistant", Content: turn.Assistant})
 	}
@@ -348,4 +342,29 @@ func (b *OpenAI) listAnthropicModels(ctx context.Context) ([]string, error) {
 		cursor = page.LastID
 		seen[cursor] = true
 	}
+}
+
+// Messages requires max_tokens. Read the model's advertised maximum instead of
+// imposing a client-selected default on every model.
+func (b *OpenAI) anthropicOutputLimit(ctx context.Context, model string) (int, error) {
+	if strings.Contains(model, "/") {
+		return 0, errors.New("model output capacity lookup requires an Anthropic model ID; configure --max-output-tokens for custom model IDs")
+	}
+	response, err := b.modelRequest(ctx, http.MethodGet, "/v1/models/"+model, nil)
+	if err != nil {
+		return 0, fmt.Errorf("read model output capacity: %w; configure --max-output-tokens for services without model metadata", err)
+	}
+	defer response.Body.Close()
+	var metadata anthropicModelInfo
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&metadata); err != nil {
+		return 0, errOAReply
+	}
+	if metadata.MaxTokens < 1 {
+		return 0, errors.New("model metadata has no output capacity; configure --max-output-tokens for this Anthropic service")
+	}
+	return metadata.MaxTokens, nil
+}
+
+type anthropicModelInfo struct {
+	MaxTokens int `json:"max_tokens"`
 }

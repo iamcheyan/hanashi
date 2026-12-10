@@ -54,7 +54,7 @@ func TestProviderCredentialsStayAtConfiguredEndpoint(t *testing.T) {
 	if err != nil || len(models) != 1 || models[0] != "example-model" {
 		t.Fatalf("models=%v err=%v", models, err)
 	}
-	result := b.Send(context.Background(), Request{Model: "example-model", Text: "hi", MaxOutput: 256000, Thinking: ThinkingOff}, nil)
+	result := b.Send(context.Background(), Request{Model: "example-model", Text: "hi", MaxOutput: 0, Thinking: ThinkingOff}, nil)
 	if result.Err != nil || result.Text != "hello" || calls != 2 {
 		t.Fatalf("result=%+v calls=%d", result, calls)
 	}
@@ -149,5 +149,30 @@ func TestSharedProviderEndpointUsesFirstAvailableCredential(t *testing.T) {
 	available := AvailableProviders()
 	if len(available) != 1 || available[0].Name != "Anthropic" {
 		t.Fatalf("ambiguous discovery=%+v", available)
+	}
+}
+
+func TestAnthropicDefaultUsesAdvertisedOutputLimit(t *testing.T) {
+	clearProviderEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models/claude-example":
+			fmt.Fprint(w, "{\"max_tokens\":64000}")
+		case "/v1/messages":
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["max_tokens"] != float64(64000) {
+				t.Errorf("expected advertised output limit, got %v (%v)", payload["max_tokens"], err)
+			}
+			fmt.Fprint(w, "{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\"}")
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("ANTHROPIC_BASE_URL", server.URL+"/v1")
+	b := NewOpenAI(server.URL+"/v1/chat/completions", false)
+	if result := b.Send(context.Background(), Request{Model: "claude-example", Text: "test"}, nil); result.Err != nil || result.Text != "ok" {
+		t.Fatalf("unexpected response: %+v", result)
 	}
 }

@@ -162,7 +162,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 
 Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，支持文本、PNG/JPEG、流式与非流式回复。其余登记渠道使用 OpenAI 兼容接口和 Bearer 鉴权。所有这些渠道在内部统一使用 provider=openai，AWS Bedrock 继续使用已有 AWS 凭据链，Ollama 继续自动发现本机模型。
 
-OpenAI 兼容端点在默认输出上限 256000 时省略 max_tokens，以使用服务默认值。本机 Ollama 沿用其输出预算，Anthropic 使用 4096。用 --max-output-tokens 指定其他值可明确控制上限。兼容云端的 /think off 使用模型默认推理行为并过滤回复中的推理标记，/think on 仍要求模型支持 reasoning_effort=low。Anthropic 显式 /think on 暂未支持，可用 /think auto 或 /think off。各服务的图片能力、推理参数和可用模型由实际账号决定。
+Hoshi 默认不设输出 Token 上限。OpenAI 兼容端点（含本机 Ollama）和 Bedrock 使用模型服务的默认值。Anthropic Messages API 要求填写 max_tokens，Hoshi 会查询模型元数据并使用服务公布的最大值。可以用 --max-output-tokens 显式设定上限，或用 --max-output-tokens 0 恢复默认。兼容云端的 /think off 使用模型默认推理行为并过滤回复中的推理标记，/think on 仍要求模型支持 reasoning_effort=low。Anthropic 显式 /think on 暂未支持，可用 /think auto 或 /think off。各服务的图片能力、推理参数和可用模型由实际账号决定。
 
 识别依据是环境变量名称和登记端点。任意裸 Token、订阅账号 OAuth、AWS 以外的云平台凭据链仍需各自适配。自动发现覆盖凭据存在性与模型目录查询，实际发送时由服务验证授权。
 
@@ -197,7 +197,7 @@ OpenAI 兼容端点在默认输出上限 256000 时省略 max_tokens，以使用
 
 `/style` 支持 `brief`、`normal`、`detailed` 和 `chat-only`，默认 `normal` 不注入任何额外风格词。选择会立即保存：
 
-- `brief`：短英文指令要求先给结论、只保留必要细节、答完即止，禁止开场白、重复和结束语；未显式设置输出上限时，兜底限制为 768 Token。对 4B 小模型比“请回答简单一点”这类抽象措辞更有效。
+- `brief`：短英文指令要求先给结论、只保留必要细节、答完即止，禁止开场白、重复和结束语。对 4B 小模型比“请回答简单一点”这类抽象措辞更有效。
 - `detailed`：要求展开推理、关键细节、边界条件和具体示例；涉及代码时给出准确的文件与行号。
 - `chat-only`：纯聊天。明确要求模型直接回答问题，并暂停文件工具、语义检索和联网搜索。切回其他风格后按原工具设置运行。
 - 回复语言始终跟随用户提问，不会因为指令是英文而改成英文回答。

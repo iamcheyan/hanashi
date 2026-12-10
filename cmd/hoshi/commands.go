@@ -157,9 +157,9 @@ func (a *app) openSession(s store.Session) {
 	if a.editor != nil {
 		var messages []string
 		for _, turn := range s.Turns {
-			messages = append(messages, recallPrompt(turn.User))
+			messages = append(messages, turn.User)
 		}
-		a.editor.ResetHistory(messages)
+		a.editor.ResetHistory(messages, recallPrompt)
 	}
 	a.line(s.ID + " · " + s.Name)
 	a.showModel()
@@ -442,15 +442,11 @@ func (a *app) compactContext() {
 		return
 	}
 	compactPrompt := "Summarize our conversation so far into concise bullet points. Preserve key facts, file paths, decisions, and open questions. Output only the summary."
-	maxOut := min(a.cfg.MaxOutput, 1024)
-	if maxOut < 1 {
-		maxOut = 1024
-	}
 	req, _, _, err := chat.Trim(chat.Request{
 		Model:     a.session.Model,
 		Text:      compactPrompt,
 		History:   history,
-		MaxOutput: maxOut,
+		MaxOutput: a.cfg.MaxOutput,
 		Thinking:  a.cfg.Thinking,
 	}, a.cfg.MaxInput)
 	if err != nil {
@@ -468,6 +464,10 @@ func (a *app) compactContext() {
 	stopSpinner()
 	if result.Err != nil {
 		a.problem(result.Err)
+		return
+	}
+	if result.StopReason == "max_tokens" {
+		a.line(a.tr("模型服务截断了摘要，已保留原上下文。", "The model service truncated the summary. The original context is preserved.", "モデルサービスが要約を打ち切りました。元の文脈を保持しました。"))
 		return
 	}
 	summary := strings.TrimSpace(result.Text)

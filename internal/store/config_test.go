@@ -20,7 +20,8 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 		p.Provider = "openai"
 		p.Thinking = "off"
 		p.ResponseTimeout = "10m"
-		p.MaxOutput = 2048
+		limit := 2048
+		p.MaxOutput = &limit
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -34,7 +35,7 @@ func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 		t.Fatalf("explicit state: %+v, %v", explicit, err)
 	}
 	private, err := Load(Options{NoHistory: true})
-	if err != nil || private.Provider != "bedrock" || private.Thinking != "off" || private.MaxInput != 4000000 || private.MaxOutput != 256000 {
+	if err != nil || private.Provider != "bedrock" || private.Thinking != "off" || private.MaxInput != 4000000 || private.MaxOutput != 0 {
 		t.Fatalf("private state: %+v, %v", private, err)
 	}
 }
@@ -358,6 +359,29 @@ func TestSearchConfigDefaultsAndValidation(t *testing.T) {
 		writeTestFile(t, path, text)
 		if _, err := Load(Options{ConfigPath: path}); err == nil {
 			t.Fatalf("accepted invalid search config %q", text)
+		}
+	}
+}
+
+func TestOutputLimitDefaultAndMigration(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, tc := range []struct {
+		input        string
+		explicitZero bool
+		want         int
+	}{
+		{"[chat]\nmax_output_tokens = 256000\n", false, 0},
+		{"[chat]\nmax_output_tokens = 900\n", false, 900},
+		{"[chat]\nmax_output_tokens = 900\n", true, 0},
+	} {
+		if err := os.WriteFile(path, []byte(tc.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(Options{ConfigPath: path, MaxOutputSet: tc.explicitZero})
+		if err != nil || got.MaxOutput != tc.want {
+			t.Fatalf("%q: limit=%d want=%d, err=%v", tc.input, got.MaxOutput, tc.want, err)
 		}
 	}
 }

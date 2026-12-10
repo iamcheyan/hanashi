@@ -50,7 +50,6 @@ const (
 	ecoHistoryTurns = 4
 	ecoToolRounds   = 4
 	ecoToolCalls    = 8
-	briefMaxOutput  = 768
 )
 
 type toolLimits struct {

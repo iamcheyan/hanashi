@@ -24,7 +24,7 @@ type RuntimePreferences struct {
 	Thinking        string `json:"thinking,omitempty"`
 	ResponseTimeout string `json:"response_timeout,omitempty"`
 	MaxInput        int    `json:"max_input,omitempty"`
-	MaxOutput       int    `json:"max_output,omitempty"`
+	MaxOutput       *int   `json:"max_output,omitempty"`
 	SaveImages      *bool  `json:"save_images,omitempty"`
 	Stream          *bool  `json:"stream,omitempty"`
 	Tools           *bool  `json:"tools,omitempty"`
@@ -160,7 +160,7 @@ func validatePreferences(p RuntimePreferences) error {
 		}
 	}
 	if p.MaxInput != 0 && (p.MaxInput < 64 || p.MaxInput > 4000000) ||
-		p.MaxOutput != 0 && (p.MaxOutput < 1 || p.MaxOutput > 256000) ||
+		p.MaxOutput != nil && (*p.MaxOutput < 0 || *p.MaxOutput > 2147483647) ||
 		p.MaxEdge != 0 && (p.MaxEdge < 64 || p.MaxEdge > 8000) ||
 		p.MaxBytes != 0 && (p.MaxBytes < 1024 || p.MaxBytes > 3750000) {
 		return errors.New("invalid numeric preference")

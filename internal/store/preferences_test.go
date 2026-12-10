@@ -157,7 +157,8 @@ func TestRuntimePreferencesConcurrentUpdatesDoNotLoseFields(t *testing.T) {
 				case "input":
 					p.MaxInput = 4096
 				case "output":
-					p.MaxOutput = 512
+					limit := 512
+					p.MaxOutput = &limit
 				}
 				return nil
 			}); err != nil {
@@ -167,7 +168,7 @@ func TestRuntimePreferencesConcurrentUpdatesDoNotLoseFields(t *testing.T) {
 	}
 	wg.Wait()
 	got, err := st.RuntimePreferences()
-	if err != nil || got.Provider != "bedrock" || got.Endpoint == "" || got.Region == "" || got.Profile == "" || got.Thinking == "" || got.ResponseTimeout == "" || got.MaxInput == 0 || got.MaxOutput == 0 {
+	if err != nil || got.Provider != "bedrock" || got.Endpoint == "" || got.Region == "" || got.Profile == "" || got.Thinking == "" || got.ResponseTimeout == "" || got.MaxInput == 0 || got.MaxOutput == nil {
 		t.Fatalf("concurrent updates lost data: %#v, %v", got, err)
 	}
 }

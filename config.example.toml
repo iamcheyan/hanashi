@@ -8,7 +8,7 @@
 [chat]
 provider = "bedrock"     # 改为 "openai" 启用 OpenAI 兼容后端
 max_input_tokens = 4000000 # 本地估算预算，非模型的精确 Token 限制；默认值为支持的上限
-max_output_tokens = 256000  # 请求的输出上限；默认值为支持的上限
+max_output_tokens = 0      # 0 使用服务默认值，正数显式设置输出上限
 system_prompt = ""       # 留空时不发送系统提示词
 # thinking = "off"       # 默认关闭思考；可改为 auto 或 on
 # tools = true           # 默认启用只读工作区工具（ls / find / grep / read）；设为 false 仅纯聊天

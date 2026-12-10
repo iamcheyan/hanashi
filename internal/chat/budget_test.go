@@ -27,7 +27,7 @@ func TestTrimRejectsInvalidInput(t *testing.T) {
 	for name, mutate := range map[string]func(*Request){
 		"model":            func(r *Request) { r.Model = "bad model" },
 		"managed prompt":   func(r *Request) { r.Model = "arn:aws:bedrock:us-east-1:123:prompt/example" },
-		"output":           func(r *Request) { r.MaxOutput = 0 },
+		"output":           func(r *Request) { r.MaxOutput = -1 },
 		"empty":            func(r *Request) { r.Text = " \n　" },
 		"image format":     func(r *Request) { r.Images = []Image{{Data: []byte{1}, Format: "svg", Width: 1, Height: 1}} },
 		"image dimensions": func(r *Request) { r.Images = []Image{{Data: []byte{1}, Format: "png", Width: 0, Height: 1}} },

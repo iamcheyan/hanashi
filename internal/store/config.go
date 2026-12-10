@@ -18,11 +18,11 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
-// Options holds command-line overrides. Empty strings and zero limits are unset.
+// Options holds command-line overrides. MaxOutputSet distinguishes an explicit zero from an omitted option.
 type Options struct {
 	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language, Style string
 	MaxInput, MaxOutput                                                     int
-	NoHistory, NoSaveImages, NoTools, NoReadOutside                         bool
+	NoHistory, NoSaveImages, NoTools, NoReadOutside, MaxOutputSet           bool
 	Thinking, ResponseTimeout                                               string
 	SaveImages, Stream, Tools, Eco                                          *bool
 }
@@ -455,10 +455,15 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if v := prefer(o.Profile, aws["profile"]); v != nil {
 		s.Profile = r.text(v, "aws.profile", true)
 	}
-	// Keep the default budgets at the supported ceiling so Hoshi does not
-	// impose an artificial input or output cap when the user leaves them unset.
 	s.MaxInput = r.integer(prefer(int64(o.MaxInput), fallback(conversation, "max_input_tokens", int64(4000000))), 64, 4000000, "max_input_tokens")
-	s.MaxOutput = r.integer(prefer(int64(o.MaxOutput), fallback(conversation, "max_output_tokens", int64(256000))), 1, 256000, "max_output_tokens")
+	configuredOutput := fallback(conversation, "max_output_tokens", int64(0))
+	if o.MaxOutputSet || o.MaxOutput != 0 {
+		configuredOutput = int64(o.MaxOutput)
+	} else if old, ok := configuredOutput.(int64); ok && old == 256000 {
+		// Older releases wrote 256000 as the default ceiling.
+		configuredOutput = int64(0)
+	}
+	s.MaxOutput = r.integer(configuredOutput, 0, 2147483647, "max_output_tokens")
 	s.System = r.text(fallback(conversation, "system_prompt", ""), "system_prompt", false)
 	s.Tools = r.boolean(fallback(conversation, "tools", true), "chat.tools")
 	if o.Tools != nil {

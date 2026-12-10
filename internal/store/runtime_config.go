@@ -33,8 +33,8 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.MaxInput != 0 {
 		set("chat", "max_input_tokens", int64(p.MaxInput))
 	}
-	if p.MaxOutput != 0 {
-		set("chat", "max_output_tokens", int64(p.MaxOutput))
+	if p.MaxOutput != nil {
+		set("chat", "max_output_tokens", int64(*p.MaxOutput))
 	}
 	if p.MaxEdge != 0 {
 		set("images", "max_edge", int64(p.MaxEdge))

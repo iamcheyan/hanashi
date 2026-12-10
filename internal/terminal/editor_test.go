@@ -142,6 +142,28 @@ func TestHistoryArrowsRecallPromptsOnly(t *testing.T) {
 	}
 }
 
+func TestHistoryArrowsKeepOriginalPasteLayout(t *testing.T) {
+	payload := strings.Repeat("引用の行\n", 11)
+	prompt := []Part{{Text: "before "}, {Paste: &payload}, {Text: " after"}}
+	ed, _ := withKeys(t, "\x1b[A\x1b[A\x1b[B\r")
+	ed.Remember("older prompt")
+	ed.RememberPrompt("before "+payload+" after", prompt)
+	parts, err := ed.Read(nil, nil, nil)
+	requireParts(t, parts, err, prompt...)
+	ed, _ = withKeys(t, "\x1b[A"+strings.Repeat("\x1b[D", len(" after"))+"\x18\x05\r")
+	ed.RememberPrompt("before "+payload+" after", prompt)
+	parts, err = ed.Read(nil, nil, nil)
+	requireParts(t, parts, err, Part{Text: "before " + payload + " after"})
+}
+
+func TestRestoredHistoryFoldsLongPromptWithoutChangingText(t *testing.T) {
+	payload := "//" + strings.Repeat("文", 1001)
+	ed, _ := withKeys(t, "\x1b[A\r")
+	ed.ResetHistory([]string{payload}, func(text string) string { return "/" + text })
+	parts, err := ed.Read(nil, nil, nil)
+	requireParts(t, parts, err, Part{Paste: &payload})
+}
+
 func TestHistorySearchAndReuse(t *testing.T) {
 	ed, _ := withKeys(t, "\x1b[A\x1b[A\x1b[B\x1b[B\r\x12猫\x12\r!\r\x03\x04")
 	img := chat.Image{Name: "keep.png"}
@@ -232,7 +254,7 @@ func TestLiveCommandSuggestions(t *testing.T) {
 func TestResetSessionRecall(t *testing.T) {
 	ed, _ := withKeys(t, "\x1b[A\r")
 	ed.Remember("old session")
-	ed.ResetHistory([]string{"restored first", "restored last"})
+	ed.ResetHistory([]string{"restored first", "restored last"}, func(text string) string { return text })
 	parts, err := ed.Read(nil, nil, nil)
 	requireParts(t, parts, err, Part{Text: "restored last"})
 }

@@ -156,8 +156,10 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 		return nil, err
 	}
 	input := &bedrockruntime.ConverseStreamInput{
-		ModelId:         aws.String(req.Model),
-		InferenceConfig: &types.InferenceConfiguration{MaxTokens: aws.Int32(int32(req.MaxOutput))},
+		ModelId: aws.String(req.Model),
+	}
+	if req.MaxOutput > 0 {
+		input.InferenceConfig = &types.InferenceConfiguration{MaxTokens: aws.Int32(int32(req.MaxOutput))}
 	}
 	if fields != nil {
 		input.AdditionalModelRequestFields = document.NewLazyDocument(fields)
