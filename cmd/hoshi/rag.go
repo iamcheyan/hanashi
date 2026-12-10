@@ -34,7 +34,6 @@ const (
 	ragEmbeddingBatch    = 16
 	ragRequestTimeout    = 2 * time.Minute
 	ragMaxResponseBytes  = 64 << 20
-	ragToolSchemaBudget  = 240
 	ragIndexFilePerm     = 0600
 	ragIndexDirPerm      = 0700
 	ragMaxIndexFileBytes = 512 << 20
@@ -42,7 +41,7 @@ const (
 
 var semanticSearchTool = chat.ToolDefinition{
 	Name:        "semantic_search",
-	Description: "Search the workspace semantic index by meaning. Use when you know roughly what the code does but not the exact identifier; then read the returned files and lines. Returns paths, line ranges, and short snippets. Not available in /eco mode.",
+	Description: "Search the workspace semantic index by meaning. Use when you know roughly what the code does but not the exact identifier; then read the returned files and lines. Returns paths, line ranges, and short snippets.",
 	Parameters: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -696,7 +695,7 @@ func abs(n int) int {
 }
 
 func (a *app) ragAvailable() bool {
-	return a.cfg.Index.Enabled && !a.cfg.Eco
+	return a.cfg.Index.Enabled
 }
 
 func (a *app) semanticIndex() (*codeIndex, error) {
@@ -721,9 +720,6 @@ func (a *app) semanticIndex() (*codeIndex, error) {
 }
 
 func (a *app) runSemanticSearch(ctx context.Context, rawArgs string) (string, error) {
-	if a.cfg.Eco {
-		return "", errors.New("semantic_search is disabled in /eco mode")
-	}
 	var args semanticSearchArgs
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return "", errors.New("semantic_search expects a query and optional limit")
@@ -764,14 +760,10 @@ func (a *app) clearSemanticIndex() error {
 func (a *app) showIndex() {
 	if !a.cfg.Index.Enabled {
 		if a.cfg.Index.Endpoint != "" && a.cfg.Index.Model != "" {
-			a.line(a.tr("语义索引：已明确关闭（[index] enabled = false）；设为 true 后由 /eco 控制运行。", "Semantic index: explicitly off ([index] enabled = false). Set true to let /eco control it.", "セマンティックインデックス：明示的に無効（[index] enabled = false）。true にすると /eco で制御されます。"))
+			a.line(a.tr("语义索引：已明确关闭（[index] enabled = false）。", "Semantic index: explicitly off ([index] enabled = false).", "セマンティックインデックス：明示的に無効（[index] enabled = false）。"))
 			return
 		}
 		a.line(a.tr("语义索引：未启用（在 config.toml 的 [index] 中配置 endpoint 和 model 后自动启用）", "Semantic index: off (set [index] endpoint and model to enable it)", "セマンティックインデックス：無効（config.toml の [index] で endpoint と model を設定すると有効になります）"))
-		return
-	}
-	if a.cfg.Eco {
-		a.line(a.tr("语义索引：已配置，但 /eco on 停用了 RAG（索引保留，关闭 eco 后恢复）。", "Semantic index: configured, but /eco on disables RAG (index is kept for when eco is off).", "セマンティックインデックス：設定済みですが /eco on により RAG は停止中です（eco をオフにすると再開）。"))
 		return
 	}
 	index, err := a.semanticIndex()
@@ -795,9 +787,6 @@ func (a *app) showIndex() {
 func (a *app) buildIndex(ctx context.Context) error {
 	if !a.cfg.Index.Enabled {
 		return errors.New(a.tr("语义索引未启用；先在 [index] 中配置 endpoint 和 model", "Semantic index is disabled; configure [index] endpoint and model first", "セマンティックインデックスが無効です。[index] で endpoint と model を設定してください"))
-	}
-	if a.cfg.Eco {
-		return errors.New(a.tr("省 Token 模式已开启，RAG 已停用", "Token-saver mode is on; RAG is disabled", "トークン節約モードが有効なため RAG は停止中です"))
 	}
 	index, err := a.semanticIndex()
 	if err != nil {

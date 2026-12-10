@@ -14,7 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 )
 
-func TestOpenAIToolLoopHandlesStopReasonAndMissingIDAndLimitSynthesis(t *testing.T) {
+func TestOpenAIToolLoopHandlesMissingIDAndContinuesThroughManyRounds(t *testing.T) {
 	t.Run("stop reason with tool call and empty id", func(t *testing.T) {
 		calls := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,16 +57,15 @@ func TestOpenAIToolLoopHandlesStopReasonAndMissingIDAndLimitSynthesis(t *testing
 		}
 	})
 
-	t.Run("graceful synthesis when tool round limit reached", func(t *testing.T) {
+	t.Run("continues past former round and call limits", func(t *testing.T) {
 		calls := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls++
 			w.Header().Set("Content-Type", "text/event-stream")
-			if calls <= maxToolRounds {
+			if calls <= 28 {
 				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c%d\",\"type\":\"function\",\"function\":{\"name\":\"ls\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"+"data: [DONE]\n\n", calls)
 				return
 			}
-			// Final synthesis turn after budget reached.
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Summary from gathered files.\"},\"finish_reason\":\"stop\"}]}\n\n"+"data: [DONE]\n\n")
 		}))
 		defer server.Close()
@@ -81,7 +80,7 @@ func TestOpenAIToolLoopHandlesStopReasonAndMissingIDAndLimitSynthesis(t *testing
 			},
 			MaxOutput: 128,
 		}, nil)
-		if got.Err != nil || got.StopReason != "end_turn" || got.Text != "Summary from gathered files." || calls != maxToolRounds+1 {
+		if got.Err != nil || got.StopReason != "end_turn" || got.Text != "Summary from gathered files." || calls != 29 {
 			t.Fatalf("calls=%d result=%+v", calls, got)
 		}
 	})

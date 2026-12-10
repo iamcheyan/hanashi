@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	webSearchToolSchemaBudget = 180
 	webSearchMaxResponseBytes = 4 << 20
 	webSearchSnippetChars     = 600
 	webSearchMaxChars         = 6000
@@ -25,7 +24,7 @@ const (
 
 var webSearchTool = chat.ToolDefinition{
 	Name:        "web_search",
-	Description: "Search the public web for current information, documentation, or facts not present in local files. Returns titles, URLs, and short snippets. Use web_search only when local files cannot answer the question. Not available in /eco mode.",
+	Description: "Search the public web for current information, documentation, or facts not present in local files. Returns titles, URLs, and short snippets. Use web_search only when local files cannot answer the question.",
 	Parameters: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -48,13 +47,10 @@ type webSearchResult struct {
 }
 
 func (a *app) webSearchAvailable() bool {
-	return a.cfg.Search.Enabled && !a.cfg.Eco
+	return a.cfg.Search.Enabled
 }
 
 func (a *app) runWebSearch(ctx context.Context, rawArgs string) (string, error) {
-	if a.cfg.Eco {
-		return "", errors.New("web_search is disabled in /eco mode")
-	}
 	if !a.cfg.Search.Enabled {
 		return "", errors.New("web search is not configured")
 	}
@@ -289,10 +285,6 @@ func fetchSearchJSON(ctx context.Context, method, endpoint string, payload []byt
 func (a *app) showSearch() {
 	if !a.cfg.Search.Enabled {
 		a.line(a.tr("联网搜索：未启用（配置 [search] provider，或设置 TAVILY_API_KEY / BRAVE_API_KEY）", "Web search: off (configure [search] provider or set TAVILY_API_KEY / BRAVE_API_KEY)", "ウェブ検索：無効（[search] provider を設定するか TAVILY_API_KEY / BRAVE_API_KEY を設定）"))
-		return
-	}
-	if a.cfg.Eco {
-		a.line(a.tr("联网搜索：已配置，但 /eco on 已停用。", "Web search: configured, but /eco on disables it.", "ウェブ検索：設定済みですが /eco on により停止中です。"))
 		return
 	}
 	a.line(a.tr("联网搜索：", "Web search: ", "ウェブ検索：") + a.cfg.Search.Provider + " · " + a.cfg.Search.Endpoint)

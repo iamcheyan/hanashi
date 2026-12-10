@@ -41,9 +41,6 @@ func (a *app) slashCommands() []slashCommand {
 	if a.cfg.Index.Enabled {
 		indexState = a.tr("开启", "on", "有効")
 	}
-	if a.cfg.Eco {
-		indexState += " · eco"
-	}
 	return []slashCommand{
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
@@ -226,8 +223,8 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			current = "on"
 		}
 		idx, err := a.editor.Select(a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード")+" · "+current, []string{
-			"on · " + a.tr("开启（缩减历史、工具和图片用量）", "On (reduce history, tool and image usage)", "有効（履歴・ツール・画像を節約）"),
-			"off · " + a.tr("关闭（标准预算）", "Off (standard budgets)", "無効（標準予算）"),
+			"on · " + a.tr("开启（默认简洁回答）", "On (concise replies by default)", "有効（既定で簡潔に回答）"),
+			"off · " + a.tr("关闭（按回答风格设置）", "Off (use the selected response style)", "無効（回答スタイルに従う）"),
 		}, slices.Index(modes, current))
 		if err != nil {
 			return nil, false
@@ -438,17 +435,7 @@ func (a *app) compactContext() {
 		return
 	}
 	compactPrompt := "Summarize our conversation so far into concise bullet points. Preserve key facts, file paths, decisions, and open questions. Output only the summary."
-	req, _, _, err := chat.Trim(chat.Request{
-		Model:     a.session.Model,
-		Text:      compactPrompt,
-		History:   history,
-		MaxOutput: a.cfg.MaxOutput,
-		Thinking:  a.cfg.Thinking,
-	}, a.cfg.MaxInput)
-	if err != nil {
-		a.problem(err)
-		return
-	}
+	req := chat.Request{Model: a.session.Model, Text: compactPrompt, History: history, Thinking: a.cfg.Thinking}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	preview := replyPreview{out: a.out, size: a.replySize, color: a.color, immediate: a.replySize != nil}

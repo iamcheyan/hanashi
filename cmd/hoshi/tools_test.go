@@ -495,7 +495,7 @@ func TestDiscoverProjectContextHotkeysAndWelcomeBanner(t *testing.T) {
 	}
 }
 
-func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
+func TestEcoAndStylesKeepFullHistoryAndTools(t *testing.T) {
 	chdirTempWorkspace(t)
 	if err := os.WriteFile("AGENTS.md", []byte("Secret project guide marker\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -513,8 +513,8 @@ func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
 	a := &app{
 		cfg: store.Settings{
 			Provider:  "openai",
-			MaxInput:  4000000,
-			MaxOutput: 0,
+			MaxInput:  64,
+			MaxOutput: 16,
 			MaxEdge:   1568,
 			MaxBytes:  1500000,
 			Tools:     true,
@@ -536,11 +536,11 @@ func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
 		t.Fatalf("normal mode unexpected: history=%d system=%q", len(req0.History), req0.System)
 	}
 
-	// /style brief injects concise instruction and preserves the configured output budget
+	// /style brief injects concise instruction without setting an output limit.
 	a.command("/style brief")
 	a.dispatch([]terminal.Part{{Text: "what is a mutex?"}})
 	req1 := backend.requests[1]
-	if !strings.Contains(req1.System, "Reply concisely") || req1.MaxOutput != a.cfg.MaxOutput {
+	if !strings.Contains(req1.System, "Reply concisely") || req1.MaxOutput != 0 {
 		t.Fatalf("brief mode unexpected: maxOut=%d system=%q", req1.MaxOutput, req1.System)
 	}
 
@@ -552,23 +552,23 @@ func TestEcoAndStyleModesApplyBudgetsPromptsAndToolCaps(t *testing.T) {
 		t.Fatalf("detailed mode missing prompt: %q", req2.System)
 	}
 
-	// /eco on caps history to 4 turns, skips AGENTS.md, tightens tool rounds/calls/read limit & images
+	// Eco changes the style prompt while the complete history and tool access stay available.
 	a.command("/style normal")
 	a.command("/eco on")
 	a.dispatch([]terminal.Part{{Text: "check sample.txt"}})
 	req3 := backend.requests[3]
-	if len(req3.History) != ecoHistoryTurns || req3.MaxOutput != a.cfg.MaxOutput || req3.MaxToolRounds != ecoToolRounds || req3.MaxToolCalls != ecoToolCalls {
-		t.Fatalf("eco mode limits wrong: history=%d maxOut=%d rounds=%d calls=%d", len(req3.History), req3.MaxOutput, req3.MaxToolRounds, req3.MaxToolCalls)
+	if len(req3.History) != 9 || req3.MaxOutput != 0 || len(req3.Tools) != 4 {
+		t.Fatalf("eco request: history=%d maxOut=%d tools=%d", len(req3.History), req3.MaxOutput, len(req3.Tools))
 	}
-	if strings.Contains(req3.System, "Secret project guide marker") || !strings.Contains(req3.System, "Reply concisely") {
+	if !strings.Contains(req3.System, "Secret project guide marker") || !strings.Contains(req3.System, "Reply concisely") {
 		t.Fatalf("eco mode system prompt unexpected: %q", req3.System)
 	}
-	if a.imageMaxEdge() != 1024 || a.imageMaxBytes() != 500_000 {
-		t.Fatalf("eco image caps wrong: edge=%d bytes=%d", a.imageMaxEdge(), a.imageMaxBytes())
+	if a.imageMaxEdge() != 1568 || a.imageMaxBytes() != 1500000 {
+		t.Fatalf("eco changed image dimensions or size: edge=%d bytes=%d", a.imageMaxEdge(), a.imageMaxBytes())
 	}
 	readOut, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"sample.txt"}`})
-	if err != nil || !strings.Contains(readOut.Text, "lines 1-80 of 120") {
-		t.Fatalf("eco read tool should cap default lines at 80, got err=%v text=%q", err, readOut.Text[:min(len(readOut.Text), 120)])
+	if err != nil || !strings.Contains(readOut.Text, "lines 1-120 of 120") {
+		t.Fatalf("eco read tool should return the same lines as normal mode, got err=%v text=%q", err, readOut.Text[:min(len(readOut.Text), 120)])
 	}
 }
 

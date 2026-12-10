@@ -64,9 +64,6 @@ func (a *app) imageMaxEdge() int {
 	if edge <= 0 {
 		edge = 1568
 	}
-	if a.cfg.Eco && edge > 1024 {
-		return 1024
-	}
 	return edge
 }
 
@@ -74,9 +71,6 @@ func (a *app) imageMaxBytes() int {
 	limit := a.cfg.MaxBytes
 	if limit <= 0 {
 		limit = 1500000
-	}
-	if a.cfg.Eco && limit > 500_000 {
-		return 500_000
 	}
 	return limit
 }

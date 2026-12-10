@@ -7,13 +7,11 @@
 
 [chat]
 provider = "bedrock"     # "openai" 使用 OpenAI 兼容后端，"npu" 使用 Intel NPU
-max_input_tokens = 4000000 # 本地估算预算，非模型的精确 Token 限制；默认值为支持的上限
-max_output_tokens = 0      # 0 使用服务默认值，正数显式设置输出上限
 system_prompt = ""       # 留空时不发送系统提示词
 # thinking = "off"       # 默认关闭思考；可改为 auto 或 on
 # tools = true           # 默认启用只读工作区工具（ls / find / grep / read）；设为 false 仅纯聊天
 # read_outside = true    # 允许只读工具用绝对路径/~/ 访问当前目录之外的本地文件；false 仅限工作区
-# eco = false            # 设为 true 启用省 Token 模式（收紧历史、工具和图片用量）
+# eco = false            # 设为 true 启用省 Token 模式（标准风格默认简洁回答）
 # style = "normal"       # 回答风格：brief（简洁）、normal（标准）、detailed（详细）、chat-only（纯聊天）
 
 [npu]
@@ -38,7 +36,6 @@ max_edge = 1568
 max_bytes = 1500000
 
 # 可选：语义索引（RAG）。endpoint 和 model 同时填写时自动启用；
-# 启用后仅在 /eco 关闭时向模型提供 semantic_search 工具。
 # [index]
 # enabled = false                                   # 可选；显式关闭用 false
 # endpoint = "http://localhost:11434/v1/embeddings" # 完整 embedding URL

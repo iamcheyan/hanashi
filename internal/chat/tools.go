@@ -3,16 +3,10 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
-)
-
-const (
-	maxToolRounds = 10
-	maxToolCalls  = 24
 )
 
 func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce func(context.Context, Request, func(string)) Result) Result {
@@ -32,17 +26,10 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 		gotUsage = true
 	}
 
-	roundLimit := maxToolRounds
-	if req.MaxToolRounds > 0 {
-		roundLimit = req.MaxToolRounds
-	}
-	callLimit := maxToolCalls
-	if req.MaxToolCalls > 0 {
-		callLimit = req.MaxToolCalls
-	}
-
-	usedCalls := 0
-	for round := 0; round < roundLimit; round++ {
+	for round := 0; ; round++ {
+		if err := ctx.Err(); err != nil {
+			return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
+		}
 		result := sendOnce(ctx, req, onText)
 		accumulate(result.Usage)
 		if result.Err != nil || result.StopReason != "tool_use" || len(result.ToolCalls) == 0 {
@@ -70,7 +57,6 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			call  ToolCall
 		}
 		var runnable []scheduledCall
-		limitReached := false
 		for i, call := range result.ToolCalls {
 			if call.ID == "" {
 				call.ID = fmt.Sprintf("call_%d_%d", round+1, i+1)
@@ -79,12 +65,6 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			if err := ctx.Err(); err != nil {
 				return Result{StopReason: "interrupted", Err: err, Usage: usageIfAny(gotUsage, total)}
 			}
-			if usedCalls >= callLimit {
-				limitReached = true
-				turn.Results[call.ID] = "Tool call limit reached. Do not call more tools; answer the user now using the gathered context."
-				continue
-			}
-			usedCalls++
 			if req.OnToolCall != nil {
 				req.OnToolCall(call)
 			}
@@ -93,9 +73,6 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				continue
 			}
 			runnable = append(runnable, scheduledCall{index: i, call: call})
-		}
-		if usedCalls >= callLimit || round == roundLimit-1 {
-			limitReached = true
 		}
 		if len(runnable) == 1 {
 			c := runnable[0].call
@@ -107,9 +84,6 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			}
 			if err != nil {
 				out = ToolOutput{Text: "Tool error: " + safeToolError(err)}
-			}
-			if limitReached {
-				out.Text += "\n[Tool call budget reached. Do not call more tools; answer the user now using the gathered context.]"
 			}
 			turn.Results[c.ID] = out.Text
 			if len(out.Images) > 0 {
@@ -145,9 +119,6 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				if r.err != nil {
 					out = ToolOutput{Text: "Tool error: " + safeToolError(r.err)}
 				}
-				if limitReached && j == len(runnable)-1 {
-					out.Text += "\n[Tool call budget reached. Do not call more tools; answer the user now using the gathered context.]"
-				}
 				turn.Results[item.call.ID] = out.Text
 				if len(out.Images) > 0 {
 					turn.ResultImages[item.call.ID] = out.Images
@@ -159,25 +130,7 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 		// tool results are returned, let the model answer normally.
 		req.ToolChoice = "auto"
 
-		if limitReached {
-			// Give the model one final synthesis turn with the gathered context.
-			final := sendOnce(ctx, req, onText)
-			accumulate(final.Usage)
-			if final.Err == nil && (final.StopReason == "tool_use" || len(final.ToolCalls) > 0) {
-				return Result{
-					Text:       final.Text,
-					StopReason: "error",
-					Err:        errors.New("tool call limit reached"),
-					Usage:      usageIfAny(gotUsage, total),
-				}
-			}
-			if gotUsage {
-				final.Usage = &total
-			}
-			return final
-		}
 	}
-	return Result{StopReason: "error", Err: errors.New("tool call limit reached"), Usage: usageIfAny(gotUsage, total)}
 }
 
 func usageIfAny(ok bool, usage Usage) *Usage {

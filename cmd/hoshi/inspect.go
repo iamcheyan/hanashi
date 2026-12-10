@@ -66,13 +66,7 @@ func (a *app) showConfig() {
 		model = append(model, infoRow{"AWS Region", a.cfg.Region}, infoRow{"AWS Profile", a.cfg.Profile})
 	}
 	a.info(tr("模型设置", "Model settings", "モデル設定"), model...)
-	maxOutput := fmt.Sprint(a.cfg.MaxOutput)
-	if a.cfg.MaxOutput == 0 {
-		maxOutput = tr("由服务决定", "Service default", "サービスの既定値")
-	}
 	a.info(tr("聊天设置", "Chat settings", "チャット設定"),
-		infoRow{tr("输入上限", "Input limit", "入力上限"), fmt.Sprint(a.cfg.MaxInput)},
-		infoRow{tr("输出上限", "Output limit", "出力上限"), maxOutput},
 		infoRow{tr("回答风格", "Response style", "回答スタイル"), a.styleLabel(a.cfg.Style)},
 		infoRow{tr("省 Token 模式", "Token saver", "トークン節約"), a.onOff(a.cfg.Eco)},
 		infoRow{tr("工作区工具", "Workspace tools", "作業ツール"), a.onOff(a.toolsEnabled())},

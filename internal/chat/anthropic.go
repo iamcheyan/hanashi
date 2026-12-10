@@ -348,11 +348,11 @@ func (b *OpenAI) listAnthropicModels(ctx context.Context) ([]string, error) {
 // imposing a client-selected default on every model.
 func (b *OpenAI) anthropicOutputLimit(ctx context.Context, model string) (int, error) {
 	if strings.Contains(model, "/") {
-		return 0, errors.New("model output capacity lookup requires an Anthropic model ID; configure --max-output-tokens for custom model IDs")
+		return 0, errors.New("model output capacity lookup requires an Anthropic model ID")
 	}
 	response, err := b.modelRequest(ctx, http.MethodGet, "/v1/models/"+model, nil)
 	if err != nil {
-		return 0, fmt.Errorf("read model output capacity: %w; configure --max-output-tokens for services without model metadata", err)
+		return 0, fmt.Errorf("read model output capacity: %w", err)
 	}
 	defer response.Body.Close()
 	var metadata anthropicModelInfo
@@ -360,7 +360,7 @@ func (b *OpenAI) anthropicOutputLimit(ctx context.Context, model string) (int, e
 		return 0, errOAReply
 	}
 	if metadata.MaxTokens < 1 {
-		return 0, errors.New("model metadata has no output capacity; configure --max-output-tokens for this Anthropic service")
+		return 0, errors.New("model metadata has no output capacity")
 	}
 	return metadata.MaxTokens, nil
 }

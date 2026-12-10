@@ -67,14 +67,14 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&prompt, "prompt", "", "send one message and exit")
 	flags.StringVar(&prompt, "p", "", "send one message and exit (shorthand)")
 	flags.StringVar(&stdinFlag, "stdin", "", "read message text from stdin (use --stdin -)")
-	flags.IntVar(&opt.MaxInput, "max-input-tokens", 0, "estimated input token budget")
-	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "maximum output tokens (0 uses the service default)")
+	flags.IntVar(&opt.MaxInput, "max-input-tokens", 0, "legacy option (accepted for compatibility)")
+	flags.IntVar(&opt.MaxOutput, "max-output-tokens", 0, "legacy option (accepted for compatibility)")
 	flags.BoolVar(&opt.NoHistory, "no-history", false, "do not read or save chat history or preferences")
 	flags.BoolVar(&opt.NoSaveImages, "no-save-images", false, "remember not to save new image bytes")
 	flags.BoolVar(&opt.NoTools, "no-tools", false, "disable read-only workspace tools (chat only)")
 	flags.BoolVar(&opt.NoReadOutside, "no-read-outside", false, "restrict read-only tools to the current workspace")
 	flags.BoolVar(&toolsFlag, "tools", true, "enable read-only workspace tools (ls, find, grep, read); use --tools=false to disable")
-	flags.BoolVar(&ecoFlag, "eco", false, "enable token-saver mode (tighter history, tool, and image budgets)")
+	flags.BoolVar(&ecoFlag, "eco", false, "use concise answers by default")
 	flags.BoolVar(&saveImages, "save-images", false, "save new image bytes; use --save-images=false to disable")
 	flags.BoolVar(&stream, "stream", true, "OpenAI-compatible streaming; use --stream=false for JSON")
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
@@ -457,26 +457,9 @@ func (a *app) toolsEnabled() bool {
 }
 
 func (a *app) showEco() {
-	var extras []string
-	if a.cfg.Index.Enabled {
-		extras = append(extras, a.tr("RAG", "RAG", "RAG"))
-	}
-	if a.cfg.Search.Enabled {
-		extras = append(extras, a.tr("联网搜索", "web search", "ウェブ検索"))
-	}
-	if a.cfg.Eco {
-		line := a.tr("省 Token 模式：开启（历史 4 轮 · 工具与图片收紧", "Token-saver mode: on (4 turns · compact tools & images", "トークン節約モード：有効（履歴 4 ターン · ツールと画像を節約")
-		if len(extras) > 0 {
-			line += " · " + strings.Join(extras, " / ") + a.tr(" 已关闭", " off", " 停止")
-		}
-		a.line(line + "）")
-		return
-	}
-	if len(extras) > 0 {
-		a.line(a.tr("省 Token 模式：关闭（", "Token-saver mode: off (", "トークン節約モード：無効（") + strings.Join(extras, " / ") + a.tr(" 可用）", " available)", " 利用可能）"))
-		return
-	}
-	a.line(a.tr("省 Token 模式：关闭", "Token-saver mode: off", "トークン節約モード：無効"))
+	a.info(a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード"),
+		infoRow{a.tr("状态", "Status", "状態"), a.onOff(a.cfg.Eco)},
+		infoRow{a.tr("默认回答", "Default replies", "既定の回答"), a.tr("开启时优先简洁回答", "Concise when enabled", "有効時は簡潔に回答")})
 }
 
 func (a *app) styleLabel(mode string) string {
@@ -696,52 +679,21 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
 		}
 	}
-	if a.cfg.Eco && len(history) > ecoHistoryTurns {
-		history = history[len(history)-ecoHistoryTurns:]
-	}
-	requestSystem := a.cfg.System
-	var toolDefinitions []chat.ToolDefinition
-	schemaBudget := toolSchemaBudget
-	rag := a.ragAvailable()
-	web := a.webSearchAvailable()
+	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, Thinking: a.cfg.Thinking}
 	type toolCapable interface{ SupportsTools() bool }
-	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() && a.cfg.MaxInput > toolInputReserve+schemaBudget {
-		requestSystem = workspaceSystemPrompt(requestSystem, a.cfg.Eco, rag, web, a.cfg.ReadOutside)
-		toolDefinitions = workspaceTools
+	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() {
+		rag, web := a.ragAvailable(), a.webSearchAvailable()
+		req.System = workspaceSystemPrompt(req.System, rag, web, a.cfg.ReadOutside)
+		req.Tools = slices.Clone(workspaceTools)
 		if rag {
-			toolDefinitions = append(toolDefinitions, semanticSearchTool)
-			schemaBudget += ragToolSchemaBudget
+			req.Tools = append(req.Tools, semanticSearchTool)
 		}
 		if web {
-			toolDefinitions = append(toolDefinitions, webSearchTool)
-			schemaBudget += webSearchToolSchemaBudget
+			req.Tools = append(req.Tools, webSearchTool)
 		}
-	}
-	requestSystem = appendSystemInstruction(requestSystem, styleInstruction(a.cfg.Style, a.cfg.Eco))
-	inputBudget := a.cfg.MaxInput
-	if len(toolDefinitions) > 0 {
-		reserve := toolInputReserve
-		if a.cfg.Eco && reserve > 3000 {
-			reserve = 3000
-		}
-		if inputBudget > reserve+schemaBudget {
-			inputBudget -= reserve + schemaBudget
-		}
-	}
-	req, estimated, dropped, err := chat.Trim(chat.Request{Model: a.session.Model, Text: msg, System: requestSystem, History: history, Images: imgs, Tools: toolDefinitions, MaxOutput: a.cfg.MaxOutput, Thinking: a.cfg.Thinking}, inputBudget)
-	if err == nil && len(toolDefinitions) > 0 {
-		estimated += schemaBudget
 		req.ToolRichHandler = a.workspaceRichToolHandler
-		if a.cfg.Eco {
-			req.MaxToolRounds = ecoToolRounds
-			req.MaxToolCalls = ecoToolCalls
-		}
 	}
-	if err != nil {
-		a.problem(err)
-		a.requestFailed = true
-		return true
-	}
+	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style, a.cfg.Eco))
 	if a.editor != nil && msg != "" {
 		if msg == beforeInlineImages {
 			a.editor.RememberPrompt(recallPrompt(msg), parts)
@@ -751,11 +703,8 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	if a.replySize != nil {
 		fmt.Fprintln(a.out)
-		if dropped > 0 {
-			a.line(fmt.Sprintf(a.tr("上下文已略去 %d 轮", "%d earlier turns omitted", "以前の %d ターンを省略"), dropped))
-		}
 	} else {
-		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · 略去 %d 轮 · Ctrl+C 中断", "Estimated input: %d tokens · %d turns omitted · Ctrl+C to cancel", "入力推定 %d トークン · %d ターン省略 · Ctrl+C で中断"), estimated, dropped))
+		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · Ctrl+C 中断", "Estimated input: %d tokens · Ctrl+C to cancel", "入力推定 %d トークン · Ctrl+C で中断"), chat.EstimateInput(req)))
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var streamed, answerShown bool
@@ -767,7 +716,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		stopSpinner = preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…"))
 	}
 	turnToolCalls := 0
-	if len(toolDefinitions) > 0 {
+	if len(req.Tools) > 0 {
 		req.OnToolCall = func(call chat.ToolCall) {
 			stopSpinner()
 			if text := strings.TrimSpace(answer.String()); text != "" {
@@ -1352,10 +1301,6 @@ func (a *app) command(msg string) bool {
 		}
 		switch args[0] {
 		case "build", "refresh":
-			if a.cfg.Eco {
-				a.problem(errors.New(a.tr("省 Token 模式已开启，RAG 已停用。先关闭 eco 再构建索引。", "Token-saver mode is on; turn /eco off before building the index.", "トークン節約モードが有効なため、先に /eco をオフにしてください。")))
-				break
-			}
 			interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 			ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
 			err := a.buildIndex(ctx)

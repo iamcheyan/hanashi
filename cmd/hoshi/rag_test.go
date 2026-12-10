@@ -25,7 +25,7 @@ func testEmbeddingVector(text string) []float64 {
 	}
 }
 
-func TestSemanticIndexSearchIncrementalEcoAndToolGating(t *testing.T) {
+func TestSemanticIndexSearchIncrementalAndAvailableInEco(t *testing.T) {
 	chdirTempWorkspace(t)
 	if err := os.WriteFile("alpha.go", []byte("package demo\n\nfunc AlphaThing() {}\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestSemanticIndexSearchIncrementalEcoAndToolGating(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	requests, inputs := 0, 0
+	inputs := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
 			Input []string `json:"input"`
@@ -45,7 +45,6 @@ func TestSemanticIndexSearchIncrementalEcoAndToolGating(t *testing.T) {
 			return
 		}
 		mu.Lock()
-		requests++
 		inputs += len(payload.Input)
 		mu.Unlock()
 		type item struct {
@@ -96,20 +95,8 @@ func TestSemanticIndexSearchIncrementalEcoAndToolGating(t *testing.T) {
 		t.Fatal("/eco on did not enable token-saver mode")
 	}
 	a.dispatch([]terminal.Part{{Text: "hello in eco"}})
-	if len(backend.requests) != 2 || requestHasTool(backend.requests[1], "semantic_search") {
-		t.Fatalf("eco mode must not expose semantic_search: %+v", backend.requests[1])
-	}
-	before := requestCount(&mu, &requests)
-	if _, err := a.runSemanticSearch(context.Background(), `{"query":"alpha"}`); err == nil {
-		t.Fatal("semantic search must fail in eco mode")
-	}
-	if after := requestCount(&mu, &requests); after != before {
-		t.Fatalf("eco mode made embedding requests: %d -> %d", before, after)
-	}
-
-	a.command("/eco off")
-	if a.cfg.Eco {
-		t.Fatal("/eco off did not disable token-saver mode")
+	if len(backend.requests) != 2 || !requestHasTool(backend.requests[1], "semantic_search") {
+		t.Fatalf("eco mode should expose semantic_search: %+v", backend.requests[1])
 	}
 	result, err := a.runSemanticSearch(context.Background(), `{"query":"alpha"}`)
 	if err != nil {
@@ -148,12 +135,6 @@ func requestHasTool(req chat.Request, name string) bool {
 		}
 	}
 	return false
-}
-
-func requestCount(mu *sync.Mutex, value *int) int {
-	mu.Lock()
-	defer mu.Unlock()
-	return *value
 }
 
 func inputCount(mu *sync.Mutex, value *int) int {

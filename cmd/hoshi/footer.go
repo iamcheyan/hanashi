@@ -39,13 +39,18 @@ func (a *app) workspaceLabel() string {
 }
 
 func (a *app) footerView() terminal.Footer {
+	window := a.cfg.ModelInfo(a.effectiveModel()).ContextWindow
+	if window == 0 && a.cfg.Provider == "bedrock" {
+		if model, ok := chat.BedrockPrice(a.effectiveModel()); ok {
+			window = model.Context
+		}
+	}
 	view := terminal.Footer{
 		Path:          a.workspaceLabel(),
 		Provider:      oneLine(a.cfg.Provider),
 		Model:         oneLine(a.effectiveModel()),
 		Thinking:      oneLine(string(a.cfg.Thinking)),
-		ContextWindow: a.cfg.MaxInput,
-		Auto:          a.cfg.MaxInput > 0,
+		ContextWindow: window,
 		Color:         a.color,
 		ToolsOff:      !a.toolsEnabled(),
 		Eco:           a.cfg.Eco,
@@ -82,12 +87,12 @@ func (a *app) footerView() terminal.Footer {
 			view.CacheHit = &hit
 		}
 	}
-	if a.cfg.MaxInput > 0 {
+	if window > 0 {
 		tokens := 0
 		if last != nil {
 			tokens = last.ContextTokens()
 		}
-		percent := float64(tokens) / float64(a.cfg.MaxInput) * 100
+		percent := float64(tokens) / float64(window) * 100
 		view.ContextPercent = &percent
 	}
 	return view

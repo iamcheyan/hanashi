@@ -43,13 +43,7 @@ const (
 	grepMaxLineChars = 240
 	grepMaxChars     = 10 << 10
 
-	toolSchemaBudget       = 380
-	toolInputReserve       = 7000
 	projectContextMaxBytes = 6 << 10
-
-	ecoHistoryTurns = 4
-	ecoToolRounds   = 4
-	ecoToolCalls    = 8
 )
 
 type toolLimits struct {
@@ -58,35 +52,15 @@ type toolLimits struct {
 	findDefault, findMax, findChars int
 	grepDefault, grepMax, grepChars int
 	grepLineChars                   int
-	topEntries                      int
-	includeProjectCtx               bool
 	allowOutside                    bool
 }
 
-var (
-	normalToolLimits = toolLimits{
-		readDefault: readDefaultLimit, readMax: readMaxLines, readChars: readMaxChars,
-		lsDefault: lsDefaultLimit, lsMax: lsMaxLimit, lsChars: lsMaxChars,
-		findDefault: findDefaultLimit, findMax: findMaxLimit, findChars: findMaxChars,
-		grepDefault: grepDefaultLimit, grepMax: grepMaxLimit, grepChars: grepMaxChars,
-		grepLineChars: grepMaxLineChars,
-		topEntries:    32, includeProjectCtx: true,
-	}
-	ecoToolLimits = toolLimits{
-		readDefault: 80, readMax: 150, readChars: 4 << 10,
-		lsDefault: 60, lsMax: 150, lsChars: 3 << 10,
-		findDefault: 40, findMax: 100, findChars: 3 << 10,
-		grepDefault: 20, grepMax: 60, grepChars: 4 << 10,
-		grepLineChars: 140,
-		topEntries:    16, includeProjectCtx: false,
-	}
-)
-
-func activeToolLimits(eco bool) toolLimits {
-	if eco {
-		return ecoToolLimits
-	}
-	return normalToolLimits
+var normalToolLimits = toolLimits{
+	readDefault: readDefaultLimit, readMax: readMaxLines, readChars: readMaxChars,
+	lsDefault: lsDefaultLimit, lsMax: lsMaxLimit, lsChars: lsMaxChars,
+	findDefault: findDefaultLimit, findMax: findMaxLimit, findChars: findMaxChars,
+	grepDefault: grepDefaultLimit, grepMax: grepMaxLimit, grepChars: grepMaxChars,
+	grepLineChars: grepMaxLineChars,
 }
 
 func styleInstruction(style string, eco bool) string {
@@ -174,15 +148,14 @@ var workspaceTools = []chat.ToolDefinition{
 	},
 }
 
-func workspaceSystemPrompt(base string, eco bool, semantic bool, webSearch bool, readOutside bool) string {
-	limits := activeToolLimits(eco)
+func workspaceSystemPrompt(base string, semantic, webSearch, readOutside bool) string {
 	cwd := "."
 	if dir, err := os.Getwd(); err == nil && dir != "" {
 		cwd = filepath.ToSlash(clean(dir))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are a read-only local files assistant working from %s.\n", cwd)
-	if top := workspaceTopLevel(limits.topEntries); top != "" {
+	if top := workspaceTopLevel(32); top != "" {
 		fmt.Fprintf(&b, "Top-level entries: %s\n", top)
 	}
 	tools := "ls, find, grep, read"
@@ -204,13 +177,8 @@ func workspaceSystemPrompt(base string, eco bool, semantic bool, webSearch bool,
 		b.WriteString(" When you know the behavior or concept you need but not the exact identifier, call semantic_search first, then read the returned files and line ranges.")
 	}
 	b.WriteString(" When multiple files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. Do not claim to modify files. For general chat unrelated to files, answer directly without calling tools.")
-	if eco {
-		b.WriteString(" Be frugal with tool calls: read only the minimal lines needed.")
-	}
-	if limits.includeProjectCtx {
-		if label, content := discoverProjectContext(); content != "" {
-			fmt.Fprintf(&b, "\n\n<project_context path=%q>\n%s\n</project_context>", label, content)
-		}
+	if label, content := discoverProjectContext(); content != "" {
+		fmt.Fprintf(&b, "\n\n<project_context path=%q>\n%s\n</project_context>", label, content)
 	}
 	return appendSystemInstruction(base, b.String())
 }
@@ -477,7 +445,7 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 			}
 		}
 	}
-	limits := activeToolLimits(a.cfg.Eco)
+	limits := normalToolLimits
 	limits.allowOutside = a.cfg.ReadOutside
 	text, err := workspaceToolHandlerWithLimits(ctx, call, limits)
 	return chat.ToolOutput{Text: text}, err

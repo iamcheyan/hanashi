@@ -1,4 +1,4 @@
-// Package chat budgets text and inline images and sends chat-only requests.
+// Package chat sends conversational requests to model services.
 package chat
 
 import (
@@ -87,8 +87,6 @@ type Request struct {
 	OnToolCall          func(ToolCall)
 	OnToolResult        func(ToolCall, time.Duration, ToolOutput, error)
 	ToolTurns           []ToolTurn
-	MaxToolRounds       int
-	MaxToolCalls        int
 	MaxOutput           int
 	Thinking            Thinking
 }
@@ -107,7 +105,7 @@ type Result struct {
 }
 
 // Backend sends a request synchronously, calling onText (if non-nil) for each
-// nonempty text chunk. Callers should Trim first to apply their input budget.
+// nonempty text chunk.
 type Backend interface {
 	Send(context.Context, Request, func(string)) Result
 }
@@ -116,7 +114,7 @@ var (
 	modelID          = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.:_/-]*$`)
 	errModel         = errors.New("invalid model ID or ARN")
 	errManagedPrompt = errors.New("Prompt Management ARNs are not supported; use a model ID or inference profile ID/ARN")
-	errLimits        = errors.New("input token budget must be positive and output limit must be nonnegative")
+	errLimits        = errors.New("output limit must be nonnegative")
 	errEmpty         = errors.New("enter a message or attach an image")
 	errImageSize     = errors.New("image dimensions must be positive integers")
 	errImage         = errors.New("images must contain inline bytes in a supported format")
