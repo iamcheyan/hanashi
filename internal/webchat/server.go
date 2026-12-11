@@ -130,7 +130,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	}
 	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model}
 	for _, turn := range session.Turns {
-		if turn.Status == "complete" {
+		if turn.Status == "complete" || turn.Status == "interrupted" {
 			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Usage: turn.Usage, Timestamp: turn.Timestamp, Attachments: turn.Attachments})
 		}
 	}
@@ -235,6 +235,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, ": generating\n\n")
 	flusher.Flush()
 	var streamMu sync.Mutex
+	var streamText strings.Builder
 	streamErr := false
 	result := backend.Send(ctx, chat.Request{Model: session.Model, Text: text, System: s.System, History: history, Images: imgs, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, func(chunk string) {
 		streamMu.Lock()
@@ -242,7 +243,8 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		if streamErr {
 			return
 		}
-		data, _ := json.Marshal(map[string]string{"text": chunk})
+		streamText.WriteString(chunk)
+		data, _ := json.Marshal(map[string]string{"text": chunk, "html": renderMarkdown(streamText.String())})
 		if _, err := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", data); err != nil {
 			streamErr = true
 			return
@@ -254,6 +256,9 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	streamMu.Unlock()
 	if r.Context().Err() != nil {
 		return
+	}
+	if result.Text == "" {
+		result.Text = streamText.String()
 	}
 	if result.Err != nil && ctx.Err() == nil {
 		data, _ := json.Marshal(map[string]string{"error": result.Err.Error()})
@@ -273,6 +278,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	status := "complete"
 	if ctx.Err() != nil || result.StopReason == "interrupted" {
 		status = "interrupted"
+	}
+	if status == "interrupted" && strings.TrimSpace(result.Text) == "" {
+		_, _ = io.WriteString(w, "event: stopped-before-token\ndata: {}\n\n")
+		return
 	}
 	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: status, Usage: result.Usage}
 	if err := s.History.State(&session); err != nil {

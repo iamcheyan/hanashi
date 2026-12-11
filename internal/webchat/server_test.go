@@ -142,6 +142,46 @@ func TestWebChatUsesInstalledLocalModelAndLanguageSetting(t *testing.T) {
 	}
 }
 
+func TestWebChatStopGenerationPersistsPartialTurn(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	started := make(chan struct{})
+	backend := backendFunc(func(ctx context.Context, _ chat.Request, onText func(string)) chat.Result {
+		onText("partial answer")
+		close(started)
+		<-ctx.Done()
+		return chat.Result{Text: "partial answer", StopReason: "interrupted", Err: ctx.Err()}
+	})
+	server := &Server{History: history, Backend: backend, Model: "test-model"}
+	handler := server.Handler()
+	create := httptest.NewRecorder()
+	handler.ServeHTTP(create, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var session sessionView
+	if err := json.Unmarshal(create.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	body := new(bytes.Buffer)
+	writer := multipart.NewWriter(body)
+	_ = writer.WriteField("message", "keep writing")
+	_ = writer.Close()
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", body)
+	request.Host = "127.0.0.1"
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { handler.ServeHTTP(response, request); close(done) }()
+	<-started
+	stop := httptest.NewRecorder()
+	handler.ServeHTTP(stop, httptest.NewRequest(http.MethodDelete, "http://127.0.0.1/api/sessions/"+session.ID+"/generation", nil))
+	<-done
+	if !strings.Contains(response.Body.String(), "event: stopped") {
+		t.Fatalf("stop event missing: %s", response.Body.String())
+	}
+	loaded, err := history.Load(session.ID)
+	if err != nil || len(loaded.Turns) != 1 || loaded.Turns[0].Status != "interrupted" || loaded.Turns[0].Assistant != "partial answer" {
+		t.Fatalf("partial turn not persisted: turns=%+v err=%v", loaded.Turns, err)
+	}
+}
+
 func TestWebChatRejectsNonLocalHost(t *testing.T) {
 	handler := (&Server{}).Handler()
 	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
@@ -178,7 +218,7 @@ func TestWebChatStreamsGeneratedTextAndRendersMarkdown(t *testing.T) {
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "event: delta") || !strings.Contains(response.Body.String(), "event: done") {
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "event: delta") || !strings.Contains(response.Body.String(), "event: done") || !strings.Contains(response.Body.String(), `"html":"\u003cp\u003e\u003cstrong\u003efirst\u003c/strong`) {
 		t.Fatalf("unexpected stream %d %q", response.Code, response.Body.String())
 	}
 	loaded, err := history.Load(session.ID)
