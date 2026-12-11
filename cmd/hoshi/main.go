@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/update"
+	"github.com/iamcheyan/hoshi/internal/webchat"
 	"golang.org/x/term"
 )
 
@@ -51,7 +54,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	var opt store.Options
 	var startup startupOptions
-	var showVersion, clipboard, current bool
+	var showVersion, clipboard, current, webMode bool
+	var webAddr string
 	var saveImages, stream, toolsFlag bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
@@ -82,6 +86,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&saveImages, "save-images", false, "save new image bytes; use --save-images=false to disable")
 	flags.BoolVar(&stream, "stream", true, "OpenAI-compatible streaming; use --stream=false for JSON")
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
+	flags.BoolVar(&webMode, "web", false, "start the local browser chat service")
+	flags.StringVar(&webAddr, "web-addr", "127.0.0.1:8765", "local browser chat listen address")
 	flags.BoolVar(&current, "current-model", false, "print the effective model and exit")
 	flags.BoolVar(&showVersion, "version", false, "print version and exit")
 	flags.BoolVar(&showVersion, "v", false, "print version and exit (shorthand)")
@@ -94,6 +100,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
+		return 2
+	}
+	if webMode && (manageModels || current || clipboard || prompt != "" || stdinFlag != "" || len(positionals) > 0 || startup.print || startup.list || startup.selectsSession() || startup.export != "" || startup.sessionDir != "" || startup.name != "") {
+		fmt.Fprintln(stderr, "--web cannot be combined with one-shot input, session selection, model management, or export flags")
 		return 2
 	}
 	flags.Visit(func(f *flag.Flag) {
@@ -175,7 +185,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		// A pipe is a convenient one-shot input source.
 		stdinFlag = "-"
 	}
-	if !current && !manageModels && !startup.list && !interactive && prompt == "" && stdinFlag == "" && len(positionals) == 0 && !startup.print {
+	if !webMode && !current && !manageModels && !startup.list && !interactive && prompt == "" && stdinFlag == "" && len(positionals) == 0 && !startup.print {
 		fmt.Fprintln(stderr, "hoshi requires an interactive terminal or a message")
 		return 1
 	}
@@ -226,6 +236,52 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		backend = chat.NewNPU(cfg.NPUModelDir, cfg.NPUPython, cfg.Stream)
 	default:
 		backend = chat.NewBedrock(cfg.Region, cfg.Profile)
+	}
+	if webMode {
+		if !cfg.History {
+			fmt.Fprintln(stderr, "local web chat requires conversation history to be enabled")
+			return 2
+		}
+		if strings.TrimSpace(model) == "" {
+			fmt.Fprintln(stderr, "choose a model with --model or configure one before starting web chat")
+			return 2
+		}
+		if systemSet {
+			cfg.System = startup.system
+		}
+		for _, extra := range startup.appendSystem {
+			text, err := startupSystemText(extra)
+			if err != nil {
+				fmt.Fprintln(stderr, clean(err.Error()))
+				return 2
+			}
+			cfg.System = appendSystemInstruction(cfg.System, text)
+		}
+		host, _, addressErr := net.SplitHostPort(webAddr)
+		if addressErr != nil || !strings.EqualFold(host, "localhost") && (net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback()) {
+			fmt.Fprintln(stderr, "web chat must bind to localhost or a loopback IP address")
+			return 2
+		}
+		server := &http.Server{Addr: webAddr, Handler: (&webchat.Server{History: h, Backend: backend, Model: model, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+		listener, err := net.Listen("tcp", webAddr)
+		if err != nil {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+		fmt.Fprintf(out, "Local chat available at http://%s/\n", listener.Addr())
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		go func() {
+			<-ctx.Done()
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = server.Shutdown(shutdown)
+		}()
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintln(stderr, clean(err.Error()))
+			return 1
+		}
+		return 0
 	}
 	if current {
 		if openai, ok := backend.(*chat.OpenAI); ok {

@@ -127,6 +127,12 @@ hoshi model --provider openai
 hoshi --provider openai --model qwen2.5:1.5b
 ```
 
+### 本地网页聊天
+
+已有模型配置时，运行 `hoshi --web` 会在 `http://127.0.0.1:8765` 启动本机网页聊天。网页左侧显示会话列表，右侧显示对话；支持上传 PNG/JPEG 图片和 UTF-8 文本文件（单个文件最大 16 MiB）。网页请求只发送聊天内容，不启用工作区工具、XERJ 或联网搜索。按 Ctrl+C 停止服务。
+
+需要时可用 `--web-addr 127.0.0.1:9000` 更换端口。服务只允许绑定 `localhost` 或回环 IP，并要求启用会话历史。
+
 默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。已登记的云端供应商会从进程环境读取 API Key。供应商自动发现、环境变量和协议说明见下文。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
 
 [配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认读取 `~/.config/hoshi/config.toml`，状态保存在 `~/.local/state/hoshi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。已有旧配置及会话时，Hoshi 会按位置回退到旧目录。
