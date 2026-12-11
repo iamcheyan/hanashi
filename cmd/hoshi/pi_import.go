@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -173,6 +174,29 @@ func piMessageText(content json.RawMessage) (string, error) {
 		}
 	}
 	return text.String(), nil
+}
+
+func ReadPiSession(path string) (store.Session, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxPiSessionSize {
+		return store.Session{}, errors.New("Pi session is unavailable or too large")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return store.Session{}, err
+	}
+	defer file.Close()
+	name, turns, err := readPiSession(file, "")
+	if err != nil {
+		return store.Session{}, err
+	}
+	if name == "" {
+		name = sessionTitle(clean(turns[0].User))
+	}
+	if name == "" {
+		name = "Pi session"
+	}
+	return store.Session{ID: "pi-" + filepath.Base(path), Name: name, Model: turns[len(turns)-1].Model, Turns: turns}, nil
 }
 
 func importPiFile(path string, history store.Store, model string) (store.Session, error) {

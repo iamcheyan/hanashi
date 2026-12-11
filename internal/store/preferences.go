@@ -37,6 +37,9 @@ type RuntimePreferences struct {
 	Style               string `json:"style,omitempty"`
 	MaxEdge             int    `json:"max_edge,omitempty"`
 	MaxBytes            int    `json:"max_bytes,omitempty"`
+	WebEnabled          *bool  `json:"web_enabled,omitempty"`
+	WebAddr             string `json:"web_addr,omitempty"`
+	WebPiSessions       *bool  `json:"web_pi_sessions,omitempty"`
 }
 
 var profileRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -156,6 +159,9 @@ func validatePreferences(p RuntimePreferences) error {
 	}
 	if p.Thinking != "" && p.Thinking != "auto" && p.Thinking != "on" && p.Thinking != "off" {
 		return errors.New("invalid thinking mode")
+	}
+	if p.WebAddr != "" && !authorityRE.MatchString(p.WebAddr) {
+		return errors.New("invalid web address")
 	}
 	if p.Style != "" && !ValidStyle(p.Style) {
 		return errors.New("invalid style mode")

@@ -60,4 +60,13 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.VimMode != nil {
 		set("ui", "vim_mode", *p.VimMode)
 	}
+	if p.WebEnabled != nil {
+		set("web", "enabled", *p.WebEnabled)
+	}
+	if p.WebAddr != "" {
+		set("web", "address", p.WebAddr)
+	}
+	if p.WebPiSessions != nil {
+		set("web", "pi_sessions", *p.WebPiSessions)
+	}
 }

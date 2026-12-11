@@ -28,6 +28,18 @@ func TestReadPiSessionFollowsCurrentBranchAndIgnoresToolPayloads(t *testing.T) {
 	}
 }
 
+func TestReadPiSessionDoesNotPersistAndProvidesStableReadOnlyIdentifier(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "topic.jsonl")
+	data := strings.Join([]string{`{"type":"session","version":3,"id":"session"}`, `{"type":"message","id":"u","message":{"role":"user","content":"Read only"}}`, `{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":"Pi reply"}}`}, "\n")
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	session, err := ReadPiSession(path)
+	if err != nil || session.ID != "pi-topic.jsonl" || len(session.Turns) != 1 || session.Turns[0].Assistant != "Pi reply" {
+		t.Fatalf("Pi read: %+v %v", session, err)
+	}
+}
+
 func TestImportPiFilePersistsSessionAndRejectsMalformedInput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
