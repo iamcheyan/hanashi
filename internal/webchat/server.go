@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,12 +38,22 @@ type Server struct {
 	locks                        sync.Map
 	localModels                  sync.Map
 	voiceAudio                   sync.Map
+	organizationMu               sync.Mutex
+	organization                 sessionOrganization
 }
 type sessionView struct {
-	ID    string     `json:"id"`
-	Name  string     `json:"name"`
-	Model string     `json:"model"`
-	Turns []turnView `json:"turns,omitempty"`
+	ID     string     `json:"id"`
+	Name   string     `json:"name"`
+	Model  string     `json:"model"`
+	Pinned bool       `json:"pinned,omitempty"`
+	Folder string     `json:"folder,omitempty"`
+	Turns  []turnView `json:"turns,omitempty"`
+}
+
+type sessionOrganization struct {
+	Pinned  map[string]bool   `json:"pinned"`
+	Folders map[string]string `json:"folders"`
+	Groups  []string          `json:"groups"`
 }
 type turnView struct {
 	User          string             `json:"user"`
@@ -69,6 +80,12 @@ func (s *Server) Handler() http.Handler {
 		_, _ = io.WriteString(w, page)
 	})
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
+	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
+	mux.HandleFunc("GET /api/sessions/{id}/export", s.exportSession)
+	mux.HandleFunc("GET /api/folders", s.listFolders)
+	mux.HandleFunc("POST /api/folders", s.createFolder)
+	mux.HandleFunc("DELETE /api/folders/{name}", s.deleteFolder)
 	mux.HandleFunc("POST /api/sessions", s.newSession)
 	mux.HandleFunc("GET /api/sessions/{id}", s.getSession)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", s.sendMessage)
@@ -117,12 +134,210 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "Could not list conversations")
 		return
 	}
+	organization := s.loadOrganization()
+	sort.SliceStable(sessions, func(i, j int) bool {
+		return organization.Pinned[sessions[i].ID] && !organization.Pinned[sessions[j].ID]
+	})
 	out := make([]sessionView, 0, len(sessions))
 	for _, item := range sessions {
-		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model})
+		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
 	}
 	writeJSON(w, out)
 }
+
+func (s *Server) loadOrganization() sessionOrganization {
+	s.organizationMu.Lock()
+	defer s.organizationMu.Unlock()
+	if s.organization.Pinned == nil {
+		s.organization = sessionOrganization{Pinned: map[string]bool{}, Folders: map[string]string{}}
+		data, err := os.ReadFile(filepath.Join(s.History.Root, "webchat-organization.json"))
+		if err == nil && len(data) <= 1<<20 {
+			var saved sessionOrganization
+			if json.Unmarshal(data, &saved) == nil {
+				if saved.Pinned == nil {
+					saved.Pinned = map[string]bool{}
+				}
+				if saved.Folders == nil {
+					saved.Folders = map[string]string{}
+				}
+				s.organization = saved
+			}
+		}
+	}
+	return s.organization
+}
+
+func (s *Server) updateOrganization(update func(*sessionOrganization)) {
+	s.organizationMu.Lock()
+	defer s.organizationMu.Unlock()
+	if s.organization.Pinned == nil {
+		s.organization = sessionOrganization{Pinned: map[string]bool{}, Folders: map[string]string{}}
+		data, err := os.ReadFile(filepath.Join(s.History.Root, "webchat-organization.json"))
+		if err == nil && len(data) <= 1<<20 {
+			_ = json.Unmarshal(data, &s.organization)
+		}
+		if s.organization.Pinned == nil {
+			s.organization.Pinned = map[string]bool{}
+		}
+		if s.organization.Folders == nil {
+			s.organization.Folders = map[string]string{}
+		}
+	}
+	update(&s.organization)
+	data, err := json.Marshal(s.organization)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(s.History.Root, 0700); err != nil {
+		return
+	}
+	file, err := os.CreateTemp(s.History.Root, ".webchat-organization-*")
+	if err != nil {
+		return
+	}
+	name := file.Name()
+	if _, err = file.Write(append(data, '\n')); err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(name, filepath.Join(s.History.Root, "webchat-organization.json"))
+	}
+	if err != nil {
+		_ = os.Remove(name)
+	}
+}
+func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Name   *string `json:"name"`
+		Pinned *bool   `json:"pinned"`
+		Folder *string `json:"folder"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+		writeError(w, 400, "Invalid session update")
+		return
+	}
+	session, err := s.History.Load(id)
+	if err != nil {
+		writeError(w, 404, "Conversation not found")
+		return
+	}
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" || len([]rune(name)) > 200 || strings.IndexFunc(name, func(r rune) bool { return r < 32 }) >= 0 {
+			writeError(w, 400, "Invalid session name")
+			return
+		}
+		session.Name = name
+		if err := s.History.State(&session); err != nil {
+			writeError(w, 500, "Could not rename conversation")
+			return
+		}
+	}
+	s.updateOrganization(func(o *sessionOrganization) {
+		if req.Pinned != nil {
+			o.Pinned[id] = *req.Pinned
+		}
+		if req.Folder != nil {
+			folder := strings.TrimSpace(*req.Folder)
+			if folder == "" {
+				delete(o.Folders, id)
+			} else {
+				o.Folders[id] = folder
+			}
+		}
+	})
+	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Pinned: s.loadOrganization().Pinned[id], Folder: s.loadOrganization().Folders[id]})
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.History.Delete(id); err != nil {
+		writeError(w, 404, "Conversation not found")
+		return
+	}
+	s.updateOrganization(func(o *sessionOrganization) { delete(o.Pinned, id); delete(o.Folders, id) })
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) exportSession(w http.ResponseWriter, r *http.Request) {
+	session, err := s.History.Load(r.PathValue("id"))
+	if err != nil {
+		writeError(w, 404, "Conversation not found")
+		return
+	}
+	dir, err := os.MkdirTemp("", "hoshi-session-export-")
+	if err != nil {
+		writeError(w, 500, "Could not export conversation")
+		return
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "export.html")
+	if err := s.History.ExportHTML(session, path); err != nil {
+		writeError(w, 500, "Could not export conversation")
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		writeError(w, 500, "Could not read export")
+		return
+	}
+	name := strings.NewReplacer("/", "-", "\\", "-", "\"", "").Replace(session.Name)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.html"`)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) listFolders(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.loadOrganization().Groups)
+}
+
+func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		writeError(w, 400, "Invalid folder")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len([]rune(name)) > 80 || strings.ContainsAny(name, "\\/\r\n") {
+		writeError(w, 400, "Invalid folder name")
+		return
+	}
+	s.updateOrganization(func(o *sessionOrganization) {
+		for _, existing := range o.Groups {
+			if existing == name {
+				return
+			}
+		}
+		o.Groups = append(o.Groups, name)
+	})
+	writeJSON(w, map[string]string{"name": name})
+}
+
+func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
+	name, _ := url.PathUnescape(r.PathValue("name"))
+	s.updateOrganization(func(o *sessionOrganization) {
+		next := o.Groups[:0]
+		for _, group := range o.Groups {
+			if group != name {
+				next = append(next, group)
+			}
+		}
+		o.Groups = next
+		for id, folder := range o.Folders {
+			if folder == name {
+				delete(o.Folders, id)
+			}
+		}
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	session := s.History.New("New chat", s.Model)
 	if err := s.History.State(&session); err != nil {

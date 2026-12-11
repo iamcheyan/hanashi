@@ -182,6 +182,49 @@ func TestWebChatStopGenerationPersistsPartialTurn(t *testing.T) {
 	}
 }
 
+func TestWebSessionManagementRenamePinFolderExportAndDelete(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	server := &Server{History: history, Model: "test-model"}
+	handler := server.Handler()
+	created := httptest.NewRecorder()
+	handler.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var session sessionView
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	folder := httptest.NewRecorder()
+	folderReq := httptest.NewRequest(http.MethodPost, "/api/folders", strings.NewReader(`{"name":"Research"}`))
+	folderReq.Host = "127.0.0.1"
+	folderReq.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(folder, folderReq)
+	if folder.Code != http.StatusOK {
+		t.Fatalf("create folder: %d %s", folder.Code, folder.Body.String())
+	}
+	update := httptest.NewRecorder()
+	updateReq := httptest.NewRequest(http.MethodPatch, "/api/sessions/"+session.ID, strings.NewReader(`{"name":"Pinned chat","pinned":true,"folder":"Research"}`))
+	updateReq.Host = "127.0.0.1"
+	updateReq.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(update, updateReq)
+	if update.Code != http.StatusOK || !strings.Contains(update.Body.String(), `"pinned":true`) || !strings.Contains(update.Body.String(), `"folder":"Research"`) {
+		t.Fatalf("update session: %d %s", update.Code, update.Body.String())
+	}
+	export := httptest.NewRecorder()
+	handler.ServeHTTP(export, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/sessions/"+session.ID+"/export", nil))
+	if export.Code != http.StatusOK || !strings.Contains(export.Header().Get("Content-Disposition"), "attachment") || !strings.Contains(export.Body.String(), "Pinned chat") {
+		t.Fatalf("export: %d %s", export.Code, export.Body.String())
+	}
+	deleted := httptest.NewRecorder()
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/sessions/"+session.ID, nil)
+	delReq.Host = "127.0.0.1"
+	handler.ServeHTTP(deleted, delReq)
+	if deleted.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", deleted.Code)
+	}
+	if _, err := history.Load(session.ID); err == nil {
+		t.Fatal("session still exists")
+	}
+}
+
 func TestWebChatRejectsNonLocalHost(t *testing.T) {
 	handler := (&Server{}).Handler()
 	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
