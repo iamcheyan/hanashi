@@ -83,14 +83,24 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 				req.OnToolResult(call, time.Since(started), out, err)
 			}
 			if err != nil {
-				out = ToolOutput{Text: "Tool error: " + safeToolError(err)}
+				text := "Tool error: " + safeToolError(err)
+				if out.Text != "" {
+					text += "\n" + out.Text
+				}
+				out = ToolOutput{Text: text}
 			}
 			turn.Results[call.ID] = out.Text
 			if len(out.Images) > 0 {
 				turn.ResultImages[call.ID] = out.Images
 			}
 		}
-		if len(runnable) == 1 {
+		if req.SerialTools {
+			for _, call := range runnable {
+				started := time.Now()
+				out, err := execTool(call)
+				finish(call, started, out, err)
+			}
+		} else if len(runnable) == 1 {
 			call := runnable[0]
 			started := time.Now()
 			out, err := execTool(call)

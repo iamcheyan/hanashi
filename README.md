@@ -15,7 +15,7 @@
 
 ### Vim 会话浏览
 
-用 `/vim on` 启用，`/vim off` 关闭，也可在 `/settings` 中切换。输入时按 Esc，打开当前会话的只读浏览界面。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
+先运行 `hoshi plugins install vim-browser` 并用 `hoshi plugins enable vim-browser` 显式启用插件；用 `hoshi plugins disable vim-browser` 停用。交互会话中也可通过 `/plugins` 管理。输入时按 Esc，打开当前会话的只读浏览界面。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
 
 ## HX90 实测 · Qwen4
 
@@ -129,7 +129,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 
 ### 本地网页聊天
 
-已有模型配置时，运行 `hoshi --web` 会在 `http://127.0.0.1:8765` 启动本机网页聊天。界面默认沿用 Hoshi 的语言设置，支持中文、英文和日文。网页会话侧栏可折叠，默认过滤未命名对话；支持按 Enter 发送、Ctrl+Enter 换行，生成期间会逐段显示回复并渲染 Markdown。网页显示当前模型和输入/输出 Token 数，可切换到本机 Ollama 中已安装的模型。支持上传 PNG/JPEG 图片和 UTF-8 文本文件（单个文件最大 16 MiB）。网页请求只发送聊天内容，不启用工作区工具、XERJ 或联网搜索。按 Ctrl+C 停止服务。
+先运行 `hoshi plugins install web-chat` 并用 `hoshi plugins enable web-chat` 显式启用页面资源插件。已有模型配置时，运行 `hoshi --web` 会在 `http://127.0.0.1:8765` 启动本机网页聊天。界面默认沿用 Hoshi 的语言设置，支持中文、英文和日文。网页会话侧栏可折叠，默认过滤未命名对话；支持按 Enter 发送、Ctrl+Enter 换行，生成期间会逐段显示回复并渲染 Markdown。网页显示当前模型和输入/输出 Token 数，可切换到本机 Ollama 中已安装的模型。支持上传 PNG/JPEG 图片和 UTF-8 文本文件（单个文件最大 16 MiB）。网页请求只发送聊天内容，不启用工作区工具、XERJ 或联网搜索。按 Ctrl+C 停止服务。
 
 需要时可用 `--web-addr 127.0.0.1:9000` 更换端口。服务只允许绑定 `localhost` 或回环 IP，并要求启用会话历史。
 
@@ -145,7 +145,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
 | 省 Token 回答 | `/style brief`，要求模型优先给结论、保留必要细节并尽快结束 |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
-| 纯聊天与工具边界 | `/style chat-only`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
+| 纯聊天与工具边界 | `/harness chat|readonly|full`（默认 readonly；full 可写文件和执行 shell，不是沙箱）；`--no-tools` 禁用工具，`--no-read-outside` 限制只读工具在工作区 |
 | XERJ | 在设置中选择开启、关闭并保留数据，或关闭并清除数据 |
 | 联网搜索 | 配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
 | 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
@@ -209,7 +209,7 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
-只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/style chat-only` 或 `--no-tools` 切换为纯聊天模式。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
+只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`）。`/harness chat` 或 `--no-tools` 切换为纯聊天；`/harness full` 显式启用写入、编辑和 shell，直接以当前用户权限执行，并非沙箱。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
 
 ### Intel NPU
 
@@ -228,12 +228,12 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 ### XERJ 项目搜索
 
-在设置中打开 **XERJ**，也可以输入 /xerj。打开后先显示“正在下载”，下载并校验本地检索引擎完成后自动变为“已开启”。
+先运行 `hoshi plugins install xerj`，再用 `hoshi plugins enable xerj` 显式启用对应平台的可执行插件。在设置中打开 **XERJ**，也可以输入 /xerj。插件包含固定 `1.0.0-rc.105` 版程序，安装后不会自动下载额外的 XERJ runtime。
 
-- **打开**：直接问「这个项目在哪里实现 Vim 会话浏览？」。首次项目检索自动建立索引，以后只重新索引变动文件。本机检索首次下载约 38 MB 的官方 XERJ 程序并校验哈希。配置了自定义向量服务时，项目检索沿用该服务。
+- **打开**：直接问「这个项目在哪里实现 Vim 会话浏览？」。首次项目检索自动建立索引，以后只重新索引变动文件。本机检索使用已安装且启用的 XERJ 插件程序；下载和校验发生在显式安装插件时。配置了自定义向量服务时，项目检索沿用该服务。
 - **首次建索引**：对话里会显示索引进度（已处理片段 / 总数 / 用时）。中途按 Ctrl+C 不会丢掉工作——索引会留在后台继续建立，状态栏和完成提示会告诉你进度，建好后同一段对话里提问即可直接检索。
-- **关闭**：关闭项目搜索但保留下载的检索引擎和索引数据，之后可以重新开启。
-- **关闭并清除**：确认后，删除 Hoshi 管理的 XERJ 下载和所有项目索引。原始文件和聊天历史会保留。
+- **关闭**：关闭项目搜索但保留插件和索引数据，之后可以重新开启。
+- **关闭并清除**：确认后清除项目搜索缓存和索引数据。原始文件和聊天历史会保留；插件本身通过 `hoshi plugins remove xerj` 单独卸载。
 
 使用项目检索时需启用聊天工具。输入 `/index status` 查看索引状态，或用 `/index build` 手动建索引。
 
@@ -350,4 +350,6 @@ hx90 实测提问「你是谁？只用一句话回答」，模型已加载时约
 gh workflow run go-release.yml --ref main -f bump=patch
 ```
 
-工作流自动分配下一个 `vX.Y.Z`，把版本写入二进制并发布六个平台架构组合及 `SHA256SUMS`。普通分支推送不会自动成为正式 Release。
+工作流自动分配下一个 `vX.Y.Z`，把版本写入二进制并发布六个平台架构组合，同时附带 `hoshi-plugin-web-chat.zip`、`hoshi-plugin-vim-browser.zip` 和六个平台的 `hoshi-plugin-xerj-{os}-{arch}.zip`。`SHA256SUMS` 覆盖全部主程序和插件 ZIP。普通分支推送不会自动成为正式 Release。
+
+Web/Vim 插件只拆出页面资源和浏览行为配置，HTTP 服务、模型调用、终端输入与渲染基础机制仍在 Hoshi 核心。插件安装后默认关闭，需显式启用；管理命令、清单格式、许可证及本地打包方法见 [插件文档](docs/plugins.md)。

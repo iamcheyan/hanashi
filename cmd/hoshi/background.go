@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -191,10 +190,15 @@ func (a *app) startBackground(id, label string, run backgroundRun, complete func
 		a.downloads = newBackgroundManager()
 	}
 	if !a.downloads.Start(id, label, run, complete) {
-		a.line(a.tr("该下载已在进行中。", "That download is already in progress.", "このダウンロードはすでに進行中です。"))
+		a.notifyTask(a.tr("该下载已在进行中。", "That download is already in progress.", "このダウンロードはすでに進行中です。"), nil)
 		return
 	}
-	a.line(a.tr("已在后台开始下载，你可以继续输入或聊天。", "Download started in the background. You can keep typing and chatting.", "バックグラウンドでダウンロードを開始しました。入力や会話を続けられます。"))
+	if a.editor != nil && a.interactive {
+		a.editor.PaintBottom()
+	}
+	if !a.interactive {
+		a.line(label)
+	}
 }
 
 func (a *app) waitForBackground(id string) error {
@@ -240,7 +244,7 @@ func backgroundJobStatus(job backgroundJob) string {
 	progress := job.Progress
 	status := progress.Label
 	if progress.Total > 0 {
-		percent := min(100, int(progress.Done*100/progress.Total))
+		percent := int(min(100.0, float64(progress.Done)/float64(progress.Total)*100))
 		if job.Kind == backgroundItems {
 			status = fmt.Sprintf("%s · %d%% · %d/%d", status, percent, progress.Done, progress.Total)
 		} else {
@@ -271,20 +275,19 @@ func (a *app) pollBackground() string {
 	if a.downloads == nil {
 		return ""
 	}
-	var messages []string
 	for _, job := range a.downloads.TakeFinished() {
 		message := ""
 		if job.complete != nil {
 			message = job.complete(job.Result, job.Err)
 		}
-		if message == "" {
+		if message == "" && job.complete == nil {
 			if job.Err != nil {
 				message = fmt.Sprintf("%s failed: %v", job.Label, job.Err)
 			} else {
 				message = job.Label + " complete"
 			}
 		}
-		messages = append(messages, message)
+		a.notifyTask(message, job.Err)
 	}
-	return strings.Join(messages, "\n")
+	return ""
 }

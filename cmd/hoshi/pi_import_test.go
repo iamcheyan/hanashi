@@ -31,6 +31,36 @@ func TestPiProjectRootAndSearch(t *testing.T) {
 	}
 }
 
+func TestNestedPiSessionDiscoveryAndBoundary(t *testing.T) {
+	root := t.TempDir()
+	data := []byte("{\"type\":\"session\",\"version\":3}\n{\"type\":\"message\",\"id\":\"u\",\"message\":{\"role\":\"user\",\"content\":\"Nested\"}}\n{\"type\":\"message\",\"id\":\"a\",\"parentId\":\"u\",\"message\":{\"role\":\"assistant\",\"content\":\"Reply\"}}\n")
+	if err := os.MkdirAll(filepath.Join(root, "2026", "12"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "2026", "12", "one.jsonl"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	if err := os.WriteFile(outside, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	sessions := listPiSessions(root)
+	if len(sessions) != 1 || !strings.HasPrefix(sessions[0].ID, "pi-nested-") {
+		t.Fatalf("sessions=%+v", sessions)
+	}
+	if _, err := loadPiSession(root, strings.TrimPrefix(sessions[0].ID, "pi-")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"../outside.jsonl", "nested-Li4vb3V0c2lkZS5qc29ubA", "escape.jsonl"} {
+		if _, err := loadPiSession(root, id); err == nil {
+			t.Fatalf("accepted unsafe session %q", id)
+		}
+	}
+}
+
 func TestReadPiSessionFollowsCurrentBranchAndIgnoresToolPayloads(t *testing.T) {
 	input := strings.Join([]string{
 		`{"type":"session","version":3,"id":"session"}`,

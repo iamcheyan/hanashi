@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iamcheyan/hoshi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/plugins"
 )
 
 const xerjIndexModel = "xerj-lexical-" + xerjVersion
@@ -32,64 +32,7 @@ func installIndexXerjObserved(ctx context.Context, state string, out io.Writer, 
 	if state == "" {
 		return "", errors.New("state directory is unavailable")
 	}
-	asset, format, err := xerjAsset()
-	if err != nil {
-		return "", err
-	}
-	root := filepath.Join(state, "xerj")
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return "", err
-	}
-	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
-		return "", errors.New("XERJ cache must be a real directory")
-	}
-	dest := filepath.Join(root, xerjVersion)
-	binary := xerjBinaryPath(dest)
-	installed := func() bool {
-		info, err := os.Lstat(binary)
-		return err == nil && info.Mode().IsRegular()
-	}
-	if installed() {
-		return binary, nil
-	}
-	stage, err := os.MkdirTemp(root, ".install-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(stage)
-	progress := terminal.NewProgressObserved(out, "XERJ", observe)
-	defer progress.Close()
-	archive, err := downloadXerjAsset(ctx, stage, asset, 0, progress)
-	if err != nil {
-		return "", err
-	}
-	want := xerjBinarySHA256(asset)
-	if hash, err := sha256File(archive); err != nil || want == "" || hash != want {
-		return "", errors.New("XERJ archive checksum verification failed")
-	}
-	staged := filepath.Join(stage, "release")
-	if format == "zip" {
-		err = extractZipFile(archive, filepath.Join(staged, "bin"))
-	} else {
-		err = extractTarGzFile(archive, filepath.Join(staged, "bin"), false)
-	}
-	if err != nil {
-		return "", err
-	}
-	exe := xerjBinaryPath(staged)
-	if info, err := os.Lstat(exe); err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("XERJ executable missing from archive")
-	}
-	if err := os.Chmod(exe, 0700); err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(staged, dest); err != nil && !installed() {
-		return "", err
-	}
-	return binary, nil
+	return plugins.NewManager(filepath.Join(state, "plugins")).ResolveEntry("xerj")
 }
 
 // The node runs in a private scratch directory. Hoshi's existing index keeps
@@ -102,7 +45,7 @@ type indexXerj struct {
 }
 
 func startIndexXerj(ctx context.Context, binary string) (*indexXerj, error) {
-	dir, err := os.MkdirTemp(filepath.Dir(filepath.Dir(filepath.Dir(binary))), ".node-")
+	dir, err := os.MkdirTemp("", "hoshi-xerj-node-")
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@
 provider = "bedrock"     # "openai" 使用 OpenAI 兼容后端，"npu" 使用 Intel NPU
 system_prompt = ""       # 留空时不发送系统提示词
 # thinking = "off"       # 默认关闭思考；可改为 auto 或 on
+# harness = "readonly"  # chat: no tools; readonly (default): read tools; full: write/edit/shell (not sandboxed)
 # tools = true           # 默认启用只读工作区工具（ls / find / grep / read）；设为 false 仅纯聊天
 # read_outside = true    # 允许只读工具用绝对路径/~/ 访问当前目录之外的本地文件；false 仅限工作区
 # style = "normal"       # 回答风格：brief（简洁）、normal（标准）、detailed（详细）、chat-only（纯聊天）

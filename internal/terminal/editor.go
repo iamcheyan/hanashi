@@ -44,8 +44,11 @@ type Completion struct {
 // Editor owns input buffering and in-memory text history between reads. Use it
 // serially, and do not read from its input elsewhere while editing.
 type Editor struct {
-	// VimMode lets Esc open a read-only browser for the active conversation.
+	// VimMode is retained for source compatibility; it does not enable browsing.
 	VimMode bool
+	// BrowserPolicy enables browsing with plugin-supplied navigation bindings.
+	// A nil policy disables all browser entry points.
+	BrowserPolicy *BrowserPolicy
 	// Transcript renders the current conversation for the given terminal width.
 	Transcript func(width int) string
 	// TranscriptHelp labels the conversation browser and lists its controls.
@@ -81,6 +84,7 @@ type Editor struct {
 	input   input
 	history []historyEntry
 	bottom  func(int) []string
+	top     func(int) []string
 	anchor  bottomAnchor
 }
 
@@ -90,12 +94,19 @@ func (e *Editor) SetBottom(lines func(int) []string) {
 	e.bottom = lines
 }
 
-// PaintBottom draws the footer immediately, including before the first Read.
+// SetTop reserves up to three rows at the top for notifications. The callback
+// is evaluated only on the editor's painting thread.
+func (e *Editor) SetTop(lines func(int) []string) { e.top = lines }
+
+// PaintTop refreshes the pinned header without moving the editing cursor.
+func (e *Editor) PaintTop() { e.PaintBottom() }
+
+// PaintBottom draws the footer and header immediately, including before the first Read.
 func (e *Editor) PaintBottom() {
-	if e.bottom == nil || e.in == nil || !term.IsTerminal(int(e.in.Fd())) {
+	if (e.bottom == nil && e.top == nil) || e.in == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return
 	}
-	s := screen{out: e.out, fd: int(e.in.Fd()), bottom: e.bottom, anchor: &e.anchor}
+	s := screen{out: e.out, fd: int(e.in.Fd()), bottom: e.bottom, top: e.top, anchor: &e.anchor}
 	width, height, err := term.GetSize(s.fd)
 	if err != nil || width == 0 || height == 0 {
 		width, height = 80, 24
@@ -103,17 +114,24 @@ func (e *Editor) PaintBottom() {
 	s.reserve(width, height)
 }
 
-// ReleaseBottom restores the full terminal scroll region.
+// ReleaseBottom restores the full terminal scroll region and clears pinned rows.
 func (e *Editor) ReleaseBottom() {
 	if e.anchor.active {
 		height := e.anchor.height
 		if height < 1 {
 			height = 1
 		}
-		fmt.Fprintf(e.out, "\x1b[r\x1b[%d;1H\r\n", height)
+		var b strings.Builder
+		b.WriteString("\x1b7")
+		for i := 1; i <= e.anchor.topLines; i++ {
+			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K", i)
+		}
+		b.WriteString("\x1b8\x1b[r")
+		fmt.Fprintf(&b, "\x1b[%d;1H\r\n", height)
+		_, _ = io.WriteString(e.out, b.String())
 		e.anchor.active = false
 	}
-	e.bottom = nil
+	e.bottom, e.top = nil, nil
 }
 
 // New creates an editor without changing terminal mode or reading input.
@@ -199,7 +217,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder}
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder}
 	if interactive {
 		state, err := term.MakeRaw(fd)
 		if err != nil {
@@ -253,7 +271,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	var saved draft
 	var search *historySearch
 	chord := false
-	browse := interactive && e.VimMode && e.Transcript != nil
+	browse := interactive && e.BrowserPolicy != nil && e.Transcript != nil
 	var suggestions []Completion
 	selected := 0
 	previous, dismissed := "", ""
@@ -316,6 +334,10 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 				if _, err := fmt.Fprintln(e.out, notice); err != nil {
 					return nil, err
 				}
+			}
+			// Polling can change notification state even when no chat text is returned.
+			if e.top != nil {
+				s.reserveSize()
 			}
 			continue
 		}

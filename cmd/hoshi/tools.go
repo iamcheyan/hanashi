@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -432,9 +433,25 @@ func formatToolDuration(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
+var fullToolDispatchMu sync.Mutex
+
 func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, error) {
+	if a.cfg.Harness == store.HarnessFull {
+		fullToolDispatchMu.Lock()
+		defer fullToolDispatchMu.Unlock()
+	}
+	if a.cfg.Harness == store.HarnessChat {
+		return chat.ToolOutput{}, errors.New("tools are disabled in chat harness")
+	}
 	if err := ctx.Err(); err != nil {
 		return chat.ToolOutput{}, err
+	}
+	if call.Name == "write" || call.Name == "edit" || call.Name == "shell" {
+		if a.cfg.Harness != store.HarnessFull {
+			return chat.ToolOutput{}, errors.New("write and shell tools require the full harness")
+		}
+		text, err := fullToolHandler(ctx, call)
+		return chat.ToolOutput{Text: text}, err
 	}
 	if call.Name == "web_search" {
 		text, err := a.runWebSearch(ctx, call.Arguments)

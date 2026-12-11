@@ -10,8 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
@@ -24,13 +24,17 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 	if err != nil || !strings.EqualFold(host, "localhost") && (net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback()) {
 		return nil, nil, errors.New("web chat must bind to localhost or a loopback IP address")
 	}
+	pluginPath, err := pluginManager().PackagePath("web-chat")
+	if err != nil {
+		return nil, nil, fmt.Errorf("web chat plugin is not installed and enabled; install it with `hoshi plugins install web-chat`, then enable it with `hoshi plugins enable web-chat`: %w", err)
+	}
 	localModel := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
 	voice := webchat.NewLocalVoice()
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	piRoot := piProjectRoot(home, cwd)
 	prefs := store.Store{Root: cfg.StateDir, Enabled: history.Enabled}
-	server := &http.Server{Addr: addr, Handler: (&webchat.Server{ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session { return listPiSessions(piRoot) }, LoadPiSession: func(id string) (store.Session, error) { return loadPiSession(piRoot, id) }, UpdatePiSessions: func(enabled bool) error {
+	server := &http.Server{Addr: addr, Handler: (&webchat.Server{PagePath: filepath.Join(pluginPath, "page.html"), ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session { return listPiSessions(piRoot) }, LoadPiSession: func(id string) (store.Session, error) { return loadPiSession(piRoot, id) }, UpdatePiSessions: func(enabled bool) error {
 		return prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.WebPiSessions = &enabled; return nil })
 	}, PiSessionsSetting: func() (bool, error) {
 		p, err := prefs.RuntimePreferences()
@@ -99,8 +103,7 @@ func webServiceRunning(cfg store.Settings) bool {
 	if err != nil || state.PID < 1 {
 		return false
 	}
-	process, err := os.FindProcess(state.PID)
-	return err == nil && process.Signal(syscall.Signal(0)) == nil
+	return isOwnedWebService(state)
 }
 
 func webServiceExecutable() string {
@@ -133,14 +136,25 @@ func startDetachedWebService(cfg store.Settings, history store.Store, backend ch
 
 func stopDetachedWebService(cfg store.Settings) error {
 	state, err := readWebServiceState(cfg)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	if !isOwnedWebService(state) {
+		return errors.New("cannot verify web service process identity; refusing to signal PID")
 	}
 	process, err := os.FindProcess(state.PID)
 	if err != nil {
 		return err
 	}
-	if err := process.Signal(os.Interrupt); err != nil {
+	if runtime.GOOS == "windows" {
+		err = process.Kill()
+	} else {
+		err = process.Signal(os.Interrupt)
+	}
+	if err != nil {
 		return err
 	}
 	_ = os.Remove(webServiceStatePath(cfg))

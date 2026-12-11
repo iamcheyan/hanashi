@@ -1,12 +1,27 @@
 package terminal
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 )
 
+func loadBrowserPolicy(t *testing.T) *BrowserPolicy {
+	t.Helper()
+	data, err := os.ReadFile("../../plugins/vim-browser/browser.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ParseBrowserPolicy(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &policy
+}
+
 func TestTranscriptNavigation(t *testing.T) {
-	v := transcriptView{rows: strings.Split("中文abc\nx\n123456\nfinal", "\n")}
+	v := transcriptView{rows: strings.Split("中文abc\nx\n123456\nfinal", "\n"), policy: *loadBrowserPolicy(t)}
 	for _, tt := range []struct {
 		key      key
 		text     string
@@ -34,6 +49,96 @@ func TestTranscriptNavigation(t *testing.T) {
 	}
 }
 
+func TestParseBrowserPolicy(t *testing.T) {
+	for _, data := range []string{
+		`{`, `null`, `{}`, `{"bindings":{}}`,
+		`{"bindings":{"jj":"down"}}`,
+		`{"bindings":{"":"down"}}`,
+		`{"bindings":{"j":"execute"}}`,
+	} {
+		if _, err := ParseBrowserPolicy([]byte(data)); err == nil {
+			t.Errorf("accepted invalid policy %s", data)
+		}
+	}
+	policy, err := ParseBrowserPolicy([]byte(`{"bindings":{"下":"down","x":"export"}}`))
+	if err != nil || policy.Bindings["下"] != "down" || policy.Bindings["x"] != "export" {
+		t.Fatalf("custom policy = %#v, %v", policy, err)
+	}
+}
+
+func TestTranscriptDefaultKeysWithoutVimBindings(t *testing.T) {
+	v := transcriptView{rows: []string{"中文abc", "short", "last"}}
+	for _, text := range []string{"j", "k", "q", "e", "G", "$"} {
+		if !v.move(keyText, text, 1) || v.row != 0 || v.column != 0 {
+			t.Fatalf("unconfigured binding %q changed the view", text)
+		}
+	}
+	for _, tt := range []struct {
+		key      key
+		row, col int
+	}{
+		{keyRight, 0, 2}, {keyEnd, 0, 6}, {keyHome, 0, 0},
+		{keyDown, 1, 0}, {keyPageDown, 2, 0}, {keyPageUp, 1, 0},
+		{keyUp, 0, 0},
+	} {
+		if !v.move(tt.key, "", 1) || v.row != tt.row || v.column != tt.col {
+			t.Fatalf("key %v moved to (%d,%d), want (%d,%d)", tt.key, v.row, v.column, tt.row, tt.col)
+		}
+	}
+	v.preferred = 3
+	v.move(keyIgnore, "", 1)
+	if v.column != 2 {
+		t.Fatalf("resize normalization split a wide character: %d", v.column)
+	}
+	for _, k := range []key{0x1b, 3} {
+		if v.move(k, "", 1) {
+			t.Fatalf("key %v should leave the browser", k)
+		}
+	}
+}
+
+func TestTranscriptRequiresPolicy(t *testing.T) {
+	ed, out := withKeys(t, "q")
+	ed.VimMode = true
+	ed.Transcript = func(int) string { return "conversation" }
+	if err := ed.BrowseTranscript(ed.Transcript); err == nil {
+		t.Fatal("public browser entry accepted a nil policy")
+	}
+	if err := ed.browseTranscript(-1); err == nil {
+		t.Fatal("internal browser entry accepted a nil policy")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("disabled browser wrote terminal escapes: %q", out.String())
+	}
+}
+
+func TestTranscriptExportUsesPolicy(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		ed, out := withKeys(t, "exq")
+		ed.BrowserPolicy = &BrowserPolicy{Bindings: map[string]string{"x": "export", "q": "quit"}}
+		ed.Transcript = func(int) string { return "conversation" }
+		calls := 0
+		failure := errors.New("export failed")
+		ed.TranscriptExport = func() (string, error) {
+			calls++
+			if fail {
+				return "", failure
+			}
+			return "session.md", nil
+		}
+		err := ed.browseTranscript(-1)
+		if calls != 1 || (fail && !errors.Is(err, failure)) || (!fail && err != nil) {
+			t.Fatalf("export calls = %d, error = %v", calls, err)
+		}
+		if !fail && !strings.Contains(out.String(), "Exported session to session.md") {
+			t.Fatalf("missing export confirmation: %q", out.String())
+		}
+		if !strings.HasSuffix(out.String(), "\x1b[?1049l\x1b[?25h") {
+			t.Fatal("export did not restore terminal screen and cursor")
+		}
+	}
+}
+
 func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	const styled = "\x1b[38;5;221m中文标题\x1b[0m"
 	rows := transcriptRows(styled, 4)
@@ -42,6 +147,7 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	}
 	ed, out := withKeys(t, "Kq")
 	ed.Color = true
+	ed.BrowserPolicy = loadBrowserPolicy(t)
 	ed.Transcript = func(int) string { return styled + "\n" + strings.Repeat("history\n", 30) }
 	ed.TranscriptHelp = func() string { return "Arrows/jk move · JK page · e export" }
 	ed.SetBottom(func(int) []string { return []string{"Model and usage"} })

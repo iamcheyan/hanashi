@@ -31,6 +31,9 @@ var version = "dev"
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, in *os.File, out, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "plugins" {
+		return runPlugins(args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) != 1 {
 			fmt.Fprintln(stderr, "Usage: hoshi update")
@@ -67,6 +70,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.StringVar(&opt.Model, "model", "", "model ID or alias")
 	flags.StringVar(&opt.Thinking, "thinking", "", "model thinking: auto, on, or off")
 	flags.StringVar(&opt.Style, "style", "", "response style: brief, normal, detailed, or chat-only")
+	flags.StringVar(&opt.Harness, "harness", "", "harness mode: chat, readonly (default), or full")
 	flags.StringVar(&opt.ResponseTimeout, "response-timeout", "", "OpenAI-compatible response idle timeout, e.g. 5m or 10m")
 	flags.StringVar(&opt.Language, "lang", "", "zh, en or ja")
 	flags.StringVar(&prompt, "prompt", "", "send one message and exit")
@@ -225,6 +229,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			}
 		}
 	}
+	applyPluginAvailability(&cfg)
 	var backend chat.Backend
 	switch cfg.Provider {
 	case "openai":
@@ -323,7 +328,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		}
 	}
 	if manageModels {
-		a.rememberStartup(opt)
+		a.rememberStartupWithHarness(opt)
 		a.showModel()
 		return 0
 	}
@@ -368,7 +373,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			return 1
 		}
 	}
-	a.rememberStartup(opt)
+	a.rememberStartupWithHarness(opt)
 	if f, ok := out.(*os.File); !startup.print && ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		a.color = os.Getenv("NO_COLOR") == ""
 		a.replySize = func() (int, int) {
@@ -417,6 +422,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			}
 			return width, height
 		}
+		a.editor.SetTop(a.notificationLines)
 		a.editor.SetBottom(a.footerLines)
 		defer a.editor.ReleaseBottom()
 		a.editor.PaintBottom()
@@ -439,7 +445,16 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if !interactive {
 		return 0
 	}
-	a.editor.VimMode = true
+	a.editor.VimMode = false
+	if browserRoot, err := pluginManager().PackagePath("vim-browser"); err == nil && cfg.VimMode {
+		policyFile := filepath.Join(browserRoot, "browser.json")
+		if raw, readErr := os.ReadFile(policyFile); readErr == nil {
+			if policy, parseErr := terminal.ParseBrowserPolicy(raw); parseErr == nil {
+				a.editor.BrowserPolicy = &policy
+				a.editor.VimMode = true
+			}
+		}
+	}
 	a.editor.PaintBottom()
 	var lastEmptyCtrlC time.Time
 	for {
@@ -494,6 +509,7 @@ type app struct {
 	index          *codeIndex
 	interactive    bool
 	downloads      *backgroundManager
+	notifications  []taskNotification
 }
 
 func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {
@@ -616,11 +632,18 @@ func (a *app) showThinking() {
 	a.line(a.tr("推理模式：", "Thinking mode: ", "推論モード：") + string(mode))
 }
 func (a *app) toolsEnabled() bool {
-	return a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
+	return a.cfg.Harness != store.HarnessChat && a.cfg.Tools && a.cfg.Style != store.StyleChatOnly && a.cfg.Provider != chat.NPUProvider
 }
 
 func (a *app) xerjEnabled() bool {
-	return a.cfg.Index.Enabled && a.cfg.Style != store.StyleChatOnly
+	if !a.cfg.Index.Enabled || a.cfg.Style == store.StyleChatOnly {
+		return false
+	}
+	if a.cfg.Index.Endpoint != "" {
+		return true
+	} // External embedding endpoints are not local XERJ.
+	_, err := pluginManager().PackagePath("xerj")
+	return err == nil
 }
 
 func (a *app) styleLabel(mode string) string {
@@ -867,8 +890,20 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	type toolCapable interface{ SupportsTools() bool }
 	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() {
 		rag, web := a.ragAvailable(), a.webSearchAvailable()
-		req.System = workspaceSystemPrompt(req.System, rag, web, a.cfg.ReadOutside)
+		if a.cfg.Harness == store.HarnessFull {
+			req.SerialTools = true
+			req.System = appendSystemInstruction(req.System, "You are a local coding assistant. Use the available file and shell tools to fulfill the user's request; report results accurately.")
+			if label, content := discoverProjectContext(); content != "" {
+				req.System = appendSystemInstruction(req.System, fmt.Sprintf("<project_context path=%q>\n%s\n</project_context>", label, content))
+			}
+		} else {
+			req.System = workspaceSystemPrompt(req.System, rag, web, a.cfg.ReadOutside)
+		}
 		req.Tools = slices.Clone(workspaceTools)
+		if a.cfg.Harness == store.HarnessFull {
+			req.Tools = append(req.Tools, fullTools...)
+			req.System = appendSystemInstruction(req.System, "Full harness is enabled. You may use write, edit, and shell when needed to fulfill the user's request.")
+		}
 		if rag {
 			req.Tools = append(req.Tools, semanticSearchTool)
 		}
@@ -957,7 +992,12 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 		}
 	}
+	var notificationPaint time.Time
 	result := a.backend.Send(ctx, req, func(s string) {
+		if a.interactive && a.editor != nil && time.Since(notificationPaint) >= 150*time.Millisecond {
+			a.editor.PaintTop()
+			notificationPaint = time.Now()
+		}
 		answer.WriteString(s)
 		if a.markdown != nil {
 			if !streamed {
@@ -1509,6 +1549,22 @@ func (a *app) command(msg string) bool {
 		if len(args) == 1 {
 			a.showModel()
 		}
+	case "/harness":
+		if len(args) == 1 && store.ValidHarness(args[0]) {
+			mode := args[0]
+			if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+				p.Harness = mode
+				return nil
+			}); err != nil {
+				a.problem(err)
+				break
+			}
+			a.cfg.Harness = mode
+		} else if len(args) != 0 {
+			a.line("Usage: /harness [chat|readonly|full]")
+			break
+		}
+		a.showHarness()
 	case "/style":
 		mode := strings.ToLower(strings.Join(args, " "))
 		if mode == "chat only" {
@@ -1568,26 +1624,11 @@ func (a *app) command(msg string) bool {
 		}
 		a.xerjSettings()
 	case "/plugins":
-		if len(args) == 0 {
-			state := "off"
-			if a.cfg.WebPiSessions {
-				state = "on"
-			}
-			a.line(a.tr("Pi 会话浏览：", "Pi session browsing: ", "Pi 会話閲覧：") + state)
+		if len(args) != 0 {
+			bad()
 			break
 		}
-		if len(args) != 1 || args[0] != "on" && args[0] != "off" {
-			a.line(a.tr("用法：/vim [on|off]", "Usage: /vim [on|off]", "使い方：/vim [on|off]"))
-			break
-		}
-		enabled := args[0] == "on"
-		a.cfg.WebPiSessions = enabled
-		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-			value := enabled
-			p.WebPiSessions = &value
-			return nil
-		}))
-		a.line(a.tr("Pi 会话浏览：", "Pi session browsing: ", "Pi 会話閲覧：") + a.onOff(enabled))
+		a.pluginSettings()
 	case "/update":
 		if len(args) != 0 {
 			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))
@@ -1604,16 +1645,15 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		enabled := args[0] == "on"
-		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-			p.WebEnabled = &enabled
-			p.WebAddr = a.cfg.WebAddr
-			return nil
-		}))
-		a.cfg.WebEnabled = enabled
 		if enabled {
-			a.problem(startDetachedWebService(a.cfg, a.history, a.backend, a.session.Model, a.lang))
-		} else {
-			a.problem(stopDetachedWebService(a.cfg))
+			if _, err := pluginManager().PackagePath("web-chat"); err != nil {
+				a.problem(errors.New("Install and enable Web Chat through /plugins first"))
+				break
+			}
+		}
+		if err := a.refreshPluginState("web-chat", enabled); err != nil {
+			a.problem(err)
+			break
 		}
 		a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(enabled), webServiceDetails(a.cfg.WebAddr)))
 	case "/config":
@@ -1622,6 +1662,7 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.showConfig()
+		a.showHarness()
 	case "/":
 		if len(args) != 0 {
 			bad()

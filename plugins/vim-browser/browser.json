@@ -1,0 +1,19 @@
+{
+  "bindings": {
+    "q": "quit",
+    "i": "quit",
+    "a": "quit",
+    "A": "quit",
+    "k": "up",
+    "j": "down",
+    "K": "page-up",
+    "J": "page-down",
+    "g": "top",
+    "G": "bottom",
+    "h": "left",
+    "l": "right",
+    "0": "home",
+    "$": "end",
+    "e": "export"
+  }
+}

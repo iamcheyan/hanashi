@@ -84,13 +84,15 @@ type Request struct {
 	// ToolFallbackSystem is used only when an endpoint explicitly rejects tool calling.
 	ToolFallbackSystem string
 	ToolChoice         string
-	ToolHandler        ToolHandler
-	ToolRichHandler    ToolRichHandler
-	OnToolCall         func(ToolCall)
-	OnToolResult       func(ToolCall, time.Duration, ToolOutput, error)
-	ToolTurns          []ToolTurn
-	MaxOutput          int
-	Thinking           Thinking
+	// SerialTools preserves the model's call order when tools can mutate state.
+	SerialTools     bool
+	ToolHandler     ToolHandler
+	ToolRichHandler ToolRichHandler
+	OnToolCall      func(ToolCall)
+	OnToolResult    func(ToolCall, time.Duration, ToolOutput, error)
+	ToolTurns       []ToolTurn
+	MaxOutput       int
+	Thinking        Thinking
 }
 
 func (r Request) hasToolHandler() bool {

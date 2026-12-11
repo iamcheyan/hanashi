@@ -239,10 +239,22 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			if err != nil {
 				return a.tr("模型下载失败：", "Model download failed: ", "モデルのダウンロードに失敗しました：") + err.Error()
 			}
+			if action == 0 && a.interactive {
+				if selectErr := a.saveSelectedModel(c.id); selectErr != nil {
+					a.notifyTask(selectErr.Error(), selectErr)
+					return ""
+				}
+			}
 			return a.tr("模型已就绪：", "Model ready: ", "モデルの準備完了：") + download
 		}) {
 			a.line(a.tr("该模型下载已在进行中。", "This model is already downloading.", "このモデルはダウンロード中です。"))
 			continue
+		}
+		if a.interactive {
+			if a.editor != nil {
+				a.editor.PaintBottom()
+			}
+			return "", false
 		}
 		if err := a.waitForBackground(jobID); err != nil {
 			a.problem(err)
@@ -260,6 +272,14 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 }
 
 func (a *app) selectModel(model string) error {
+	if err := a.saveSelectedModel(model); err != nil {
+		return err
+	}
+	a.showModel()
+	return nil
+}
+
+func (a *app) saveSelectedModel(model string) error {
 	if a.cfg.Provider == chat.NPUProvider && model != a.cfg.Model {
 		return errors.New("configure npu.model_dir and restart Hoshi to choose another Intel NPU model")
 	}
@@ -269,9 +289,7 @@ func (a *app) selectModel(model string) error {
 		return err
 	}
 	a.session = next
-	err := a.history.SaveModel(model)
-	a.showModel()
-	return err
+	return a.history.SaveModel(model)
 }
 
 // useOpenAIEndpoint starts a provider-scoped session so history from another service

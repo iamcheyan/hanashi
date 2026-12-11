@@ -25,6 +25,7 @@ type screen struct {
 	rows        int
 	row         int
 	bottom      func(int) []string
+	top         func(int) []string
 	anchor      *bottomAnchor
 	color       bool
 	placeholder string
@@ -35,8 +36,8 @@ type screen struct {
 
 // bottomAnchor remembers the scroll region so the footer stays under the transcript.
 type bottomAnchor struct {
-	width, height, lines int
-	active               bool
+	width, height, lines, topLines int
+	active                         bool
 }
 
 func terminalSize(fd int) (width, height int) {
@@ -45,6 +46,11 @@ func terminalSize(fd int) (width, height int) {
 		return 80, 24
 	}
 	return width, height
+}
+
+func (s *screen) reserveSize() {
+	width, height := terminalSize(s.fd)
+	s.reserve(width, height)
 }
 
 func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) string) error {
@@ -102,43 +108,93 @@ func (s *screen) redraw(lead string, cells []cell, cursor int, label func(cell) 
 	return err
 }
 
-// reserve pins footer lines to the bottom of the screen and keeps the editor
-// inside the scroll region above them. Setting the region homes the cursor,
-// so a size change also drops the remembered editor rows.
+// reserve pins up to three header rows and the footer around the scroll pane.
+// Reserve the same number of header rows even when the callback is temporarily
+// empty, so asynchronous notification changes never move the editing cursor.
 func (s *screen) reserve(width, height int) int {
-	if s.bottom == nil || s.anchor == nil || height < 3 {
+	if s.anchor == nil || height < 1 || width < 1 {
 		return height
 	}
-	lines := s.bottom(width)
-	n := len(lines)
-	if n == 0 || height <= n+1 {
+	var footer []string
+	if s.bottom != nil {
+		footer = s.bottom(width)
+	}
+	n := len(footer)
+	if n > height-2 {
+		n, footer = 0, nil
+	}
+	t := 0
+	if s.top != nil {
+		t = min(3, max(0, height-n-2))
+	}
+	if t == 0 && n == 0 {
 		if s.anchor.active {
 			_, _ = io.WriteString(s.out, "\x1b[r")
 			s.anchor.active = false
 		}
 		return height
 	}
-	resized := !s.anchor.active || s.anchor.width != width || s.anchor.height != height || s.anchor.lines != n
-	if resized {
-		fmt.Fprintf(s.out, "\x1b[1;%dr\x1b[%d;1H", height-n, height-n)
-		s.rows, s.row = 0, 0
-		s.anchor.width, s.anchor.height, s.anchor.lines = width, height, n
-		s.anchor.active = true
-	}
+	changed := !s.anchor.active || s.anchor.width != width || s.anchor.height != height || s.anchor.lines != n || s.anchor.topLines != t
 	var b strings.Builder
-	if !resized {
+	if changed {
+		fmt.Fprintf(&b, "\x1b[%d;%dr\x1b[%d;1H", t+1, height-n, height-n)
+		s.rows, s.row = 0, 0
+		s.anchor.width, s.anchor.height, s.anchor.lines, s.anchor.topLines = width, height, n, t
+		s.anchor.active = true
+	} else {
 		b.WriteString("\x1b7")
 	}
-	for i, line := range lines {
+	var header []string
+	if t > 0 {
+		header = s.top(width)
+	}
+	for i := 0; i < t; i++ {
+		line := ""
+		if i < len(header) {
+			line = safeTopLine(header[i], width)
+		}
+		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s", i+1, line)
+	}
+	for i, line := range footer {
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s", height-n+1+i, line)
 	}
-	if resized {
+	if changed {
 		fmt.Fprintf(&b, "\x1b[%d;1H", height-n)
 	} else {
 		b.WriteString("\x1b8")
 	}
 	_, _ = io.WriteString(s.out, b.String())
-	return height - n
+	return height - n - t
+}
+
+// A notification is data, not terminal control. Strip escape/control bytes
+// before truncating to avoid writing into the scroll pane or wrapping rows.
+func safeTopLine(line string, width int) string {
+	return truncatePlain(singleLine(stripTerminalControls(line)), max(0, width-1))
+}
+
+func stripTerminalControls(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		if line[i] == '\x1b' {
+			i++
+			if i < len(line) && line[i] == '[' {
+				i++
+				for i < len(line) && (line[i] < '@' || line[i] > '~') {
+					i++
+				}
+				if i < len(line) {
+					i++
+				}
+			} else if i < len(line) {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(line[i])
+		i++
+	}
+	return b.String()
 }
 
 func (s *screen) clear() error {

@@ -10,6 +10,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -238,6 +240,29 @@ func TestPiSessionsReadOnlyAndDisabled(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, w.Code, tc.want)
 		}
+	}
+}
+
+func TestWebChatServesConfiguredPage(t *testing.T) {
+	pagePath := filepath.Join(t.TempDir(), "page.html")
+	if err := os.WriteFile(pagePath, []byte("test page"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler := (&Server{PagePath: pagePath}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != "test page" || response.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("configured page response: status=%d type=%q body=%q", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+	}
+}
+
+func TestWebChatReportsUnavailablePage(t *testing.T) {
+	handler := (&Server{PagePath: filepath.Join(t.TempDir(), "missing.html")}).Handler()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "install and enable the web-chat plugin") {
+		t.Fatalf("missing page response: status=%d body=%q", response.Code, response.Body.String())
 	}
 }
 

@@ -35,6 +35,7 @@ type RuntimePreferences struct {
 	LegacyQuery1Enabled *bool  `json:"query1_enabled,omitempty"`
 	VimMode             *bool  `json:"vim_mode,omitempty"`
 	Style               string `json:"style,omitempty"`
+	Harness             string `json:"harness,omitempty"`
 	MaxEdge             int    `json:"max_edge,omitempty"`
 	MaxBytes            int    `json:"max_bytes,omitempty"`
 	WebEnabled          *bool  `json:"web_enabled,omitempty"`
@@ -162,6 +163,9 @@ func validatePreferences(p RuntimePreferences) error {
 	}
 	if p.WebAddr != "" && !authorityRE.MatchString(p.WebAddr) {
 		return errors.New("invalid web address")
+	}
+	if p.Harness != "" && !ValidHarness(p.Harness) {
+		return errors.New("invalid harness mode")
 	}
 	if p.Style != "" && !ValidStyle(p.Style) {
 		return errors.New("invalid style mode")

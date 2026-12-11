@@ -24,6 +24,7 @@ import (
 const maxUpload = 16 << 20
 
 type Server struct {
+	PagePath                     string
 	active                       sync.Map
 	ASR                          SpeechToText
 	TTS                          TextToSpeech
@@ -82,12 +83,17 @@ func (s *Server) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		page, err := os.ReadFile(s.PagePath)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "Web chat page is unavailable; install and enable the web-chat plugin")
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if s.voiceModeAvailable() {
 			w.Header().Set("X-Hoshi-Voice-Available", "true")
 		}
-		_, _ = io.WriteString(w, page)
+		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
@@ -161,70 +167,6 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-func (s *Server) loadOrganization() sessionOrganization {
-	s.organizationMu.Lock()
-	defer s.organizationMu.Unlock()
-	if s.organization.Pinned == nil {
-		s.organization = sessionOrganization{Pinned: map[string]bool{}, Folders: map[string]string{}}
-		data, err := os.ReadFile(filepath.Join(s.History.Root, "webchat-organization.json"))
-		if err == nil && len(data) <= 1<<20 {
-			var saved sessionOrganization
-			if json.Unmarshal(data, &saved) == nil {
-				if saved.Pinned == nil {
-					saved.Pinned = map[string]bool{}
-				}
-				if saved.Folders == nil {
-					saved.Folders = map[string]string{}
-				}
-				s.organization = saved
-			}
-		}
-	}
-	return s.organization
-}
-
-func (s *Server) updateOrganization(update func(*sessionOrganization)) {
-	s.organizationMu.Lock()
-	defer s.organizationMu.Unlock()
-	if s.organization.Pinned == nil {
-		s.organization = sessionOrganization{Pinned: map[string]bool{}, Folders: map[string]string{}}
-		data, err := os.ReadFile(filepath.Join(s.History.Root, "webchat-organization.json"))
-		if err == nil && len(data) <= 1<<20 {
-			_ = json.Unmarshal(data, &s.organization)
-		}
-		if s.organization.Pinned == nil {
-			s.organization.Pinned = map[string]bool{}
-		}
-		if s.organization.Folders == nil {
-			s.organization.Folders = map[string]string{}
-		}
-	}
-	update(&s.organization)
-	data, err := json.Marshal(s.organization)
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(s.History.Root, 0700); err != nil {
-		return
-	}
-	file, err := os.CreateTemp(s.History.Root, ".webchat-organization-*")
-	if err != nil {
-		return
-	}
-	name := file.Name()
-	if _, err = file.Write(append(data, '\n')); err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, filepath.Join(s.History.Root, "webchat-organization.json"))
-	}
-	if err != nil {
-		_ = os.Remove(name)
-	}
-}
 func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if strings.HasPrefix(id, "pi-") {
@@ -257,7 +199,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.updateOrganization(func(o *sessionOrganization) {
+	if err := s.updateOrganization(func(o *sessionOrganization) {
 		if req.Pinned != nil {
 			o.Pinned[id] = *req.Pinned
 		}
@@ -269,8 +211,12 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 				o.Folders[id] = folder
 			}
 		}
-	})
-	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Pinned: s.loadOrganization().Pinned[id], Folder: s.loadOrganization().Folders[id]})
+	}); err != nil {
+		writeError(w, 500, "Could not save conversation organization")
+		return
+	}
+	organization := s.loadOrganization()
+	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Pinned: organization.Pinned[id], Folder: organization.Folders[id]})
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +229,10 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "Conversation not found")
 		return
 	}
-	s.updateOrganization(func(o *sessionOrganization) { delete(o.Pinned, id); delete(o.Folders, id) })
+	if err := s.updateOrganization(func(o *sessionOrganization) { delete(o.Pinned, id); delete(o.Folders, id) }); err != nil {
+		writeError(w, 500, "Could not save conversation organization")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -343,20 +292,23 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Invalid folder name")
 		return
 	}
-	s.updateOrganization(func(o *sessionOrganization) {
+	if err := s.updateOrganization(func(o *sessionOrganization) {
 		for _, existing := range o.Groups {
 			if existing == name {
 				return
 			}
 		}
 		o.Groups = append(o.Groups, name)
-	})
+	}); err != nil {
+		writeError(w, 500, "Could not save folder")
+		return
+	}
 	writeJSON(w, map[string]string{"name": name})
 }
 
 func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 	name, _ := url.PathUnescape(r.PathValue("name"))
-	s.updateOrganization(func(o *sessionOrganization) {
+	if err := s.updateOrganization(func(o *sessionOrganization) {
 		next := o.Groups[:0]
 		for _, group := range o.Groups {
 			if group != name {
@@ -369,7 +321,10 @@ func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 				delete(o.Folders, id)
 			}
 		}
-	})
+	}); err != nil {
+		writeError(w, 500, "Could not save folder")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

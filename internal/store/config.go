@@ -20,27 +20,27 @@ import (
 
 // Options holds command-line overrides. MaxOutputSet distinguishes an explicit zero from an omitted option.
 type Options struct {
-	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language, Style string
-	MaxInput, MaxOutput                                                     int
-	NoHistory, NoSaveImages, NoTools, NoReadOutside, MaxOutputSet           bool
-	Thinking, ResponseTimeout                                               string
-	SaveImages, Stream, Tools                                               *bool
+	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language, Style, Harness string
+	MaxInput, MaxOutput                                                              int
+	NoHistory, NoSaveImages, NoTools, NoReadOutside, MaxOutputSet                    bool
+	Thinking, ResponseTimeout                                                        string
+	SaveImages, Stream, Tools                                                        *bool
 }
 
 type Settings struct {
-	Provider, Endpoint, Region, Profile, Model, Language, Style, System, StateDir, ConversationDir string
-	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
-	Stream, History, SaveImages, Tools, ReadOutside                                                bool
-	VimMode                                                                                        bool
-	WebEnabled, WebPiSessions                                                                      bool
-	WebAddr                                                                                        string
-	ProviderConfigured                                                                             bool
-	NPUModelDir, NPUPython                                                                         string
-	Models                                                                                         map[string]ModelInfo
-	Thinking                                                                                       chat.Thinking
-	ResponseTimeout                                                                                time.Duration
-	Index                                                                                          IndexSettings
-	Search                                                                                         SearchSettings
+	Provider, Endpoint, Region, Profile, Model, Language, Style, Harness, System, StateDir, ConversationDir string
+	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                                  int
+	Stream, History, SaveImages, Tools, ReadOutside                                                         bool
+	VimMode                                                                                                 bool
+	WebEnabled, WebPiSessions                                                                               bool
+	WebAddr                                                                                                 string
+	ProviderConfigured                                                                                      bool
+	NPUModelDir, NPUPython                                                                                  string
+	Models                                                                                                  map[string]ModelInfo
+	Thinking                                                                                                chat.Thinking
+	ResponseTimeout                                                                                         time.Duration
+	Index                                                                                                   IndexSettings
+	Search                                                                                                  SearchSettings
 }
 
 // SearchSettings configures optional web search. It is used only while
@@ -83,6 +83,16 @@ func validModel(id string) bool {
 func validLanguage(code string) bool { return code == "zh" || code == "en" || code == "ja" }
 
 const StyleChatOnly = "chat-only"
+
+const (
+	HarnessChat     = "chat"
+	HarnessReadOnly = "readonly"
+	HarnessFull     = "full"
+)
+
+func ValidHarness(mode string) bool {
+	return mode == HarnessChat || mode == HarnessReadOnly || mode == HarnessFull
+}
 
 func ValidStyle(mode string) bool {
 	return mode == "normal" || mode == "brief" || mode == "detailed" || mode == StyleChatOnly
@@ -359,7 +369,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	aws := table("aws", "region", "profile", "model_id")
 	npu := table("npu", "model_dir", "python")
 	openai := table("openai", "endpoint", "model_id", "stream", "response_timeout")
-	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style")
+	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style", "harness")
 	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
 	search := table("search", "enabled", "provider", "endpoint", "api_key_env", "max_results", "timeout")
 	s.Thinking = chat.Thinking(r.text(prefer(o.Thinking, fallback(conversation, "thinking", "off")), "chat.thinking", true))
@@ -491,6 +501,10 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.MaxOutput = r.integer(configuredOutput, 0, 2147483647, "max_output_tokens")
 	s.System = r.text(fallback(conversation, "system_prompt", ""), "system_prompt", false)
+	s.Harness = r.text(prefer(o.Harness, fallback(conversation, "harness", HarnessReadOnly)), "chat.harness", true)
+	if !ValidHarness(s.Harness) {
+		r.reject("chat.harness", "expected chat, readonly, or full")
+	}
 	s.Tools = r.boolean(fallback(conversation, "tools", true), "chat.tools")
 	if o.Tools != nil {
 		s.Tools = *o.Tools

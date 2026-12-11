@@ -35,6 +35,26 @@ func requireParts(t *testing.T, got []Part, err error, want ...Part) {
 	}
 }
 
+func TestBrowserPolicyDoesNotChangeNoninteractiveEditing(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		ed, out := withKeys(t, "\x1b\x1b[Aj\r")
+		ed.VimMode = true
+		if enabled {
+			ed.BrowserPolicy = loadBrowserPolicy(t)
+		}
+		ed.Transcript = func(int) string {
+			t.Fatal("noninteractive editor entered the browser")
+			return ""
+		}
+		ed.Remember("previous")
+		parts, err := ed.Read(nil, nil, nil)
+		requireParts(t, parts, err, Part{Text: "previousj"})
+		if strings.Contains(out.String(), "\x1b[?1049h") {
+			t.Fatal("noninteractive editor switched screens")
+		}
+	}
+}
+
 func TestMultilineEditAndBracketedPaste(t *testing.T) {
 	ed, out := withKeys(t, "日本\x1b[D語\x1b[F\x1b\r二\x1b[200~\r\n三\r四\x07\x03\x1b[201~\r")
 	parts, err := ed.Read(nil, func() (chat.Image, error) {

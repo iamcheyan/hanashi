@@ -743,7 +743,7 @@ func abs(n int) int {
 	return n
 }
 
-func (a *app) xerjAvailable() bool { return a.cfg.Index.Enabled }
+func (a *app) xerjAvailable() bool { return a.xerjEnabled() }
 
 func (a *app) ragAvailable() bool {
 	return a.xerjEnabled()
@@ -912,20 +912,10 @@ func (a *app) setIndexEnabled(enabled bool) {
 		return
 	}
 	if enabled && a.cfg.Index.Endpoint == "" {
-		a.startBackground("xerj", a.tr("下载 XERJ 本地检索引擎", "Download XERJ local search engine", "XERJ ローカル検索エンジンをダウンロード"), func(ctx context.Context, report func(string, int64, int64)) (any, error) {
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
-			return installIndexXerjObserved(ctx, a.cfg.StateDir, io.Discard, report)
-		}, func(_ any, err error) string {
-			if err != nil {
-				return a.tr("XERJ 下载失败：", "XERJ download failed: ", "XERJ のダウンロードに失敗しました：") + err.Error()
-			}
-			if err := a.saveXerjEnabled(true); err != nil {
-				return err.Error()
-			}
-			return a.tr("XERJ 已启用。首次语义检索会在后台建立项目索引。", "XERJ is enabled. The project index will be built on the first semantic search.", "XERJ を有効にしました。初回のセマンティック検索時にプロジェクト索引を作成します。")
-		})
-		return
+		if _, err := pluginManager().PackagePath("xerj"); err != nil {
+			a.problem(errors.New(a.tr("请先运行 hoshi plugins install xerj，再运行 hoshi plugins enable xerj。", "Install XERJ first: hoshi plugins install xerj; then hoshi plugins enable xerj.", "先に hoshi plugins install xerj、続いて hoshi plugins enable xerj を実行してください。")))
+			return
+		}
 	}
 	if err := a.saveXerjEnabled(enabled); err != nil {
 		a.problem(err)

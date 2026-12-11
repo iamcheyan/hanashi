@@ -107,8 +107,32 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  plugins:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Package asset plugins and pinned XERJ executables
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GOTOOLCHAIN: local
+        run: go run scripts/package-plugins.go --version "$VERSION" --out dist/plugins
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: hoshi-plugins-${{ github.sha }}
+          path: dist/plugins/*.zip
+          if-no-files-found: error
+          overwrite: true
+
   release:
-    needs: [prepare, build]
+    needs: [prepare, build, plugins]
     if: github.repository == 'iamcheyan/hoshi' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -138,9 +162,23 @@ jobs:
             size=$(stat -c %s "$asset")
             test "$size" -ge 4096 && test "$size" -le $((128 * 1024 * 1024))
           done
-          test "$(find . -maxdepth 1 -type f -name 'hoshi-*' | wc -l)" -eq "${#expected[@]}"
+          test "$(find . -maxdepth 1 -type f -name 'hoshi-*' ! -name 'hoshi-plugin-*' | wc -l)" -eq "${#expected[@]}"
+          plugins=(
+            hoshi-plugin-web-chat.zip
+            hoshi-plugin-vim-browser.zip
+            hoshi-plugin-xerj-linux-amd64.zip
+            hoshi-plugin-xerj-linux-arm64.zip
+            hoshi-plugin-xerj-windows-amd64.zip
+            hoshi-plugin-xerj-windows-arm64.zip
+            hoshi-plugin-xerj-darwin-amd64.zip
+            hoshi-plugin-xerj-darwin-arm64.zip
+          )
+          for asset in "${plugins[@]}"; do
+            test -s "$asset"
+          done
+          test "$(find . -maxdepth 1 -type f -name 'hoshi-plugin-*' | wc -l)" -eq "${#plugins[@]}"
           chmod 755 hoshi-linux-amd64 hoshi-linux-arm64
-          sha256sum "${expected[@]}" > SHA256SUMS
+          sha256sum "${expected[@]}" "${plugins[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Reserve exact-SHA tag and publish as latest
         shell: bash
@@ -158,7 +196,8 @@ jobs:
           created=$(gh api "repos/$repo/git/refs" --method POST -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA" --jq '.object.sha')
           test "$created" = "$GITHUB_SHA"
           gh release create "$VERSION" --repo "$repo" --verify-tag --target "$GITHUB_SHA" --latest \
-            --title "$VERSION" --notes "Linux, Windows, and macOS amd64/arm64 builds from commit $GITHUB_SHA." \
+            --title "$VERSION" --notes "Linux, Windows, and macOS amd64/arm64 builds plus optional Web Chat, Vim Browser, and pinned XERJ plugin archives from commit $GITHUB_SHA. SHA256SUMS covers all binaries and plugin ZIPs." \
             dist/hoshi-linux-amd64 dist/hoshi-linux-arm64 \
             dist/hoshi-windows-amd64.exe dist/hoshi-windows-arm64.exe \
-            dist/hoshi-darwin-amd64 dist/hoshi-darwin-arm64 dist/SHA256SUMS
+            dist/hoshi-darwin-amd64 dist/hoshi-darwin-arm64 \
+            dist/hoshi-plugin-*.zip dist/SHA256SUMS

@@ -80,8 +80,8 @@ func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, 
 		width, height = 80, 24
 	}
 	availHeight := height
-	if e.anchor.active && e.anchor.lines > 0 && availHeight > e.anchor.lines+3 {
-		availHeight -= e.anchor.lines
+	if e.anchor.active {
+		availHeight = max(1, availHeight-e.anchor.lines-e.anchor.topLines)
 	}
 	maxVisible := min(len(options), min(10, max(1, availHeight-3)))
 

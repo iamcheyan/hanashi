@@ -37,11 +37,8 @@ func (a *app) slashCommands() []slashCommand {
 	if a.cfg.Index.Enabled {
 		indexState = a.tr("开启", "on", "有効")
 	}
-	vimState := a.tr("关闭", "off", "無効")
-	if a.cfg.WebPiSessions {
-		vimState = a.tr("开启", "on", "有効")
-	}
 	return []slashCommand{
+		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
@@ -54,7 +51,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
 		{"/xerj", "XERJ · " + a.xerjModeLabel(), nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
-		{"/plugins", a.tr("Pi 会话浏览插件", "Pi session plugin", "Pi 会話プラグイン") + " [" + vimState + "]", []string{"on", "off"}},
+		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
@@ -225,6 +222,17 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
+	case "/harness":
+		modes := []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}
+		idx, err := a.editor.Select("Harness · "+a.harnessMode(), []string{
+			"chat · " + a.tr("纯聊天", "Chat only", "チャット専用"),
+			"readonly · " + a.tr("只读工具（默认）", "Read-only tools (default)", "読み取り専用（既定）"),
+			"full · " + a.tr("完整工具权限", "Full tool access", "すべてのツール権限"),
+		}, slices.Index(modes, a.harnessMode()))
+		if err != nil || idx < 0 || idx >= len(modes) {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
 	case "/style":
 		modes := []string{"brief", "normal", "detailed", store.StyleChatOnly}
 		current := a.cfg.Style
@@ -259,16 +267,8 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/plugins":
-		modes := []string{"off", "on"}
-		selected := 0
-		if a.cfg.WebPiSessions {
-			selected = 1
-		}
-		idx, err := a.editor.Select(a.tr("Pi 会话浏览", "Pi session browsing", "Pi 会話閲覧"), []string{"off", "on"}, selected)
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
+		a.pluginSettings()
+		return nil, false
 	case "/history", "/search":
 		query, ok := a.promptText(a.tr("搜索会话（留空显示全部）", "Search sessions (blank shows all)", "会話を検索（空欄で全件）"))
 		if ok {
@@ -642,7 +642,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/style", "/xerj", "/plugins", "/web", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/harness", "/style", "/xerj", "/plugins", "/web", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

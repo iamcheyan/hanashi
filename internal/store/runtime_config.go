@@ -51,6 +51,9 @@ func applyRuntimePreferences(raw map[string]any, p RuntimePreferences) {
 	if p.Tools != nil {
 		set("chat", "tools", *p.Tools)
 	}
+	if p.Harness != "" {
+		set("chat", "harness", p.Harness)
+	}
 	if p.Style != "" {
 		set("chat", "style", p.Style)
 	}

@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,6 +246,28 @@ func (b *toolCapableTestBackend) SupportsTools() bool { return true }
 func (b *toolCapableTestBackend) Send(_ context.Context, req chat.Request, _ func(string)) chat.Result {
 	b.requests = append(b.requests, req)
 	return chat.Result{Text: "ok", StopReason: "end_turn"}
+}
+
+func TestHarnessControlsAdvertisedAndExecutableTools(t *testing.T) {
+	backend := &toolCapableTestBackend{}
+	h := store.Store{}
+	a := &app{cfg: store.Settings{Provider: "bedrock", Tools: true}, session: h.New("harness", "m1"), backend: backend, out: io.Discard}
+	for _, tc := range []struct {
+		mode  string
+		count int
+	}{{store.HarnessChat, 0}, {store.HarnessReadOnly, 4}, {store.HarnessFull, 7}} {
+		a.cfg.Harness = tc.mode
+		a.dispatch([]terminal.Part{{Text: "hello"}})
+		got := backend.requests[len(backend.requests)-1]
+		if len(got.Tools) != tc.count {
+			t.Fatalf("%s: got %d tools, want %d", tc.mode, len(got.Tools), tc.count)
+		}
+		if tc.mode != store.HarnessFull {
+			if _, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "shell", Arguments: `{"command":"echo bad"}`}); err == nil {
+				t.Fatalf("%s allowed shell", tc.mode)
+			}
+		}
+	}
 }
 
 func TestChatOnlyControlsToolDefinitions(t *testing.T) {
@@ -665,7 +688,7 @@ func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
 	}
 	a.command("/style normal")
 	a.dispatch([]terminal.Part{{Text: "hello"}})
-	if req = backend.requests[1]; len(req.Tools) != 6 || strings.Contains(req.System, "Do not attempt to call tools") {
+	if req = backend.requests[1]; len(req.Tools) != 5 || strings.Contains(req.System, "Do not attempt to call tools") || requestHasTool(req, "semantic_search") {
 		t.Fatalf("tools did not resume: %+v", req)
 	}
 }

@@ -1,0 +1,17 @@
+Hoshi XERJ plugin distribution
+
+This plugin redistributes the official XERJ 1.0.0-rc.105 executable from:
+https://github.com/xerj-org/xerj/releases/tag/v1.0.0-rc.105
+
+XERJ is licensed under Apache-2.0. The upstream LICENSE and any accompanying
+COPYING or NOTICE files are preserved under licenses/ in each plugin ZIP.
+The upstream README is also preserved when present. See those files for
+copyright, license terms, and upstream attribution.
+
+The packaging tool verifies the upstream archive against the fixed SHA-256
+pins in cmd/hoshi/xerj_assets.go before repackaging it. The plugin manifest
+separately records the SHA-256 and size of each installed file.
+
+The plugin contains the executable. Installing or enabling it must not trigger
+an additional XERJ runtime download. Hoshi's plugin manager and project-search
+integration remain host functionality, not executable code loaded from a ZIP.
