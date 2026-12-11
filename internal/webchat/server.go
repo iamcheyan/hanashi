@@ -1,6 +1,7 @@
 package webchat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
@@ -23,10 +25,14 @@ const maxUpload = 16 << 20
 type Server struct {
 	History                      store.Store
 	Backend                      chat.Backend
+	LocalModelBackend            chat.Backend
+	ListLocalModels              func(context.Context) ([]string, error)
 	Model, System                string
+	Language                     string
 	Thinking                     chat.Thinking
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
+	localModels                  sync.Map
 }
 type sessionView struct {
 	ID    string     `json:"id"`
@@ -35,10 +41,13 @@ type sessionView struct {
 	Turns []turnView `json:"turns,omitempty"`
 }
 type turnView struct {
-	User        string             `json:"user"`
-	Assistant   string             `json:"assistant"`
-	Timestamp   string             `json:"timestamp"`
-	Attachments []store.Attachment `json:"attachments,omitempty"`
+	User          string             `json:"user"`
+	Assistant     string             `json:"assistant"`
+	AssistantHTML string             `json:"assistant_html"`
+	Model         string             `json:"model"`
+	Usage         *chat.Usage        `json:"usage,omitempty"`
+	Timestamp     string             `json:"timestamp"`
+	Attachments   []store.Attachment `json:"attachments,omitempty"`
 }
 
 func (s *Server) Handler() http.Handler {
@@ -56,6 +65,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions", s.newSession)
 	mux.HandleFunc("GET /api/sessions/{id}", s.getSession)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", s.sendMessage)
+	mux.HandleFunc("POST /api/sessions/{id}/model", s.changeModel)
+	mux.HandleFunc("GET /api/models", s.listModels)
+	mux.HandleFunc("GET /api/settings", s.settings)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localRequest(r) {
 			http.Error(w, "local requests only", http.StatusForbidden)
@@ -117,7 +129,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model}
 	for _, turn := range session.Turns {
 		if turn.Status == "complete" {
-			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, Timestamp: turn.Timestamp, Attachments: turn.Attachments})
+			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Usage: turn.Usage, Timestamp: turn.Timestamp, Attachments: turn.Attachments})
 		}
 	}
 	writeJSON(w, view)
@@ -200,9 +212,47 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			history = append(history, chat.Pair{User: turn.User, Assistant: turn.Assistant})
 		}
 	}
-	result := s.Backend.Send(r.Context(), chat.Request{Model: session.Model, Text: text, System: s.System, History: history, Images: imgs, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, nil)
+	backend := s.Backend
+	if s.LocalModelBackend != nil {
+		if _, installed := s.localModels.Load(session.Model); installed {
+			backend = s.LocalModelBackend
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, canFlush := w.(http.Flusher)
+	if !canFlush {
+		writeError(w, http.StatusInternalServerError, "Streaming is unavailable")
+		return
+	}
+	_, _ = io.WriteString(w, ": generating\n\n")
+	flusher.Flush()
+	var streamMu sync.Mutex
+	streamErr := false
+	result := backend.Send(r.Context(), chat.Request{Model: session.Model, Text: text, System: s.System, History: history, Images: imgs, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, func(chunk string) {
+		streamMu.Lock()
+		defer streamMu.Unlock()
+		if streamErr {
+			return
+		}
+		data, _ := json.Marshal(map[string]string{"text": chunk})
+		if _, err := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", data); err != nil {
+			streamErr = true
+			return
+		}
+		flusher.Flush()
+	})
+	streamMu.Lock()
+	writeFailed := streamErr
+	streamMu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	if result.Err != nil {
-		writeError(w, 502, result.Err.Error())
+		data, _ := json.Marshal(map[string]string{"error": result.Err.Error()})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
+		flusher.Flush()
 		return
 	}
 	if session.Name == "New chat" {
@@ -216,14 +266,88 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: "complete", Usage: result.Usage}
 	if err := s.History.State(&session); err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not update conversation")
+		data, _ := json.Marshal(map[string]string{"error": "Could not update conversation"})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
 		return
 	}
 	if err := s.History.SaveTurn(&session, turn, imgs); err != nil {
-		writeError(w, 500, "Could not save conversation")
+		data, _ := json.Marshal(map[string]string{"error": "Could not save conversation"})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
 		return
 	}
-	writeJSON(w, map[string]string{"user": text, "assistant": result.Text})
+	if writeFailed {
+		return
+	}
+	_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+}
+
+func contains(models []string, model string) bool {
+	for _, candidate := range models {
+		if candidate == model {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
+	models := []string{}
+	if s.ListLocalModels != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		var err error
+		models, err = s.ListLocalModels(ctx)
+		if err != nil {
+			models = []string{}
+		} else {
+			for _, model := range models {
+				s.localModels.Store(model, struct{}{})
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"current": s.Model, "installed": models})
+}
+
+func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]string{"language": s.Language, "model": s.Model})
+}
+
+func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
+	if s.ListLocalModels == nil {
+		writeError(w, http.StatusNotFound, "No installed local models are available")
+		return
+	}
+	var request struct {
+		Model string `json:"model"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil {
+		writeError(w, http.StatusBadRequest, "Invalid model selection")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	models, err := s.ListLocalModels(ctx)
+	if err != nil || !contains(models, request.Model) {
+		writeError(w, http.StatusBadRequest, "Choose an installed local model")
+		return
+	}
+	id := r.PathValue("id")
+	value, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	session, err := s.History.Load(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Conversation not found")
+		return
+	}
+	session.Model = request.Model
+	if err := s.History.State(&session); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not update conversation")
+		return
+	}
+	s.localModels.Store(request.Model, struct{}{})
+	writeJSON(w, map[string]string{"model": request.Model})
 }
 func isImage(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))

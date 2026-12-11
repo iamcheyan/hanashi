@@ -262,7 +262,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "web chat must bind to localhost or a loopback IP address")
 			return 2
 		}
-		server := &http.Server{Addr: webAddr, Handler: (&webchat.Server{History: h, Backend: backend, Model: model, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+		localModelBackend := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
+		server := &http.Server{Addr: webAddr, Handler: (&webchat.Server{History: h, Backend: backend, LocalModelBackend: localModelBackend, ListLocalModels: localModelBackend.ListModels, Model: model, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 		listener, err := net.Listen("tcp", webAddr)
 		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))

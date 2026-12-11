@@ -26,8 +26,9 @@ func (f backendFunc) Send(ctx context.Context, req chat.Request, onText func(str
 func TestWebChatStoresNoToolsAndSendsUploadedTextAndImage(t *testing.T) {
 	history := store.Store{Root: t.TempDir(), Enabled: true}
 	var received chat.Request
-	backend := backendFunc(func(_ context.Context, req chat.Request, _ func(string)) chat.Result {
+	backend := backendFunc(func(_ context.Context, req chat.Request, onText func(string)) chat.Result {
 		received = req
+		onText("Reply from test backend")
 		return chat.Result{Text: "Reply from test backend", StopReason: "end_turn"}
 	})
 	handler := (&Server{History: history, Backend: backend, Model: "test-model"}).Handler()
@@ -89,6 +90,58 @@ func TestWebChatStoresNoToolsAndSendsUploadedTextAndImage(t *testing.T) {
 	}
 }
 
+func TestWebChatUsesInstalledLocalModelAndLanguageSetting(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	var routedToLocal bool
+	remote := backendFunc(func(_ context.Context, _ chat.Request, _ func(string)) chat.Result {
+		return chat.Result{Text: "remote", StopReason: "end_turn"}
+	})
+	local := backendFunc(func(_ context.Context, req chat.Request, onText func(string)) chat.Result {
+		routedToLocal = req.Model == "llama3:latest" && len(req.Tools) == 0
+		onText("local reply")
+		return chat.Result{Text: "local reply", StopReason: "end_turn"}
+	})
+	server := &Server{History: history, Backend: remote, LocalModelBackend: local, Model: "remote-model", Language: "ja", ListLocalModels: func(context.Context) ([]string, error) { return []string{"llama3:latest"}, nil }}
+	handler := server.Handler()
+	settings := httptest.NewRecorder()
+	handler.ServeHTTP(settings, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/settings", nil))
+	if !strings.Contains(settings.Body.String(), `"language":"ja"`) {
+		t.Fatalf("unexpected settings: %s", settings.Body.String())
+	}
+	models := httptest.NewRecorder()
+	handler.ServeHTTP(models, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/models", nil))
+	if !strings.Contains(models.Body.String(), "llama3:latest") {
+		t.Fatalf("installed model missing: %s", models.Body.String())
+	}
+	created := httptest.NewRecorder()
+	handler.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var session sessionView
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	selectBody := strings.NewReader(`{"model":"llama3:latest"}`)
+	selected := httptest.NewRecorder()
+	selectRequest := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/model", selectBody)
+	selectRequest.Host = "127.0.0.1"
+	selectRequest.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(selected, selectRequest)
+	if selected.Code != http.StatusOK {
+		t.Fatalf("model selection failed: %d %s", selected.Code, selected.Body.String())
+	}
+	body := new(bytes.Buffer)
+	writer := multipart.NewWriter(body)
+	_ = writer.WriteField("message", "hi")
+	_ = writer.Close()
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", body)
+	request.Host = "127.0.0.1"
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !routedToLocal {
+		t.Fatalf("model did not route to installed local backend: code=%d local=%t", response.Code, routedToLocal)
+	}
+}
+
 func TestWebChatRejectsNonLocalHost(t *testing.T) {
 	handler := (&Server{}).Handler()
 	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
@@ -97,5 +150,42 @@ func TestWebChatRejectsNonLocalHost(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("status %d, expected forbidden", response.Code)
+	}
+}
+
+func TestWebChatStreamsGeneratedTextAndRendersMarkdown(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	backend := backendFunc(func(_ context.Context, _ chat.Request, onText func(string)) chat.Result {
+		onText("**first**")
+		onText("\n\n- second")
+		return chat.Result{Text: "**first**\n\n- second", StopReason: "end_turn", Usage: &chat.Usage{InputTokens: 3, OutputTokens: 4}}
+	})
+	handler := (&Server{History: history, Backend: backend, Model: "test-model"}).Handler()
+	create := httptest.NewRecorder()
+	handler.ServeHTTP(create, httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/sessions", nil))
+	var session sessionView
+	if err := json.Unmarshal(create.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	body := new(bytes.Buffer)
+	writer := multipart.NewWriter(body)
+	_ = writer.WriteField("message", "stream this")
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", body)
+	request.Host = "127.0.0.1"
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "event: delta") || !strings.Contains(response.Body.String(), "event: done") {
+		t.Fatalf("unexpected stream %d %q", response.Code, response.Body.String())
+	}
+	loaded, err := history.Load(session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Turns) != 1 || !strings.Contains(renderMarkdown(loaded.Turns[0].Assistant), "<strong>first</strong>") {
+		t.Fatalf("markdown was not retained/renderable: %+v", loaded.Turns)
 	}
 }
