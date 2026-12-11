@@ -419,6 +419,30 @@ func TestOutputLimitDefaultAndMigration(t *testing.T) {
 	}
 }
 
+func TestWebServiceConfigAndRuntimePreference(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeTestFile(t, path, "[chat]\nprovider = \"openai\"\n[openai]\nmodel_id = \"test.model\"\n[web]\nenabled = true\naddress = \"127.0.0.1:9876\"\n")
+	cfg, err := Load(Options{ConfigPath: path})
+	if err != nil || !cfg.WebEnabled || cfg.WebAddr != "127.0.0.1:9876" {
+		t.Fatalf("web config: %+v %v", cfg, err)
+	}
+	prefs := Store{Root: cfg.StateDir, Enabled: true}
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error {
+		enabled := true
+		p.WebEnabled = &enabled
+		p.WebAddr = "127.0.0.1:8765"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(Options{ConfigPath: path})
+	if err != nil || !reloaded.WebEnabled || reloaded.WebAddr != "127.0.0.1:8765" {
+		t.Fatalf("runtime web prefs: %+v %v", reloaded, err)
+	}
+}
+
 func TestVimModeConfigAndRuntimePreference(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

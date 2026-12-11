@@ -57,6 +57,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/xerj", "XERJ · " + a.xerjModeLabel(), nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/vim", a.tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧") + " [" + vimState + "]", []string{"on", "off"}},
+		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
@@ -646,7 +647,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/style", "/xerj", "/vim", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/style", "/xerj", "/vim", "/web", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

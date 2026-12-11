@@ -32,6 +32,8 @@ type Settings struct {
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
 	Stream, History, SaveImages, Tools, ReadOutside                                                bool
 	VimMode                                                                                        bool
+	WebEnabled, WebPiSessions                                                                      bool
+	WebAddr                                                                                        string
 	ProviderConfigured                                                                             bool
 	NPUModelDir, NPUPython                                                                         string
 	Models                                                                                         map[string]ModelInfo
@@ -350,7 +352,7 @@ func prefer[T comparable](override T, configured any) any {
 func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	var r configReader
 	var s Settings
-	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui", "npu", "query1")
+	r.table(raw, "configuration", "aws", "openai", "chat", "history", "images", "index", "search", "models", "ui", "web", "npu", "query1")
 	table := func(name string, keys ...string) map[string]any {
 		return r.table(fallback(raw, name, map[string]any{}), "["+name+"]", keys...)
 	}
@@ -367,6 +369,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	history := table("history", "enabled", "save_images")
 	images := table("images", "max_edge", "max_bytes")
 	ui := table("ui", "language", "vim_mode")
+	web := table("web", "enabled", "address", "pi_sessions")
 	s.Models = make(map[string]ModelInfo)
 	seen := make(map[string]bool)
 	for alias, v := range table("models") {
@@ -408,6 +411,12 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.Language = r.text(fallback(ui, "language", "zh"), "ui.language", true)
 	s.VimMode = r.boolean(fallback(ui, "vim_mode", false), "ui.vim_mode")
+	s.WebEnabled = r.boolean(fallback(web, "enabled", false), "web.enabled")
+	s.WebAddr = r.text(fallback(web, "address", "127.0.0.1:8765"), "web.address", true)
+	s.WebPiSessions = r.boolean(fallback(web, "pi_sessions", false), "web.pi_sessions")
+	if !authorityRE.MatchString(s.WebAddr) {
+		r.reject("web.address", "expected host:port")
+	}
 	if !validLanguage(s.Language) || o.Language != "" && !validLanguage(o.Language) {
 		r.reject("language", "expected zh, en, or ja")
 	}

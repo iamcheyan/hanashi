@@ -7,8 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,7 +23,6 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 	"github.com/iamcheyan/hoshi/internal/update"
-	"github.com/iamcheyan/hoshi/internal/webchat"
 	"golang.org/x/term"
 )
 
@@ -257,29 +254,15 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			}
 			cfg.System = appendSystemInstruction(cfg.System, text)
 		}
-		host, _, addressErr := net.SplitHostPort(webAddr)
-		if addressErr != nil || !strings.EqualFold(host, "localhost") && (net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback()) {
-			fmt.Fprintln(stderr, "web chat must bind to localhost or a loopback IP address")
-			return 2
-		}
-		localModelBackend := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
-		localVoice := webchat.NewLocalVoice()
-		server := &http.Server{Addr: webAddr, Handler: (&webchat.Server{ASR: localVoice, TTS: localVoice, History: h, Backend: backend, LocalModelBackend: localModelBackend, ListLocalModels: localModelBackend.ListModels, Model: model, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
-		listener, err := net.Listen("tcp", webAddr)
+		server, listener, err := startWebService(cfg, h, backend, model, lang, webAddr)
 		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
 		}
-		fmt.Fprintf(out, "Local chat available at http://%s/\n", listener.Addr())
+		fmt.Fprintf(out, "Local chat available at %s\n", webServiceDetails(listener.Addr().String()))
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		go func() {
-			<-ctx.Done()
-			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = server.Shutdown(shutdown)
-		}()
-		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := runWebServiceUntil(ctx, server, listener); err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))
 			return 1
 		}
@@ -343,6 +326,11 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.rememberStartup(opt)
 		a.showModel()
 		return 0
+	}
+	if interactive && cfg.WebEnabled {
+		if err := startDetachedWebService(cfg, h, backend, a.session.Model, lang); err != nil {
+			a.problem(err)
+		}
 	}
 	if systemSet {
 		a.cfg.System = startup.system
@@ -1596,6 +1584,28 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.runUpdate()
+	case "/web":
+		if len(args) == 0 {
+			a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(a.cfg.WebEnabled), webServiceDetails(a.cfg.WebAddr)))
+			break
+		}
+		if len(args) != 1 || args[0] != "on" && args[0] != "off" {
+			a.line("Usage: /web [on|off]")
+			break
+		}
+		enabled := args[0] == "on"
+		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
+			p.WebEnabled = &enabled
+			p.WebAddr = a.cfg.WebAddr
+			return nil
+		}))
+		a.cfg.WebEnabled = enabled
+		if enabled {
+			a.problem(startDetachedWebService(a.cfg, a.history, a.backend, a.session.Model, a.lang))
+		} else {
+			a.problem(stopDetachedWebService(a.cfg))
+		}
+		a.line(fmt.Sprintf("Web service: %s · %s", a.onOff(enabled), webServiceDetails(a.cfg.WebAddr)))
 	case "/config":
 		if len(args) != 0 {
 			bad()

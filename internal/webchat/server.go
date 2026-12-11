@@ -37,6 +37,13 @@ type Server struct {
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
 	localModels                  sync.Map
+	ListPiSessions               func() []store.Session
+	LoadPiSession                func(string) (store.Session, error)
+	UpdatePiSessions             func(bool) error
+	UpdateWebService             func(bool) error
+	PiSessionsEnabled            bool
+	WebAddress                   string
+	WebEnabled                   bool
 	voiceAudio                   sync.Map
 	organizationMu               sync.Mutex
 	organization                 sessionOrganization
@@ -47,6 +54,7 @@ type sessionView struct {
 	Model  string     `json:"model"`
 	Pinned bool       `json:"pinned,omitempty"`
 	Folder string     `json:"folder,omitempty"`
+	Source string     `json:"source,omitempty"`
 	Turns  []turnView `json:"turns,omitempty"`
 }
 
@@ -93,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/model", s.changeModel)
 	mux.HandleFunc("GET /api/models", s.listModels)
 	mux.HandleFunc("GET /api/settings", s.settings)
+	mux.HandleFunc("PATCH /api/settings", s.updateSettings)
 	mux.HandleFunc("GET /api/voice/greeting", s.voiceGreeting)
 	mux.HandleFunc("POST /api/sessions/{id}/voice", s.voiceTurn)
 	mux.HandleFunc("GET /api/voice/audio/{key}", s.voiceAudioFile)
@@ -141,6 +150,11 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	out := make([]sessionView, 0, len(sessions))
 	for _, item := range sessions {
 		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
+	}
+	if s.PiSessionsEnabled && s.ListPiSessions != nil {
+		for _, item := range s.ListPiSessions() {
+			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Source: "pi"})
+		}
 	}
 	writeJSON(w, out)
 }
@@ -211,6 +225,10 @@ func (s *Server) updateOrganization(update func(*sessionOrganization)) {
 }
 func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.HasPrefix(id, "pi-") {
+		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
+		return
+	}
 	var req struct {
 		Name   *string `json:"name"`
 		Pinned *bool   `json:"pinned"`
@@ -255,6 +273,10 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.HasPrefix(id, "pi-") {
+		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
+		return
+	}
 	if err := s.History.Delete(id); err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
@@ -264,7 +286,14 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) exportSession(w http.ResponseWriter, r *http.Request) {
-	session, err := s.History.Load(r.PathValue("id"))
+	id := r.PathValue("id")
+	var session store.Session
+	var err error
+	if strings.HasPrefix(id, "pi-") && s.LoadPiSession != nil {
+		session, err = s.LoadPiSession(strings.TrimPrefix(id, "pi-"))
+	} else {
+		session, err = s.History.Load(id)
+	}
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
@@ -347,7 +376,21 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model})
 }
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	session, err := s.History.Load(r.PathValue("id"))
+	id := r.PathValue("id")
+	if strings.HasPrefix(id, "pi-") && s.LoadPiSession != nil {
+		session, err := s.LoadPiSession(strings.TrimPrefix(id, "pi-"))
+		if err != nil {
+			writeError(w, http.StatusNotFound, "Pi session not found")
+			return
+		}
+		view := sessionView{ID: session.ID, Name: session.Name, Model: session.Model, Source: "pi"}
+		for _, turn := range session.Turns {
+			view.Turns = append(view.Turns, turnView{User: turn.User, Assistant: turn.Assistant, AssistantHTML: renderMarkdown(turn.Assistant), Model: turn.Model, Timestamp: turn.Timestamp})
+		}
+		writeJSON(w, view)
+		return
+	}
+	session, err := s.History.Load(id)
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
 		return
@@ -563,10 +606,51 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]string{"language": s.Language, "model": s.Model})
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "web_enabled": s.WebEnabled, "web_address": s.WebAddress})
+}
+
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PiSessions *bool `json:"pi_sessions"`
+		WebEnabled *bool `json:"web_enabled"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || req.PiSessions == nil && req.WebEnabled == nil {
+		writeError(w, 400, "Invalid settings update")
+		return
+	}
+	result := map[string]bool{}
+	if req.PiSessions != nil {
+		if s.UpdatePiSessions == nil {
+			writeError(w, 503, "Pi session setting is read-only")
+			return
+		}
+		if err := s.UpdatePiSessions(*req.PiSessions); err != nil {
+			writeError(w, 500, "Could not save settings")
+			return
+		}
+		s.PiSessionsEnabled = *req.PiSessions
+		result["pi_sessions"] = *req.PiSessions
+	}
+	if req.WebEnabled != nil {
+		if s.UpdateWebService == nil {
+			writeError(w, 503, "Web service setting is read-only")
+			return
+		}
+		if err := s.UpdateWebService(*req.WebEnabled); err != nil {
+			writeError(w, 500, "Could not save settings")
+			return
+		}
+		s.WebEnabled = *req.WebEnabled
+		result["web_enabled"] = *req.WebEnabled
+	}
+	writeJSON(w, result)
 }
 
 func (s *Server) changeModel(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.PathValue("id"), "pi-") {
+		writeError(w, http.StatusForbidden, "Pi Agent sessions are read-only")
+		return
+	}
 	if s.ListLocalModels == nil {
 		writeError(w, http.StatusNotFound, "No installed local models are available")
 		return
