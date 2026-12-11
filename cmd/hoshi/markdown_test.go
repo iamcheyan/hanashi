@@ -56,6 +56,25 @@ func TestPreviewRowsWrapAndKeepLatestScreenful(t *testing.T) {
 	}
 }
 
+func TestInteractivePreviewNeverRepaintsPreviousRows(t *testing.T) {
+	var out bytes.Buffer
+	p := replyPreview{out: &out, immediate: true, size: func() (int, int) { return 40, 12 }, render: func(s string) string { return s }}
+	p.feed("# repeated heading\n\nfirst paragraph\nsecond paragraph")
+	if p.rows != 1 || strings.Contains(out.String(), "\x1b[1A") || strings.Contains(out.String(), "\r\n") {
+		t.Fatalf("interactive preview scrolled or repainted old rows: %q", out.String())
+	}
+	out.Reset()
+	p.last = time.Now().Add(-previewInterval)
+	p.feed("\nthird paragraph")
+	if p.rows != 1 || strings.Contains(out.String(), "\x1b[1A") || strings.Contains(out.String(), "\r\n") || strings.Contains(out.String(), "repeated heading") {
+		t.Fatalf("interactive preview repeated previous content: %q", out.String())
+	}
+	p.clear()
+	if p.rows != 0 {
+		t.Fatal("preview did not clear")
+	}
+}
+
 func TestPreviewMovesCursorBackWhenRenderedRowsShrink(t *testing.T) {
 	var out bytes.Buffer
 	p := replyPreview{out: &out, render: func(s string) string { return s }}

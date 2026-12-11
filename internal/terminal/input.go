@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -31,13 +32,38 @@ const (
 	keyIgnore
 )
 
+type inputEvent struct {
+	key  key
+	text string
+}
+
 type input struct {
-	r   *bufio.Reader
-	fd  int
-	alt bool
+	r       *bufio.Reader
+	fd      int
+	alt     bool
+	mu      sync.Mutex
+	pending []inputEvent
+}
+
+func (in *input) enqueue(k key, text string) {
+	in.mu.Lock()
+	in.pending = append(in.pending, inputEvent{key: k, text: text})
+	in.mu.Unlock()
 }
 
 func (in *input) next() (key, string, error) {
+	in.mu.Lock()
+	if len(in.pending) > 0 {
+		event := in.pending[0]
+		in.pending = in.pending[1:]
+		in.mu.Unlock()
+		return event.key, event.text, nil
+	}
+	in.mu.Unlock()
+	return in.nextRaw()
+}
+
+func (in *input) nextRaw() (key, string, error) {
 	r, _, err := in.r.ReadRune()
 	if err != nil {
 		return 0, "", err

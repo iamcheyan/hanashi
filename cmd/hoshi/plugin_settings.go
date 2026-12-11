@@ -69,86 +69,74 @@ func (a *app) pluginSettings() {
 		_ = runPlugins([]string{"list"}, a.out, a.out)
 		return
 	}
-	for {
-		items, err := pluginManager().List()
-		if err != nil {
-			a.problem(err)
-			return
-		}
-		labels := make([]string, 0, len(items))
-		for _, item := range items {
-			state := a.tr("未安装", "not installed", "未導入")
-			if item.Version != "" {
-				state = a.tr("已停用", "disabled", "無効")
-				if item.Enabled {
-					state = a.tr("已启用", "enabled", "有効")
-				}
-			}
-			labels = append(labels, fmt.Sprintf("%s · %s", item.Name, state))
-		}
-		choice, err := a.editor.Select(a.tr("插件", "Plugins", "プラグイン"), labels)
-		if err != nil || choice < 0 || choice >= len(items) {
-			return
-		}
-		item := items[choice]
-		actions := []string{a.tr("下载并启用", "Download and enable", "ダウンロードして有効化")}
+	items, err := pluginManager().List()
+	if err != nil {
+		a.problem(err)
+		return
+	}
+	labels := make([]string, len(items))
+	selected := make([]bool, len(items))
+	for i, item := range items {
+		state := a.tr("未安装", "not installed", "未導入")
 		if item.Version != "" {
-			toggle := a.tr("启用", "Enable", "有効化")
+			state = a.tr("已停用", "disabled", "無効")
 			if item.Enabled {
-				toggle = a.tr("停用", "Disable", "無効化")
+				state = a.tr("已启用", "enabled", "有効")
 			}
-			actions = []string{toggle, a.tr("卸载（保留会话与索引）", "Uninstall (keep sessions and indexes)", "削除（会話と索引を保持）")}
 		}
-		action, err := a.editor.Select(item.Name, actions)
-		if err != nil || action < 0 || action >= len(actions) {
+		labels[i] = fmt.Sprintf("%s · %s", pluginDisplayName(item), state)
+		selected[i] = item.Enabled
+	}
+	desired, err := a.editor.Checklist(a.tr("插件：空格切换，回车应用", "Plugins: Space toggles, Enter applies", "プラグイン：Space で切替、Enter で適用"), labels, selected)
+	if err != nil {
+		return
+	}
+	needsDownload := false
+	for i, item := range items {
+		if item.Version == "" && desired[i] {
+			needsDownload = true
+			break
+		}
+	}
+	if needsDownload && !a.confirm(a.tr("下载并启用所选插件？插件以当前用户权限运行。", "Download and enable the selected plugins? Plugins run with your user permissions.", "選択したプラグインをダウンロードして有効化しますか？現在のユーザー権限で動作します。"), a.tr("下载并启用", "Download and enable", "ダウンロードして有効化")) {
+		return
+	}
+	manager := pluginManager()
+	for i, item := range items {
+		if desired[i] == item.Enabled {
 			continue
 		}
-		if item.Version == "" {
-			if !a.confirm(a.tr("从 iamcheyan/hoshi 的 GitHub Release 下载此插件并启用？插件以当前用户权限运行。", "Download this plugin from iamcheyan/hoshi GitHub Releases and enable it? Plugins run with your user permissions.", "iamcheyan/hoshi の GitHub Release からダウンロードして有効化しますか？プラグインは現在のユーザー権限で動作します。"), actions[0]) {
-				continue
-			}
-			a.startBackground("plugin-"+item.ID, actions[0]+" · "+item.Name, func(ctx context.Context, report func(string, int64, int64)) (any, error) {
+		if item.Version == "" && desired[i] {
+			id := item.ID
+			a.startBackground("plugin-"+id, a.tr("下载并启用", "Download and enable", "ダウンロードして有効化")+" · "+item.Name, func(ctx context.Context, report func(string, int64, int64)) (any, error) {
 				ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 				defer cancel()
-				manager := pluginManager()
-				manager.Progress = report
-				if err := manager.InstallFromURL(ctx, item.ID, "", "", ""); err != nil {
+				m := pluginManager()
+				m.Progress = report
+				if err := m.InstallFromURL(ctx, id, "", "", ""); err != nil {
 					return nil, err
 				}
-				return nil, manager.SetEnabled(item.ID, true)
-			}, func(_ any, err error) string {
-				if err != nil {
-					return err.Error()
+				return nil, m.SetEnabled(id, true)
+			}, func(_ any, jobErr error) string {
+				if jobErr != nil {
+					return jobErr.Error()
 				}
-				if err = a.refreshPluginState(item.ID, true); err != nil {
-					_ = pluginManager().SetEnabled(item.ID, false)
-					_ = a.refreshPluginState(item.ID, false)
-					a.notifyTask(err.Error(), err)
+				if refreshErr := a.refreshPluginState(id, true); refreshErr != nil {
+					_ = pluginManager().SetEnabled(id, false)
+					a.notifyTask(refreshErr.Error(), refreshErr)
 					return ""
 				}
-				return item.Name + " · " + a.tr("已启用", "enabled", "有効")
+				return pluginDisplayName(item) + " · " + a.tr("已启用", "enabled", "有効")
 			})
-			return
-		}
-		if action == 1 {
-			if !a.confirm(actions[1], item.Name) {
-				continue
-			}
-			if err := a.refreshPluginState(item.ID, false); err != nil {
-				a.problem(err)
-				continue
-			}
-			a.problem(pluginManager().Remove(item.ID))
 			continue
 		}
-		enabled := !item.Enabled
-		if err := pluginManager().SetEnabled(item.ID, enabled); err != nil {
+		if err := manager.SetEnabled(item.ID, desired[i]); err != nil {
 			a.problem(err)
 			continue
 		}
-		if err := a.refreshPluginState(item.ID, enabled); err != nil {
-			_ = pluginManager().SetEnabled(item.ID, !enabled)
-			_ = a.refreshPluginState(item.ID, !enabled)
+		if err := a.refreshPluginState(item.ID, desired[i]); err != nil {
+			_ = manager.SetEnabled(item.ID, item.Enabled)
+			_ = a.refreshPluginState(item.ID, item.Enabled)
 			a.problem(err)
 		}
 	}

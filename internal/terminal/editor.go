@@ -79,13 +79,14 @@ type Editor struct {
 	// enter the transcript nor the arrow/Ctrl+R prompt history.
 	IsTransientCommand func(string) bool
 
-	in      *os.File
-	out     io.Writer
-	input   input
-	history []historyEntry
-	bottom  func(int) []string
-	top     func(int) []string
-	anchor  bottomAnchor
+	in         *os.File
+	out        io.Writer
+	input      input
+	history    []historyEntry
+	bottom     func(int) []string
+	top        func(int) []string
+	topOverlay []string
+	anchor     bottomAnchor
 }
 
 // SetBottom draws lines fixed to the bottom of the terminal while Read is active.
@@ -94,12 +95,45 @@ func (e *Editor) SetBottom(lines func(int) []string) {
 	e.bottom = lines
 }
 
-// SetTop reserves up to three rows at the top for notifications. The callback
-// is evaluated only on the editor's painting thread.
+// SetTop supplies up to three transient notifications for a right-aligned
+// overlay. Notifications never reserve rows in the transcript scroll region.
 func (e *Editor) SetTop(lines func(int) []string) { e.top = lines }
 
-// PaintTop refreshes the pinned header without moving the editing cursor.
-func (e *Editor) PaintTop() { e.PaintBottom() }
+// PaintTop draws transient notifications in the upper-right without reserving
+// rows or changing the transcript's scroll region.
+func (e *Editor) PaintTop() {
+	if e.in == nil || e.top == nil || !term.IsTerminal(int(e.in.Fd())) {
+		return
+	}
+	width, height := terminalSize(int(e.in.Fd()))
+	lines := e.top(width)
+	var frame strings.Builder
+	frame.WriteString("\x1b7")
+	count := max(len(lines), len(e.topOverlay))
+	for i := 0; i < count && i < height; i++ {
+		oldWidth := 0
+		if i < len(e.topOverlay) {
+			oldWidth = visibleWidth(e.topOverlay[i])
+		}
+		line := ""
+		if i < len(lines) {
+			line = " " + safeTopLine(lines[i], max(0, width-2)) + " "
+		}
+		lineWidth := visibleWidth(line)
+		column := max(1, width-max(oldWidth, lineWidth)+1)
+		if line == "" {
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[0m%s", i+1, column, strings.Repeat(" ", oldWidth))
+		} else {
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[48;2;48;64;52m\x1b[38;2;230;236;230m%s%s\x1b[0m", i+1, column, line, strings.Repeat(" ", max(0, oldWidth-lineWidth)))
+		}
+	}
+	frame.WriteString("\x1b8")
+	_, _ = io.WriteString(e.out, frame.String())
+	e.topOverlay = make([]string, len(lines))
+	for i, line := range lines {
+		e.topOverlay[i] = " " + safeTopLine(line, max(0, width-2)) + " "
+	}
+}
 
 // PaintBottom draws the footer and header immediately, including before the first Read.
 func (e *Editor) PaintBottom() {
@@ -112,10 +146,17 @@ func (e *Editor) PaintBottom() {
 		width, height = 80, 24
 	}
 	s.reserve(width, height)
+	e.PaintTop()
 }
 
 // ReleaseBottom restores the full terminal scroll region and clears pinned rows.
 func (e *Editor) ReleaseBottom() {
+	if e.top != nil && e.in != nil && term.IsTerminal(int(e.in.Fd())) {
+		previous := e.top
+		e.top = func(int) []string { return nil }
+		e.PaintTop()
+		e.top = previous
+	}
 	if e.anchor.active {
 		height := e.anchor.height
 		if height < 1 {
@@ -325,6 +366,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			if err := s.redraw(lead, view, pos, label); err != nil {
 				return nil, err
 			}
+			e.PaintTop()
 		}
 		if interactive && e.OnIdle != nil && !e.input.ready(100) {
 			if notice := e.OnIdle(); notice != "" {
@@ -337,7 +379,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			}
 			// Polling can change notification state even when no chat text is returned.
 			if e.top != nil {
-				s.reserveSize()
+				e.PaintTop()
 			}
 			continue
 		}

@@ -316,7 +316,7 @@ func TestExitAliasesAndSlashCompletionAndGitHeadReader(t *testing.T) {
 	}
 	for query, want := range map[string][]string{
 		"/to": {"/tokens", "/history", "/editor"}, "/too": nil, "/ssn": {"/session"},
-		"/tools o": nil, "/style chat": {"/style chat-only"},
+		"/tools o": nil, "/style chat": nil,
 	} {
 		var got []string
 		for _, item := range a.commandSuggestions(query) {

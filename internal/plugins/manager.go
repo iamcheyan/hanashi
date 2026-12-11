@@ -63,7 +63,7 @@ func (m *Manager) mutex() *sync.Mutex {
 
 var catalog = []Descriptor{
 	{ID: "web-chat", Name: "Web Chat", Description: "Local browser chat UI and resources", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-web-chat.zip", Kind: "assets"},
-	{ID: "vim-browser", Name: "Vim Browser", Description: "Optional Vim-style session browser resources", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-vim-browser.zip", Kind: "assets"},
+	{ID: "vim-browser", Name: "阅读模式", Description: "Optional Vim-style session browser resources", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-vim-browser.zip", Kind: "assets"},
 	{ID: "xerj", Name: "XERJ", Description: "Local semantic workspace search engine", Repository: "iamcheyan/hoshi", ReleaseTag: "latest", Asset: "hoshi-plugin-xerj-{os}-{arch}.zip", Kind: "executable"},
 }
 

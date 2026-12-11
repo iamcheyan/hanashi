@@ -115,8 +115,23 @@ func runWriteTool(ctx context.Context, raw string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if st, err := os.Stat(path); err == nil && !st.Mode().IsRegular() {
-		return "", errors.New("write requires a regular file")
+	var before []byte
+	existed, oversized := false, false
+	if st, err := os.Stat(path); err == nil {
+		if !st.Mode().IsRegular() {
+			return "", errors.New("write requires a regular file")
+		}
+		existed = true
+		oversized = st.Size() > 2<<20
+		if !oversized {
+			before, err = os.ReadFile(path)
+			if err != nil {
+				return "", err
+			}
+			oversized = len(before) > 2<<20
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return "", err
@@ -130,7 +145,10 @@ func runWriteTool(ctx context.Context, raw string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return "Successfully wrote file.", nil
+	if oversized {
+		return "Successfully wrote file.\n(diff omitted: previous file exceeds 2 MiB)", nil
+	}
+	return "Successfully wrote file.\n" + fileChangeDiff(string(before), content, existed), nil
 }
 
 func runEditTool(ctx context.Context, raw string) (string, error) {
@@ -220,7 +238,7 @@ func runEditTool(ctx context.Context, raw string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Successfully replaced %d block(s).", len(replacements)), nil
+	return fmt.Sprintf("Successfully replaced %d block(s).\n%s", len(replacements), fileChangeDiff(original, out.String(), true)), nil
 }
 
 // shellCapture retains bounded memory while spooling complete output to disk.

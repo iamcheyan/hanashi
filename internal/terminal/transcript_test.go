@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func loadBrowserPolicy(t *testing.T) *BrowserPolicy {
@@ -139,6 +141,13 @@ func TestTranscriptExportUsesPolicy(t *testing.T) {
 	}
 }
 
+func TestTranscriptFocusUsesFullWidthBackgroundInsteadOfReverseVideo(t *testing.T) {
+	row := highlightTranscriptRow("\x1b[31mhello\x1b[0m", 12)
+	if strings.Contains(row, "\x1b[7m") || !strings.Contains(row, transcriptHighlight) || ansi.StringWidth(row) != 12 || !strings.Contains(row, "\x1b[0m"+transcriptHighlight) {
+		t.Fatalf("expected full-width background highlight: %q width=%d", row, ansi.StringWidth(row))
+	}
+}
+
 func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	const styled = "\x1b[38;5;221m中文标题\x1b[0m"
 	rows := transcriptRows(styled, 4)
@@ -155,7 +164,7 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := out.String()
-	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1HModel and usage") != 2 || !strings.Contains(frame, "\x1b[7m") ||
+	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1HModel and usage") != 2 || !strings.Contains(frame, transcriptHighlight) || strings.Contains(frame, "\x1b[7m") ||
 		!strings.Contains(frame, "\x1b[23;1H\x1b[1;35m✦ \x1b[0;36mArrows/jk move · JK page · e export") || strings.Contains(frame, " q") ||
 		!strings.HasPrefix(frame, "\x1b[?25l\x1b[?1049h\x1b[?25l") ||
 		strings.Count(frame, "\x1b[?25l\x1b[H\x1b[2J") != 2 ||

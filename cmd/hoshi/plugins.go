@@ -23,6 +23,26 @@ func pluginManager() *plugins.Manager {
 	return plugins.NewManager(filepath.Join(root, "hoshi", "plugins"))
 }
 
+func pluginDisplayName(item plugins.Installed) string {
+	if item.ID == "vim-browser" {
+		return "阅读模式"
+	}
+	return item.Name
+}
+
+func pluginIsInstalled(id string) bool {
+	items, err := pluginManager().List()
+	if err != nil {
+		return false
+	}
+	for _, item := range items {
+		if item.ID == id {
+			return item.Version != ""
+		}
+	}
+	return false
+}
+
 // Missing plugins override legacy enable preferences without downloading anything.
 func applyPluginAvailability(cfg *store.Settings) {
 	manager := pluginManager()
@@ -63,7 +83,7 @@ func runPlugins(args []string, out, stderr io.Writer) int {
 					state = "enabled"
 				}
 			}
-			fmt.Fprintf(out, "%-14s %-12s %s\n", item.ID, state, item.Name)
+			fmt.Fprintf(out, "%-14s %-12s %s\n", item.ID, state, pluginDisplayName(item))
 		}
 		return 0
 	case "install":

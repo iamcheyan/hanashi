@@ -37,7 +37,7 @@ func (a *app) slashCommands() []slashCommand {
 	if a.cfg.Index.Enabled {
 		indexState = a.tr("开启", "on", "有効")
 	}
-	return []slashCommand{
+	commands := []slashCommand{
 		{"/harness", a.tr("工具权限", "Tool permissions", "ツール権限") + " [" + a.harnessMode() + "]", []string{store.HarnessChat, store.HarnessReadOnly, store.HarnessFull}},
 		{"/settings", a.tr("打开设置菜单", "Open settings menu", "設定メニューを開く"), nil},
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
@@ -48,8 +48,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
 		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
-		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
-		{"/xerj", "XERJ · " + a.xerjModeLabel(), nil},
+		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
@@ -67,6 +66,10 @@ func (a *app) slashCommands() []slashCommand {
 		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
 		{"/quit", a.tr("退出 Hoshi", "Quit Hoshi", "Hoshi を終了"), nil},
 	}
+	if pluginIsInstalled("xerj") {
+		commands = slices.Insert(commands, 11, slashCommand{"/xerj", "XERJ · " + a.xerjModeLabel(), nil})
+	}
+	return commands
 }
 
 func (a *app) showHelp() {
@@ -234,7 +237,7 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 		}
 		return []string{modes[idx]}, true
 	case "/style":
-		modes := []string{"brief", "normal", "detailed", store.StyleChatOnly}
+		modes := []string{"brief", "normal", "detailed"}
 		current := a.cfg.Style
 		if current == "" {
 			current = "normal"
@@ -243,7 +246,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			"brief · " + a.tr("简洁（直给结论、零废话）", "Brief (direct answer, no filler)", "簡潔（結論優先、無駄なし）"),
 			"normal · " + a.tr("标准（模型默认，0 额外 Token）", "Normal (model default, 0 extra tokens)", "標準（モデル既定、追加トークンなし）"),
 			"detailed · " + a.tr("详细（展开原理、边界与示例）", "Detailed (reasoning, edge cases & examples)", "詳細（理由・境界条件・具体例を展開）"),
-			store.StyleChatOnly + " · " + a.tr("纯聊天（直接回答）", "Chat Only (answer directly)", "チャット専用（質問に直接回答）"),
 		}, slices.Index(modes, current))
 		if err != nil {
 			return nil, false
@@ -642,7 +644,10 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/harness", "/style", "/xerj", "/plugins", "/web", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/harness", "/style", "/plugins", "/web", "/lang", "/config"}
+	if pluginIsInstalled("xerj") {
+		commands = slices.Insert(commands, 4, "/xerj")
+	}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

@@ -168,11 +168,8 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 			}
 		}
 		topRows := 0
-		if e.top != nil {
-			topRows = min(3, max(0, height-len(footer)-2))
-		}
 		promptRow := height - len(footer)
-		visible := max(1, promptRow-topRows-1)
+		visible := max(1, promptRow-1)
 		if width != w {
 			width = w
 			v.rows = transcriptRows(e.Transcript(width), width)
@@ -186,17 +183,9 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 		v.top = max(v.row-visible+1, min(v.top, v.row))
 		var frame strings.Builder
 		frame.WriteString("\x1b[?25l\x1b[H\x1b[2J")
-		if topRows > 0 {
-			header := e.top(w)
-			for i := 0; i < topRows; i++ {
-				if i < len(header) {
-					fmt.Fprintf(&frame, "\x1b[%d;1H%s", i+1, safeTopLine(header[i], w))
-				}
-			}
-		}
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
 			if v.top+i == v.row {
-				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[7m%s\x1b[0m", topRows+i+1, row)
+				fmt.Fprintf(&frame, "\x1b[%d;1H%s", topRows+i+1, highlightTranscriptRow(row, width))
 			} else {
 				fmt.Fprintf(&frame, "\x1b[%d;1H%s", topRows+i+1, row)
 			}
@@ -216,12 +205,15 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 		for i, line := range footer {
 			fmt.Fprintf(&frame, "\x1b[%d;1H%s", promptRow+i+1, line)
 		}
+		if e.top != nil {
+			appendTopOverlay(&frame, e.top(w), w, height)
+		}
 		// Keep the navigation position in the view, away from the hardware cursor.
 		frame.WriteString("\x1b[?25l")
 		if _, err = io.WriteString(e.out, frame.String()); err != nil {
 			return err
 		}
-		k, text, readErr := e.input.next()
+		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {
 			return readErr
 		}
@@ -240,6 +232,14 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 			return nil
 		}
 	}
+}
+
+const transcriptHighlight = "\x1b[48;2;48;64;52m"
+
+func highlightTranscriptRow(row string, width int) string {
+	row = strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m"+transcriptHighlight)
+	padding := max(0, width-ansi.StringWidth(row))
+	return transcriptHighlight + row + strings.Repeat(" ", padding) + "\x1b[0m"
 }
 
 var transcriptStyle = regexp.MustCompile("\x1b\\[[0-9;]*m")

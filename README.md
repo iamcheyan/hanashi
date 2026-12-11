@@ -13,9 +13,9 @@
 
 输入 `/` 会在输入框下方显示命令补全。方向键选择，Tab 填入，Enter 执行，Esc 关闭补全。`/session` 显示当前会话信息，`/resume` 搜索并恢复历史会话。回复完成后，正文下方显示耗时。后端提供用量时，还会显示输入（↑）、输出（↓）、平均速度和本次预估费用。/tokens 可展开累计用量。
 
-### Vim 会话浏览
+### 阅读模式
 
-先运行 `hoshi plugins install vim-browser` 并用 `hoshi plugins enable vim-browser` 显式启用插件；用 `hoshi plugins disable vim-browser` 停用。交互会话中也可通过 `/plugins` 管理。输入时按 Esc，打开当前会话的只读浏览界面。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
+在 `/plugins` 插件页用空格勾选“阅读模式”，回车应用后确认下载启用；再次取消勾选可停用。输入时按 Esc，打开当前会话的只读浏览界面。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
 
 ## HX90 实测 · Qwen4
 

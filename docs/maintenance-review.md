@@ -15,7 +15,7 @@
 - `go vet ./...`
 - Windows amd64 and macOS arm64 builds with CGO disabled.
 - Complete packaging of eight plugin ZIPs from pinned upstream archives, followed by install-disabled, enable, disable, remove, and list for all three plugins via the built CLI in isolated state. The Linux XERJ entry reports `xerj v1.0.0-rc.105`.
-- Real-browser smoke test: page initialization and folder creation with isolated conversation state; isolated PTY smoke test observed pinned header margin and harness menu.
+- Real-browser smoke test: page initialization and folder creation with isolated conversation state; isolated PTY smoke test observed the top notification area and harness menu.
 - Regression tests cover independent installer processes, detached organization snapshots, concurrent organization access, failed saves, serial tool execution, retained diagnostics, and refusal to signal an unrelated process.
 
 Cross-compilation does not replace execution on Windows or macOS. Browser smoke testing does not constitute full responsive or visual acceptance testing.
@@ -24,7 +24,7 @@ Cross-compilation does not replace execution on Windows or macOS. Browser smoke 
 
 - Web Chat and Vim Browser currently externalize resources, not their complete implementations. HTTP/model handling and terminal browsing still live in the host. See `plugins.md` for the exact boundary.
 - Validate plugin installation against actual GitHub release assets after publishing them. Offline lifecycle tests do not validate the production download path.
-- Isolated PTY confirmed the pinned header margin and harness menu; complete visual acceptance during input, streaming, resize, selection and Vim browsing remains.
+- Isolated PTY confirmed notification rendering and the harness menu; complete visual acceptance during resize, selection and Vim browsing remains.
 - Project-scoped Pi session discovery handles nested sessions and preserves ordinary flat IDs; regression tests reject escaping paths and symlinks. Continue checking real nested sessions when available.
 - Run detached-service lifecycle tests on Windows and macOS. Identity checks deliberately refuse to stop a process they cannot verify.
 - Interactive plugin activation and `/web` now avoid persisting an enabled preference before starting the service. CLI enable/disable roll back registry changes on preference errors; removal reports clearly when cleanup of preferences fails. Repeat acceptance on a real terminal before release.

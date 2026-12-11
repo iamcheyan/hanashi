@@ -5,12 +5,14 @@
 | 插件 | Release 资产 | 内容 |
 | --- | --- | --- |
 | Web Chat | `hoshi-plugin-web-chat.zip` | `plugins/web-chat/page.html` 网页界面资源 |
-| Vim Browser | `hoshi-plugin-vim-browser.zip` | `plugins/vim-browser/browser.json` 浏览行为配置 |
+| 阅读模式（插件 ID `vim-browser`） | `hoshi-plugin-vim-browser.zip` | `plugins/vim-browser/browser.json` 浏览行为配置 |
 | XERJ | `hoshi-plugin-xerj-{os}-{arch}.zip` | 对应平台的 XERJ 可执行文件、上游许可证和发行说明 |
 
 `os` 为 `linux`、`darwin` 或 `windows`，`arch` 使用 Go 的 `amd64` 或 `arm64`，共六种组合。Web Chat 和 Vim Browser 的同一个资源包适用于这些平台。
 
 ## 安装和管理
+
+在交互设置菜单的“插件”页中，用方向键移动、空格切换勾选，回车应用；已启用插件预先勾选。勾选未安装插件后确认，即开始下载并启用。也可使用以下命令：
 
 ```bash
 hoshi plugins list
@@ -39,7 +41,7 @@ hoshi plugins remove web-chat
 
 Web Chat 拆出的是 HTML/CSS/JavaScript 页面资源。`--web` 的 HTTP 服务、回环地址限制、会话存储、模型调用与安全检查仍由 Hoshi 核心实现。这不是从插件加载任意 Go 代码或独立网页后端。
 
-Vim Browser 拆出的是浏览按键及行为配置资源。终端输入循环、只读会话浏览器、滚动与渲染基础机制仍在核心；并未把整个终端浏览实现迁移为动态模块。
+阅读模式（插件 ID `vim-browser`）拆出的是浏览按键及行为配置资源。终端输入循环、只读会话浏览器、滚动与渲染基础机制仍在核心；并未把整个终端浏览实现迁移为动态模块。
 
 XERJ 是 `executable` 插件，包含固定 `1.0.0-rc.105` 版上游程序。运行时直接使用已安装且显式启用的插件入口，安装后不会再自动下载 XERJ runtime。项目索引和检索接线仍由宿主负责；插件管理与项目索引数据清理是不同操作。
 

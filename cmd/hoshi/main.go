@@ -918,6 +918,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	if a.interactive && a.editor != nil {
+		restoreInput, err := a.editor.BeginBusyInput()
+		if err != nil {
+			cancel()
+			a.problem(err)
+			return true
+		}
+		defer restoreInput()
+	}
 	// Do not treat code inside an explicitly attached file as a search query.
 	// The file remains intact in req.Text; only the user's surrounding question
 	// determines whether the optional workspace index should also be searched.
@@ -944,14 +953,53 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	var answer, earlierAnswer strings.Builder
 	started := time.Now()
 	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReplyPreview, color: a.color, immediate: a.replySize != nil}
+	var uiMu, spinnerMu sync.Mutex
+	busyBrowsing := false
 	stopSpinner := func() {}
+	setSpinner := func(next func()) {
+		spinnerMu.Lock()
+		previous := stopSpinner
+		stopSpinner = next
+		previous()
+		spinnerMu.Unlock()
+	}
+	stopCurrentSpinner := func() { setSpinner(func() {}) }
 	if a.markdown != nil {
-		stopSpinner = preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…"))
+		setSpinner(preview.showSpinner(a.tr("正在生成回答…", "Generating response…", "回答を生成中…")))
+	}
+	var watchStop chan struct{}
+	var watchDone chan struct{}
+	var watchErr chan error
+	if a.interactive && a.editor != nil && a.editor.BrowserPolicy != nil {
+		watchStop, watchDone, watchErr = make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			defer close(watchDone)
+			err := a.editor.WatchBusyBrowser(ctx, watchStop, func() {
+				uiMu.Lock()
+				busyBrowsing = true
+				uiMu.Unlock()
+				stopCurrentSpinner()
+				uiMu.Lock()
+				preview.reset()
+				uiMu.Unlock()
+			}, func() {
+				uiMu.Lock()
+				preview.reset()
+				preview.feed(answer.String())
+				busyBrowsing = false
+				uiMu.Unlock()
+			}, cancel)
+			watchErr <- err
+		}()
 	}
 	turnToolCalls := 0
 	if len(req.Tools) > 0 {
 		req.OnToolCall = func(call chat.ToolCall) {
-			stopSpinner()
+			uiMu.Lock()
+			defer uiMu.Unlock()
+			if !busyBrowsing {
+				stopCurrentSpinner()
+			}
 			if text := strings.TrimSpace(answer.String()); text != "" {
 				if earlierAnswer.Len() > 0 {
 					earlierAnswer.WriteString("\n\n")
@@ -959,9 +1007,11 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				earlierAnswer.WriteString(text)
 			}
 			answer.Reset()
-			preview.reset()
+			if !busyBrowsing {
+				preview.reset()
+			}
 			streamed = false
-			if a.markdown != nil {
+			if a.markdown != nil && !busyBrowsing {
 				label := formatToolCallSummary(call) + "…"
 				xerj := false
 				switch call.Name {
@@ -974,31 +1024,46 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 					}
 				}
 				if xerj {
-					stopSpinner = preview.showXerjSpinner(label)
+					setSpinner(preview.showXerjSpinner(label))
 				} else {
-					stopSpinner = preview.showSpinner(label)
+					setSpinner(preview.showSpinner(label))
 				}
 			}
 		}
 		req.OnToolResult = func(call chat.ToolCall, elapsed time.Duration, out chat.ToolOutput, err error) {
 			turnToolCalls++
-			stopSpinner()
+			uiMu.Lock()
+			defer uiMu.Unlock()
+			if busyBrowsing {
+				return
+			}
+			stopCurrentSpinner()
 			preview.reset()
 			if a.printErrors == nil {
 				fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
+				if err == nil && (call.Name == "write" || call.Name == "edit") {
+					if _, diff, ok := strings.Cut(out.Text, "\n"); ok {
+						fmt.Fprintln(a.out, "  "+strings.ReplaceAll(strings.TrimSuffix(diff, "\n"), "\n", "\n  "))
+					}
+				}
 			}
 			if a.markdown != nil {
-				stopSpinner = preview.showSpinner(a.tr("继续分析中…", "Continuing…", "分析を続けています…"))
+				setSpinner(preview.showSpinner(a.tr("继续分析中…", "Continuing…", "分析を続けています…")))
 			}
 		}
 	}
 	var notificationPaint time.Time
 	result := a.backend.Send(ctx, req, func(s string) {
+		uiMu.Lock()
+		defer uiMu.Unlock()
+		answer.WriteString(s)
+		if busyBrowsing {
+			return
+		}
 		if a.interactive && a.editor != nil && time.Since(notificationPaint) >= 150*time.Millisecond {
 			a.editor.PaintTop()
 			notificationPaint = time.Now()
 		}
-		answer.WriteString(s)
 		if a.markdown != nil {
 			if !streamed {
 				if strings.TrimSpace(s) == "" {
@@ -1017,10 +1082,19 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			fmt.Fprint(a.out, visible)
 		}
 	})
-	stopSpinner()
+	if watchStop != nil {
+		close(watchStop)
+		<-watchDone
+		if err := <-watchErr; err != nil {
+			a.problem(err)
+		}
+	}
+	stopCurrentSpinner()
 	canceled := ctx.Err() != nil
 	cancel()
+	uiMu.Lock()
 	preview.clear()
+	uiMu.Unlock()
 	interrupted := canceled || result.StopReason == "interrupted"
 	if interrupted && answerShown {
 		if result.Text == "" {
@@ -1618,6 +1692,10 @@ func (a *app) command(msg string) bool {
 			bad()
 		}
 	case "/xerj":
+		if !pluginIsInstalled("xerj") {
+			a.problem(errors.New("install the XERJ plugin first with /plugins"))
+			break
+		}
 		if len(args) != 0 || a.editor == nil || !a.interactive {
 			bad()
 			break

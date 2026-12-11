@@ -124,10 +124,7 @@ func (s *screen) reserve(width, height int) int {
 		n, footer = 0, nil
 	}
 	t := 0
-	if s.top != nil {
-		t = min(3, max(0, height-n-2))
-	}
-	if t == 0 && n == 0 {
+	if n == 0 {
 		if s.anchor.active {
 			_, _ = io.WriteString(s.out, "\x1b[r")
 			s.anchor.active = false
@@ -143,17 +140,6 @@ func (s *screen) reserve(width, height int) int {
 		s.anchor.active = true
 	} else {
 		b.WriteString("\x1b7")
-	}
-	var header []string
-	if t > 0 {
-		header = s.top(width)
-	}
-	for i := 0; i < t; i++ {
-		line := ""
-		if i < len(header) {
-			line = safeTopLine(header[i], width)
-		}
-		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s", i+1, line)
 	}
 	for i, line := range footer {
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s", height-n+1+i, line)
@@ -171,6 +157,18 @@ func (s *screen) reserve(width, height int) int {
 // before truncating to avoid writing into the scroll pane or wrapping rows.
 func safeTopLine(line string, width int) string {
 	return truncatePlain(singleLine(stripTerminalControls(line)), max(0, width-1))
+}
+
+func appendTopOverlay(frame *strings.Builder, lines []string, width, height int) {
+	for i, raw := range lines {
+		row := i + 1
+		if row > height {
+			break
+		}
+		text := " " + safeTopLine(raw, max(0, width-2)) + " "
+		column := max(1, width-visibleWidth(text)+1)
+		fmt.Fprintf(frame, "\x1b[%d;%dH\x1b[48;2;48;64;52m\x1b[38;2;230;236;230m%s\x1b[0m", row, column, text)
+	}
 }
 
 func stripTerminalControls(line string) string {
