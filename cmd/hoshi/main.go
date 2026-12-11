@@ -263,7 +263,8 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			return 2
 		}
 		localModelBackend := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
-		server := &http.Server{Addr: webAddr, Handler: (&webchat.Server{History: h, Backend: backend, LocalModelBackend: localModelBackend, ListLocalModels: localModelBackend.ListModels, Model: model, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+		localVoice := webchat.NewLocalVoice()
+		server := &http.Server{Addr: webAddr, Handler: (&webchat.Server{ASR: localVoice, TTS: localVoice, History: h, Backend: backend, LocalModelBackend: localModelBackend, ListLocalModels: localModelBackend.ListModels, Model: model, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 		listener, err := net.Listen("tcp", webAddr)
 		if err != nil {
 			fmt.Fprintln(stderr, clean(err.Error()))

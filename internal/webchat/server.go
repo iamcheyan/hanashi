@@ -24,6 +24,8 @@ const maxUpload = 16 << 20
 
 type Server struct {
 	active                       sync.Map
+	ASR                          SpeechToText
+	TTS                          TextToSpeech
 	History                      store.Store
 	Backend                      chat.Backend
 	LocalModelBackend            chat.Backend
@@ -34,6 +36,7 @@ type Server struct {
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
 	localModels                  sync.Map
+	voiceAudio                   sync.Map
 }
 type sessionView struct {
 	ID    string     `json:"id"`
@@ -60,6 +63,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		if s.voiceModeAvailable() {
+			w.Header().Set("X-Hoshi-Voice-Available", "true")
+		}
 		_, _ = io.WriteString(w, page)
 	})
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
@@ -70,6 +76,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/model", s.changeModel)
 	mux.HandleFunc("GET /api/models", s.listModels)
 	mux.HandleFunc("GET /api/settings", s.settings)
+	mux.HandleFunc("GET /api/voice/greeting", s.voiceGreeting)
+	mux.HandleFunc("POST /api/sessions/{id}/voice", s.voiceTurn)
+	mux.HandleFunc("GET /api/voice/audio/{key}", s.voiceAudioFile)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localRequest(r) {
 			http.Error(w, "local requests only", http.StatusForbidden)
