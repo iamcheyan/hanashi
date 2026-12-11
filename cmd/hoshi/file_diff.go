@@ -92,6 +92,27 @@ func fileChangeDiff(before, after string, existed bool) string {
 	return out.String()
 }
 
+// styleFileDiff follows Pi's diff palette: additions green, deletions red,
+// and context or metadata gray. Colors are limited to this preview block.
+func styleFileDiff(diff string, color bool) string {
+	lines := strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
+	for i, line := range lines {
+		if !color {
+			lines[i] = "  " + line
+			continue
+		}
+		shade := "90"
+		switch {
+		case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+			shade = "32"
+		case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+			shade = "31"
+		}
+		lines[i] = "  \x1b[" + shade + "m" + line + "\x1b[0m"
+	}
+	return strings.Join(lines, "\n")
+}
+
 func diffLines(s string) []string {
 	if s == "" {
 		return nil

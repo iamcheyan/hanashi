@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"golang.org/x/term"
@@ -9,7 +10,7 @@ import (
 
 // WatchBusyBrowser listens for Esc while the model is running. Other key events
 // are queued for the next editor prompt; Ctrl+C cancels the active request.
-func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, before, after func(), interrupt func()) error {
+func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan bool, before, after func(), interrupt func()) error {
 	if e == nil || e.in == nil || e.BrowserPolicy == nil || e.Transcript == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return nil
 	}
@@ -19,12 +20,25 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, bef
 		return err
 	}
 	defer term.Restore(fd, state)
+	paused := false
 	for {
+		if paused {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-stop:
+				return nil
+			case paused = <-pause:
+				continue
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-stop:
 			return nil
+		case paused = <-pause:
+			continue
 		default:
 		}
 		if e.input.r.Buffered() == 0 {
@@ -36,6 +50,15 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, bef
 				continue
 			}
 		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-stop:
+			return nil
+		case paused = <-pause:
+			continue
+		default:
+		}
 		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {
 			return readErr
@@ -44,10 +67,17 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, bef
 			if before != nil {
 				before()
 			}
-			browseErr := e.BrowseTranscript(e.Transcript)
+			previousTranscript, previousExport := e.Transcript, e.TranscriptExport
+			e.Transcript, e.TranscriptExport = previousTranscript, nil
+			browseErr := e.browseTranscriptUntil(fd, pause)
+			e.Transcript, e.TranscriptExport = previousTranscript, previousExport
 			e.PaintTop()
 			if after != nil {
 				after()
+			}
+			if errors.Is(browseErr, errBusyBrowserPaused) {
+				paused = true
+				continue
 			}
 			if browseErr != nil {
 				return browseErr
@@ -63,6 +93,14 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, bef
 		if k != keyIgnore {
 			e.input.enqueue(k, text)
 		}
+	}
+}
+
+// DiscardQueuedBusyInput clears keys typed while the model was active before
+// presenting a security-sensitive confirmation prompt.
+func (e *Editor) DiscardQueuedBusyInput() {
+	if e != nil {
+		e.input.discardPending()
 	}
 }
 

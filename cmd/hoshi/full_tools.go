@@ -43,6 +43,15 @@ var fullTools = []chat.ToolDefinition{
 }
 
 func fullToolHandler(ctx context.Context, call chat.ToolCall) (string, error) {
+	return fullToolHandlerWithApproval(ctx, call, nil)
+}
+
+func fullToolHandlerWithApproval(ctx context.Context, call chat.ToolCall, approve func(context.Context, chat.ToolCall) error) (string, error) {
+	if approve != nil {
+		if err := approve(ctx, call); err != nil {
+			return "", err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

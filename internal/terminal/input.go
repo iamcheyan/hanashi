@@ -51,6 +51,12 @@ func (in *input) enqueue(k key, text string) {
 	in.mu.Unlock()
 }
 
+func (in *input) discardPending() {
+	in.mu.Lock()
+	in.pending = nil
+	in.mu.Unlock()
+}
+
 func (in *input) next() (key, string, error) {
 	in.mu.Lock()
 	if len(in.pending) > 0 {

@@ -28,6 +28,19 @@ func TestFullToolsShowDiffOutsideGit(t *testing.T) {
 	}
 }
 
+func TestStyleFileDiffUsesPiAddedRemovedAndContextColors(t *testing.T) {
+	plain := "--- before\n+++ after\n context\n+added\n-removed"
+	got := styleFileDiff(plain, true)
+	for _, want := range []string{"\x1b[90m--- before\x1b[0m", "\x1b[90m context\x1b[0m", "\x1b[32m+added\x1b[0m", "\x1b[31m-removed\x1b[0m"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	if got := styleFileDiff(plain, false); strings.Contains(got, "\x1b[") || !strings.Contains(got, "  +added") || !strings.Contains(got, "  -removed") {
+		t.Fatalf("plain diff changed unexpectedly: %q", got)
+	}
+}
+
 func TestFileDiffFinalNewlineAndUnsafeControl(t *testing.T) {
 	got := fileChangeDiff("line\n", "line\x1b[2J", true)
 	if !strings.Contains(got, "no final newline") || strings.Contains(got, "\x1b") {

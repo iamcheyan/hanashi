@@ -56,23 +56,39 @@ func TestPreviewRowsWrapAndKeepLatestScreenful(t *testing.T) {
 	}
 }
 
-func TestInteractivePreviewNeverRepaintsPreviousRows(t *testing.T) {
+func TestInteractivePreviewRepaintsOnlyTrailingRow(t *testing.T) {
 	var out bytes.Buffer
 	p := replyPreview{out: &out, immediate: true, size: func() (int, int) { return 40, 12 }, render: func(s string) string { return s }}
-	p.feed("# repeated heading\n\nfirst paragraph\nsecond paragraph")
-	if p.rows != 1 || strings.Contains(out.String(), "\x1b[1A") || strings.Contains(out.String(), "\r\n") {
-		t.Fatalf("interactive preview scrolled or repainted old rows: %q", out.String())
+	p.feed("first paragraph\nsecond paragraph")
+	if p.rows != 1 || !strings.Contains(out.String(), "second paragraph") || strings.Contains(out.String(), "first paragraph") || strings.Contains(out.String(), "\x1b[1A") {
+		t.Fatalf("interactive preview should paint only the trailing row: rows=%d frame=%q", p.rows, out.String())
 	}
 	out.Reset()
 	p.last = time.Now().Add(-previewInterval)
 	p.feed("\nthird paragraph")
-	if p.rows != 1 || strings.Contains(out.String(), "\x1b[1A") || strings.Contains(out.String(), "\r\n") || strings.Contains(out.String(), "repeated heading") {
-		t.Fatalf("interactive preview repeated previous content: %q", out.String())
+	if p.rows != 1 || !strings.Contains(out.String(), "third paragraph") || strings.Contains(out.String(), "first paragraph") || strings.Contains(out.String(), "second paragraph") || strings.Contains(out.String(), "\x1b[1A") {
+		t.Fatalf("interactive preview repainted old rows: rows=%d frame=%q", p.rows, out.String())
 	}
 	p.clear()
 	if p.rows != 0 {
 		t.Fatal("preview did not clear")
 	}
+}
+
+func TestInteractivePreviewResetsAfterToolWithoutRepaintingPreviousRows(t *testing.T) {
+	var out bytes.Buffer
+	p := replyPreview{out: &out, immediate: true, size: func() (int, int) { return 80, 24 }, render: func(s string) string { return s }}
+	p.feed("first answer paragraph\nsecond answer paragraph")
+	if p.rows != 1 || strings.Contains(out.String(), "first answer paragraph") {
+		t.Fatalf("preview used multiple rows: rows=%d output=%q", p.rows, out.String())
+	}
+	p.reset() // Tool-call boundary clears the transient preview.
+	out.Reset()
+	p.feed("continued answer after tool result")
+	if p.rows != 1 || strings.Contains(out.String(), "first answer paragraph") || strings.Contains(out.String(), "\x1b[1A") {
+		t.Fatalf("preview did not reset at tool boundary: rows=%d output=%q", p.rows, out.String())
+	}
+	p.clear()
 }
 
 func TestPreviewMovesCursorBackWhenRenderedRowsShrink(t *testing.T) {

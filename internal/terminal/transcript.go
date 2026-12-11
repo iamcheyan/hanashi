@@ -7,6 +7,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
@@ -135,9 +136,13 @@ func (e *Editor) BrowseTranscript(transcript func(int) string) error {
 	return e.browseTranscript(int(e.in.Fd()))
 }
 
+var errBusyBrowserPaused = errors.New("busy conversation browser paused for a prompt")
+
 // browseTranscript uses a temporary screen so the conversation and draft on
 // the main screen stay exactly where they were when browsing began.
-func (e *Editor) browseTranscript(fd int) (err error) {
+func (e *Editor) browseTranscript(fd int) error { return e.browseTranscriptUntil(fd, nil) }
+
+func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
@@ -212,6 +217,22 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 		frame.WriteString("\x1b[?25l")
 		if _, err = io.WriteString(e.out, frame.String()); err != nil {
 			return err
+		}
+		if pause != nil {
+			select {
+			case paused := <-pause:
+				if paused {
+					return errBusyBrowserPaused
+				}
+			default:
+			}
+			ready, waitErr := waitTerminalInput(fd, 75*time.Millisecond)
+			if waitErr != nil {
+				return waitErr
+			}
+			if !ready {
+				continue
+			}
 		}
 		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {

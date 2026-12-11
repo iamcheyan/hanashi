@@ -119,11 +119,10 @@ func (p *replyPreview) feed(chunk string) {
 	}
 	source := tailPreviewText(p.text.String(), width, height)
 	rows := previewRows(p.render(source), width, height)
-	// A multi-row repaint relies on the cursor still pointing at its previous
-	// screen position. Terminal scrollback (mouse wheel, resize, or a pinned
-	// header repaint) can move that position, leaving repeated Markdown in the
-	// transcript. Interactive previews only repaint the current physical row;
-	// the complete, formatted answer is printed once when the turn finishes.
+	// Never repaint multiple terminal rows while streaming. User scrolling,
+	// resize, spinner or tool output can invalidate the cached cursor origin;
+	// a multi-row diff then leaks partial/duplicate preview into scrollback.
+	// The complete Markdown is rendered once after the turn finishes.
 	if p.immediate && len(rows) > 1 {
 		rows = rows[len(rows)-1:]
 	}

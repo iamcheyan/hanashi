@@ -489,27 +489,28 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 }
 
 type app struct {
-	cfg            store.Settings
-	history, prefs store.Store
-	session        store.Session
-	lang           string
-	backend        chat.Backend
-	out            io.Writer
-	printErrors    io.Writer
-	editor         *terminal.Editor
-	draft          []terminal.Part
-	markdown       *replyMarkdown
-	replySize      func() (int, int)
-	color          bool
-	requestFailed  bool
-	literalInput   bool
-	branch         string
-	branchAt       time.Time
-	indexMu        sync.Mutex
-	index          *codeIndex
-	interactive    bool
-	downloads      *backgroundManager
-	notifications  []taskNotification
+	cfg              store.Settings
+	history, prefs   store.Store
+	session          store.Session
+	lang             string
+	backend          chat.Backend
+	out              io.Writer
+	printErrors      io.Writer
+	editor           *terminal.Editor
+	draft            []terminal.Part
+	markdown         *replyMarkdown
+	replySize        func() (int, int)
+	color            bool
+	requestFailed    bool
+	literalInput     bool
+	branch           string
+	branchAt         time.Time
+	indexMu          sync.Mutex
+	index            *codeIndex
+	interactive      bool
+	downloads        *backgroundManager
+	notifications    []taskNotification
+	busyBrowserPause func(bool)
 }
 
 func readOneShot(in *os.File, prompt, stdinFlag string) (string, error) {
@@ -970,11 +971,19 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	var watchStop chan struct{}
 	var watchDone chan struct{}
 	var watchErr chan error
+	var watchPause chan bool
 	if a.interactive && a.editor != nil && a.editor.BrowserPolicy != nil {
-		watchStop, watchDone, watchErr = make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		watchStop, watchDone, watchErr, watchPause = make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan bool)
+		a.busyBrowserPause = func(paused bool) {
+			select {
+			case watchPause <- paused:
+			case <-watchDone:
+			}
+		}
+		defer func() { a.busyBrowserPause = nil }()
 		go func() {
 			defer close(watchDone)
-			err := a.editor.WatchBusyBrowser(ctx, watchStop, func() {
+			err := a.editor.WatchBusyBrowser(ctx, watchStop, watchPause, func() {
 				uiMu.Lock()
 				busyBrowsing = true
 				uiMu.Unlock()
@@ -1043,7 +1052,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
 				if err == nil && (call.Name == "write" || call.Name == "edit") {
 					if _, diff, ok := strings.Cut(out.Text, "\n"); ok {
-						fmt.Fprintln(a.out, "  "+strings.ReplaceAll(strings.TrimSuffix(diff, "\n"), "\n", "\n  "))
+						fmt.Fprintln(a.out, styleFileDiff(strings.TrimSuffix(diff, "\n"), a.color))
 					}
 				}
 			}
@@ -1305,6 +1314,24 @@ func (a *app) browsePiSession(session store.Session) {
 	a.problem(a.editor.BrowseTranscript(a.browseTranscript))
 }
 
+func currentProjectPiSessions(query string) []store.Session {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var sessions []store.Session
+	for _, session := range listPiSessions(piProjectRoot(home, cwd)) {
+		if piSessionMatches(session, query) {
+			sessions = append(sessions, session)
+		}
+	}
+	return sessions
+}
+
 func piSessionMatches(s store.Session, query string) bool {
 	query = strings.ToLower(strings.TrimSpace(query))
 	if query == "" || strings.Contains(strings.ToLower(s.Name+" "+s.ID+" "+s.Model), query) {
@@ -1327,18 +1354,9 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 		a.problem(err)
 		return store.Session{}, false
 	}
-	if a.cfg.WebPiSessions {
-		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-			if home, homeErr := os.UserHomeDir(); homeErr == nil {
-				root := piProjectRoot(home, cwd)
-				for _, piSession := range listPiSessions(root) {
-					if piSessionMatches(piSession, query) {
-						sessions = append(sessions, piSession)
-					}
-				}
-			}
-		}
-	}
+	// Terminal resume always includes read-only Pi sessions for the current
+	// working directory. The WebPiSessions preference controls only web UI.
+	sessions = append(sessions, currentProjectPiSessions(query)...)
 	if len(sessions) == 0 {
 		a.line(a.tr("没有匹配会话。", "No matching sessions.", "該当する会話はありません。"))
 		return store.Session{}, false
@@ -1474,10 +1492,22 @@ func (a *app) command(msg string) bool {
 		if len(args) == 0 {
 			s, ok = a.chooseSession(a.tr("恢复会话", "Resume Session", "会話を再開"), "")
 		} else if len(args) == 1 {
-			s, e = a.history.Load(args[0])
-			ok = e == nil
-			if e != nil {
-				a.problem(e)
+			if strings.HasPrefix(args[0], "pi-") {
+				for _, session := range currentProjectPiSessions("") {
+					if session.ID == args[0] {
+						s, ok = session, true
+						break
+					}
+				}
+				if !ok {
+					a.problem(errors.New("Pi session not found in the current project"))
+				}
+			} else {
+				s, e = a.history.Load(args[0])
+				ok = e == nil
+				if e != nil {
+					a.problem(e)
+				}
 			}
 		} else {
 			bad()
@@ -1486,7 +1516,11 @@ func (a *app) command(msg string) bool {
 		if !ok {
 			break
 		}
-		a.openSession(s)
+		if strings.HasPrefix(s.ID, "pi-") {
+			a.browsePiSession(s)
+		} else {
+			a.openSession(s)
+		}
 	case "/history", "/search":
 		sessions, e := a.history.List(strings.Join(args, " "))
 		if e != nil {

@@ -450,7 +450,7 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 		if a.cfg.Harness != store.HarnessFull {
 			return chat.ToolOutput{}, errors.New("write and shell tools require the full harness")
 		}
-		text, err := fullToolHandler(ctx, call)
+		text, err := fullToolHandlerWithApproval(ctx, call, a.authorizeFullTool)
 		return chat.ToolOutput{Text: text}, err
 	}
 	if call.Name == "web_search" {
