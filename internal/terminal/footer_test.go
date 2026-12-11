@@ -91,6 +91,13 @@ func TestRenderHeaderAlignsTitleLeftAndWorkspaceRight(t *testing.T) {
 	}
 }
 
+func TestChatOnlyStatusBarShowsOnlyModel(t *testing.T) {
+	got := RenderStatusBar(Footer{Model: "qwen3:4b", Thinking: "off", ToolsOff: true, Style: "chat-only", Input: 200, ContextWindow: 8192}, 120)
+	if got != "qwen3:4b" {
+		t.Fatalf("chat-only status bar = %q, want model only", got)
+	}
+}
+
 func TestRenderStatusBarShowsStyleBadge(t *testing.T) {
 	bar := RenderStatusBar(Footer{
 		Provider:      "openai",

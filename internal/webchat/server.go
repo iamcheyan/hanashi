@@ -23,6 +23,7 @@ import (
 const maxUpload = 16 << 20
 
 type Server struct {
+	active                       sync.Map
 	History                      store.Store
 	Backend                      chat.Backend
 	LocalModelBackend            chat.Backend
@@ -65,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions", s.newSession)
 	mux.HandleFunc("GET /api/sessions/{id}", s.getSession)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", s.sendMessage)
+	mux.HandleFunc("DELETE /api/sessions/{id}/generation", s.stopGeneration)
 	mux.HandleFunc("POST /api/sessions/{id}/model", s.changeModel)
 	mux.HandleFunc("GET /api/models", s.listModels)
 	mux.HandleFunc("GET /api/settings", s.settings)
@@ -198,6 +200,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	lock := value.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	s.active.Store(id, cancel)
+	defer s.active.Delete(id)
 	session, err := s.History.Load(id)
 	if err != nil {
 		writeError(w, 404, "Conversation not found")
@@ -208,7 +214,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var history []chat.Pair
 	for _, turn := range session.Turns {
-		if turn.Status == "complete" && strings.TrimSpace(turn.User) != "" && strings.TrimSpace(turn.Assistant) != "" {
+		if (turn.Status == "complete" || turn.Status == "interrupted") && strings.TrimSpace(turn.User) != "" && strings.TrimSpace(turn.Assistant) != "" {
 			history = append(history, chat.Pair{User: turn.User, Assistant: turn.Assistant})
 		}
 	}
@@ -230,7 +236,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 	var streamMu sync.Mutex
 	streamErr := false
-	result := backend.Send(r.Context(), chat.Request{Model: session.Model, Text: text, System: s.System, History: history, Images: imgs, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, func(chunk string) {
+	result := backend.Send(ctx, chat.Request{Model: session.Model, Text: text, System: s.System, History: history, Images: imgs, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, func(chunk string) {
 		streamMu.Lock()
 		defer streamMu.Unlock()
 		if streamErr {
@@ -249,7 +255,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	if result.Err != nil {
+	if result.Err != nil && ctx.Err() == nil {
 		data, _ := json.Marshal(map[string]string{"error": result.Err.Error()})
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
 		flusher.Flush()
@@ -264,7 +270,11 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			session.Name = firstRunes(title, 48)
 		}
 	}
-	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: "complete", Usage: result.Usage}
+	status := "complete"
+	if ctx.Err() != nil || result.StopReason == "interrupted" {
+		status = "interrupted"
+	}
+	turn := store.Turn{Model: session.Model, User: text, Assistant: result.Text, Status: status, Usage: result.Usage}
 	if err := s.History.State(&session); err != nil {
 		data, _ := json.Marshal(map[string]string{"error": "Could not update conversation"})
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
@@ -278,7 +288,18 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if writeFailed {
 		return
 	}
+	if status == "interrupted" {
+		_, _ = io.WriteString(w, "event: stopped\ndata: {}\n\n")
+		return
+	}
 	_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+}
+
+func (s *Server) stopGeneration(w http.ResponseWriter, r *http.Request) {
+	if cancel, ok := s.active.Load(r.PathValue("id")); ok {
+		cancel.(context.CancelFunc)()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func contains(models []string, model string) bool {

@@ -645,13 +645,17 @@ func TestChatOnlyStylePausesToolsAndPersists(t *testing.T) {
 	var out bytes.Buffer
 	a := app{cfg: cfg, backend: backend, out: &out, lang: "en",
 		prefs: store.Store{Root: cfg.StateDir, Enabled: true}, session: store.Store{}.New("fixture", "test.model")}
+	a.cfg.Thinking = chat.ThinkingOn
 	a.command("/style chat only")
+	if a.cfg.Thinking != chat.ThinkingOff {
+		t.Fatalf("chat-only should disable thinking, got %q", a.cfg.Thinking)
+	}
 	if status, handled := a.handleHotkey(15); handled || status != "" || !a.cfg.Tools {
 		t.Fatalf("unexpected tools shortcut in Chat Only: %q, handled=%t, tools=%t", status, handled, a.cfg.Tools)
 	}
 	a.dispatch([]terminal.Part{{Text: "Read README.md"}})
 	req := backend.requests[0]
-	if len(req.Tools) != 0 || req.ToolHandler != nil || req.ToolRichHandler != nil || req.OnToolCall != nil ||
+	if req.Thinking != chat.ThinkingOff || len(req.Tools) != 0 || req.ToolHandler != nil || req.ToolRichHandler != nil || req.OnToolCall != nil ||
 		!strings.Contains(req.System, "Do not attempt to call tools") || !strings.Contains(req.System, cfg.System) || strings.Contains(req.System, "Top-level entries:") {
 		t.Fatalf("unexpected chat-only request: %+v", req)
 	}

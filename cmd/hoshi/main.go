@@ -394,8 +394,9 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	}
 	a.editor.IsTransientCommand = transientUICommand
 	a.editor.Transcript = a.browseTranscript
+	a.editor.TranscriptExport = func() (string, error) { return a.exportSession(nil) }
 	a.editor.TranscriptHelp = func() string {
-		return a.tr("会话浏览  ·  方向键移动  ·  j/k 翻页  ·  Esc 返回", "Conversation  ·  Arrows move  ·  j/k page  ·  Esc back", "会話閲覧  ·  矢印で移動  ·  j/k でページ移動  ·  Esc 戻る")
+		return a.tr("会话浏览  ·  方向键/jk 移动  ·  JK 翻页  ·  e 导出  ·  Esc 返回", "Conversation  ·  Arrows/jk move  ·  JK page  ·  e export  ·  Esc back", "会話閲覧  ·  矢印/jk 移動  ·  JK でページ移動  ·  e 書き出し  ·  Esc 戻る")
 	}
 	a.editor.ReadFile = a.readFile
 	a.editor.Suggest = a.commandSuggestions
@@ -865,11 +866,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 	}
 	var history []chat.Pair
 	for _, t := range a.session.Turns[min(max(a.session.ContextStart, 0), len(a.session.Turns)):] {
-		if t.Status == "complete" && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
+		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
 			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
 		}
 	}
-	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, Thinking: a.cfg.Thinking}
+	thinking := a.cfg.Thinking
+	if a.cfg.Style == "chat-only" {
+		thinking = chat.ThinkingOff
+	}
+	req := chat.Request{Model: a.session.Model, Text: msg, System: a.cfg.System, History: history, Images: imgs, Thinking: thinking}
 	type toolCapable interface{ SupportsTools() bool }
 	if backend, ok := a.backend.(toolCapable); ok && backend.SupportsTools() && a.toolsEnabled() {
 		rag, web := a.ragAvailable(), a.webSearchAvailable()
@@ -1509,6 +1514,9 @@ func (a *app) command(msg string) bool {
 		}
 		if store.ValidStyle(mode) {
 			a.cfg.Style = mode
+			if mode == store.StyleChatOnly {
+				a.cfg.Thinking = chat.ThinkingOff
+			}
 			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 				p.Style = mode
 				return nil

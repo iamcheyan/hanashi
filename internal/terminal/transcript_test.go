@@ -13,15 +13,21 @@ func TestTranscriptNavigation(t *testing.T) {
 		row, col int
 	}{
 		{keyText, "l", 0, 2}, {keyRight, "", 0, 4}, {keyDown, "", 1, 0},
-		{keyDown, "", 2, 4}, {2, "", 2, 4}, {6, "", 2, 4}, {keyText, "k", 0, 4}, {keyText, "j", 2, 4}, {keyText, "G", 3, 4},
-		{keyPageUp, "", 1, 0}, {keyText, "g", 0, 4}, {keyLeft, "", 0, 2},
+		{keyDown, "", 2, 4}, {2, "", 2, 4}, {6, "", 2, 4}, {keyText, "k", 1, 0}, {keyText, "j", 2, 4}, {keyText, "G", 3, 4},
+		{keyText, "K", 1, 0}, {keyPageUp, "", 0, 4}, {keyText, "g", 0, 4}, {keyLeft, "", 0, 2},
 	} {
 		if !v.move(tt.key, tt.text, 2) || v.row != tt.row || v.column != tt.col {
 			t.Fatalf("%v %q moved to (%d,%d), want (%d,%d)", tt.key, tt.text, v.row, v.column, tt.row, tt.col)
 		}
 	}
-	if v.top != -2 {
+	if v.top != -4 {
 		t.Fatalf("page keys should scroll the viewport, got top %d", v.top)
+	}
+	if !v.move(keyText, "J", 2) || v.row != 2 {
+		t.Fatal("J should page down while j moves one row")
+	}
+	if v.move(keyText, "e", 2) {
+		t.Fatal("e should return from transcript browsing")
 	}
 	if v.move(keyText, "A", 2) {
 		t.Fatal("A should return to input")
@@ -34,17 +40,17 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	if len(rows) != 2 || rows[1] != "\x1b[38;5;221m标题\x1b[0m" {
 		t.Fatalf("wrapped title lost styling: %q", rows)
 	}
-	ed, out := withKeys(t, "kq")
+	ed, out := withKeys(t, "Kq")
 	ed.Color = true
 	ed.Transcript = func(int) string { return styled + "\n" + strings.Repeat("history\n", 30) }
-	ed.TranscriptHelp = func() string { return "Browser controls" }
+	ed.TranscriptHelp = func() string { return "Arrows/jk move · JK page · e export" }
 	ed.SetBottom(func(int) []string { return []string{"Model and usage"} })
 	if err := ed.browseTranscript(-1); err != nil {
 		t.Fatal(err)
 	}
 	frame := out.String()
-	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1HModel and usage") != 2 ||
-		!strings.Contains(frame, "\x1b[23;1H\x1b[1;35m✦ \x1b[0;36mBrowser controls") || strings.Contains(frame, " q") ||
+	if !strings.Contains(frame, styled) || strings.Count(frame, "\x1b[24;1HModel and usage") != 2 || !strings.Contains(frame, "\x1b[7m") ||
+		!strings.Contains(frame, "\x1b[23;1H\x1b[1;35m✦ \x1b[0;36mArrows/jk move · JK page · e export") || strings.Contains(frame, " q") ||
 		!strings.HasPrefix(frame, "\x1b[?25l\x1b[?1049h\x1b[?25l") ||
 		strings.Count(frame, "\x1b[?25l\x1b[H\x1b[2J") != 2 ||
 		strings.Count(frame, "Model and usage\x1b[?25l") != 2 ||
