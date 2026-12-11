@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
@@ -83,15 +82,6 @@ func readWebServiceState(cfg store.Settings) (webServiceState, error) {
 	return state, err
 }
 
-func webServiceRunning(cfg store.Settings) bool {
-	state, err := readWebServiceState(cfg)
-	if err != nil || state.PID < 1 {
-		return false
-	}
-	process, err := os.FindProcess(state.PID)
-	return err == nil && process.Signal(syscall.Signal(0)) == nil
-}
-
 func webServiceExecutable() string {
 	executable, err := os.Executable()
 	if err != nil {
@@ -111,11 +101,7 @@ func startDetachedWebService(cfg store.Settings, history store.Store, backend ch
 		return nil
 	}
 	cmd := exec.Command(webServiceExecutable(), "--web", "--web-addr", cfg.WebAddr)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
+	if err := startDetachedProcess(cmd); err != nil {
 		return err
 	}
 	return saveWebServiceState(cfg, webServiceState{PID: cmd.Process.Pid, Address: cfg.WebAddr})
