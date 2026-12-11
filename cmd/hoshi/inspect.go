@@ -19,6 +19,7 @@ func (a *app) info(title string, rows ...infoRow) {
 	if a.replySize != nil {
 		width, _ = a.replySize()
 	}
+	fmt.Fprintln(a.out)
 	a.accent(clean(title))
 	for _, row := range rows {
 		value := strings.ReplaceAll(strings.ReplaceAll(clean(row.value), "\n", " "), "\t", " ")

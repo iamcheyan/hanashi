@@ -18,6 +18,23 @@ import (
 
 type testBackend struct{ requests []chat.Request }
 
+func TestClearKeepsSessionAndContext(t *testing.T) {
+	var out bytes.Buffer
+	h := store.Store{Root: t.TempDir(), Enabled: true}
+	session := h.New("chat", "test.model")
+	if err := h.SaveTurn(&session, store.Turn{User: "question", Assistant: "answer", Status: "complete"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := app{history: h, session: session, out: &out, lang: "en"}
+	a.command("/clear")
+	if a.session.ID != session.ID || a.session.ContextStart != 0 || len(a.session.Turns) != 1 {
+		t.Fatalf("clear changed session: %+v", a.session)
+	}
+	if !strings.Contains(out.String(), "\x1b[2J\x1b[H") {
+		t.Fatalf("screen not cleared: %q", out.String())
+	}
+}
+
 func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 	for _, color := range []bool{true, false} {
 		var out bytes.Buffer

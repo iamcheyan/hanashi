@@ -111,7 +111,6 @@ func startDetachedWebService(cfg store.Settings, history store.Store, backend ch
 		return nil
 	}
 	cmd := exec.Command(webServiceExecutable(), "--web", "--web-addr", cfg.WebAddr)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
