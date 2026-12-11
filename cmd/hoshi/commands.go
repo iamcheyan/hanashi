@@ -46,10 +46,8 @@ func (a *app) slashCommands() []slashCommand {
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
 		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
-		{"/copy", a.tr("复制最近一条回答", "Copy the latest assistant reply", "最新の回答をコピー"), nil},
 		{"/name", a.tr("设置当前会话名称", "Set session display name", "現在の会話名を設定"), nil},
 		{"/session", a.tr("显示会话信息与统计", "Show session info and stats", "会話情報と統計を表示"), nil},
-		{"/hotkeys", a.tr("显示快捷键", "Show keyboard shortcuts", "キーボード操作を表示"), nil},
 		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
 		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
@@ -59,7 +57,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/vim", a.tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧") + " [" + vimState + "]", []string{"on", "off"}},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
-		{"/clear", a.tr("清空模型上下文", "Clear model context", "モデルの文脈を消去"), nil},
+		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
 		{"/history", a.tr("搜索会话", "Search sessions", "会話を検索"), nil},
 		{"/show", a.tr("查看对话内容", "Show conversation", "会話の内容を表示"), nil},
 		{"/tokens", a.tr("查看 Token 用量", "Show token usage", "トークン使用量を表示"), nil},
@@ -303,9 +301,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{strconv.Itoa([]int{5, turns}[idx])}, true
-	case "/clear":
-		return nil, a.confirm(a.tr("清空发送给模型的上下文？", "Clear the context sent to the model?", "モデルに送る文脈を消去しますか？"),
-			a.tr("清空上下文", "Clear context", "文脈を消去"))
 	case "/exit", "/quit", "/q":
 		return nil, true
 	case "/image":

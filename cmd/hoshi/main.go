@@ -1409,14 +1409,7 @@ func (a *app) command(msg string) bool {
 			bad()
 			break
 		}
-		next := a.session
-		next.ContextStart = len(next.Turns)
-		if e := a.history.State(&next); e != nil {
-			a.problem(e)
-			break
-		}
-		a.session = next
-		a.line(a.tr("已清空模型上下文。", "Model context cleared.", "モデルに送る文脈を消去しました。"))
+		fmt.Fprint(a.out, "\x1b[2J\x1b[H")
 	case "/show":
 		n := 5
 		if len(args) > 1 {
@@ -1447,25 +1440,6 @@ func (a *app) command(msg string) bool {
 			a.problem(err)
 		} else {
 			a.info(a.tr("会话已导出", "Session exported", "会話を書き出しました"), infoRow{a.tr("文件", "File", "ファイル"), path})
-		}
-	case "/copy":
-		if len(args) != 0 {
-			bad()
-			break
-		}
-		var reply string
-		for i := len(a.session.Turns) - 1; i >= 0; i-- {
-			if text := strings.TrimSpace(a.session.Turns[i].Assistant); text != "" {
-				reply = text
-				break
-			}
-		}
-		if reply == "" {
-			a.line(a.tr("当前会话没有可复制的回答。", "This session has no assistant reply to copy.", "コピーできる回答がありません。"))
-		} else if err := copyText(reply); err != nil {
-			a.problem(err)
-		} else {
-			a.line(a.tr("已复制最近一条回答。", "Copied the latest assistant reply.", "最新の回答をコピーしました。"))
 		}
 	case "/image":
 		a.imageCommand(args)
@@ -1618,12 +1592,6 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.showHelp()
-	case "/hotkeys":
-		if len(args) != 0 {
-			bad()
-			break
-		}
-		a.showHotkeys()
 	case "/help":
 		if len(args) != 0 {
 			bad()

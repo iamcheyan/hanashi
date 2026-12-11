@@ -91,10 +91,10 @@ func TestRenderHeaderAlignsTitleLeftAndWorkspaceRight(t *testing.T) {
 	}
 }
 
-func TestChatOnlyStatusBarShowsOnlyModel(t *testing.T) {
-	got := RenderStatusBar(Footer{Model: "qwen3:4b", Thinking: "off", ToolsOff: true, Style: "chat-only", Input: 200, ContextWindow: 8192}, 120)
-	if got != "qwen3:4b" {
-		t.Fatalf("chat-only status bar = %q, want model only", got)
+func TestChatOnlyStatusBarKeepsUsageWithoutThinkingBadge(t *testing.T) {
+	got := RenderStatusBar(Footer{Model: "qwen3:4b", Thinking: "off", ToolsOff: true, Style: "chat-only", Input: 200, ContextWindow: 8192, Color: true}, 120)
+	if !strings.Contains(got, "↑200") || !strings.Contains(got, "qwen3:4b") || strings.Contains(got, "thinking") || strings.Contains(got, "brief") || !strings.Contains(got, "\x1b[90m") {
+		t.Fatalf("unexpected chat-only status bar: %q", got)
 	}
 }
 
