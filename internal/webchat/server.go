@@ -42,6 +42,8 @@ type Server struct {
 	UpdatePiSessions             func(bool) error
 	UpdateWebService             func(bool) error
 	PiSessionsEnabled            bool
+	PiSessionsSetting            func() (bool, error)
+	settingsMu                   sync.RWMutex
 	WebAddress                   string
 	WebEnabled                   bool
 	voiceAudio                   sync.Map
@@ -151,7 +153,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	for _, item := range sessions {
 		out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Pinned: organization.Pinned[item.ID], Folder: organization.Folders[item.ID]})
 	}
-	if s.PiSessionsEnabled && s.ListPiSessions != nil {
+	if s.piEnabled() && s.ListPiSessions != nil {
 		for _, item := range s.ListPiSessions() {
 			out = append(out, sessionView{ID: item.ID, Name: item.Name, Model: item.Model, Source: "pi"})
 		}
@@ -287,6 +289,10 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) exportSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.HasPrefix(id, "pi-") && !s.piEnabled() {
+		http.NotFound(w, r)
+		return
+	}
 	var session store.Session
 	var err error
 	if strings.HasPrefix(id, "pi-") && s.LoadPiSession != nil {
@@ -375,8 +381,22 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model})
 }
+func (s *Server) piEnabled() bool {
+	if s.PiSessionsSetting != nil {
+		enabled, err := s.PiSessionsSetting()
+		return err == nil && enabled
+	}
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.PiSessionsEnabled
+}
+
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.HasPrefix(id, "pi-") && !s.piEnabled() {
+		http.NotFound(w, r)
+		return
+	}
 	if strings.HasPrefix(id, "pi-") && s.LoadPiSession != nil {
 		session, err := s.LoadPiSession(strings.TrimPrefix(id, "pi-"))
 		if err != nil {
@@ -404,6 +424,10 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, view)
 }
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.PathValue("id"), "pi-") {
+		writeError(w, http.StatusForbidden, "Pi sessions are read-only")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
 	if err := r.ParseMultipartForm(64 << 20); err != nil {
 		writeError(w, 400, "Upload is too large or malformed")
@@ -606,7 +630,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "web_enabled": s.WebEnabled, "web_address": s.WebAddress})
+	writeJSON(w, map[string]any{"language": s.Language, "model": s.Model, "web_enabled": s.WebEnabled, "web_address": s.WebAddress, "pi_sessions": s.piEnabled()})
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -628,7 +652,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "Could not save settings")
 			return
 		}
+		s.settingsMu.Lock()
 		s.PiSessionsEnabled = *req.PiSessions
+		s.settingsMu.Unlock()
 		result["pi_sessions"] = *req.PiSessions
 	}
 	if req.WebEnabled != nil {

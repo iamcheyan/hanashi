@@ -15,7 +15,7 @@ func transientUICommand(input string) bool {
 	root := strings.ToLower(fields[0])
 	root = strings.TrimSuffix(root, "@")
 	switch root {
-	case "/settings", "/model", "/thinking", "/export", "/copy", "/session", "/hotkeys", "/new", "/resume", "/vim", "/web", "/update", "/clear", "/history", "/search", "/show", "/tokens", "/config", "/help", "/?", "/quit", "/q":
+	case "/settings", "/model", "/thinking", "/export", "/copy", "/session", "/hotkeys", "/new", "/resume", "/plugins", "/web", "/update", "/clear", "/history", "/search", "/show", "/tokens", "/config", "/help", "/?", "/quit", "/q":
 		return true
 	case "/name":
 		return len(fields) == 1

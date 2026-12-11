@@ -8,6 +8,12 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
+// Pi groups sessions under a directory derived from the absolute working directory.
+func piProjectRoot(home, cwd string) string {
+	name := "--" + strings.TrimPrefix(strings.ReplaceAll(filepath.Clean(cwd), string(filepath.Separator), "-"), "-") + "--"
+	return filepath.Join(home, ".pi", "agent", "sessions", name)
+}
+
 func listPiSessions(root string) []store.Session {
 	entries, err := os.ReadDir(root)
 	if err != nil {

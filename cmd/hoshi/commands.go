@@ -38,7 +38,7 @@ func (a *app) slashCommands() []slashCommand {
 		indexState = a.tr("开启", "on", "有効")
 	}
 	vimState := a.tr("关闭", "off", "無効")
-	if a.cfg.VimMode {
+	if a.cfg.WebPiSessions {
 		vimState = a.tr("开启", "on", "有効")
 	}
 	return []slashCommand{
@@ -54,7 +54,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
 		{"/xerj", "XERJ · " + a.xerjModeLabel(), nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
-		{"/vim", a.tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧") + " [" + vimState + "]", []string{"on", "off"}},
+		{"/plugins", a.tr("Pi 会话浏览插件", "Pi session plugin", "Pi 会話プラグイン") + " [" + vimState + "]", []string{"on", "off"}},
 		{"/web", a.tr("本地网页聊天服务", "Local web chat service", "ローカルWebチャット") + " [" + a.onOff(a.cfg.WebEnabled) + "]", []string{"on", "off"}},
 		{"/update", a.tr("检查并安装最新版本", "Check for and install the latest release", "最新版を確認・インストール"), nil},
 		{"/clear", a.tr("清屏，保留会话", "Clear screen, keep session", "画面を消去して会話を保持"), nil},
@@ -258,13 +258,13 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
-	case "/vim":
+	case "/plugins":
 		modes := []string{"off", "on"}
 		selected := 0
-		if a.cfg.VimMode {
+		if a.cfg.WebPiSessions {
 			selected = 1
 		}
-		idx, err := a.editor.Select(a.tr("Vim 会话浏览", "Vim conversation browsing", "Vim 会話閲覧"), []string{"off", "on"}, selected)
+		idx, err := a.editor.Select(a.tr("Pi 会话浏览", "Pi session browsing", "Pi 会話閲覧"), []string{"off", "on"}, selected)
 		if err != nil {
 			return nil, false
 		}
@@ -642,7 +642,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/style", "/xerj", "/vim", "/web", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/style", "/xerj", "/plugins", "/web", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

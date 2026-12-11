@@ -9,6 +9,28 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
+func TestPiProjectRootAndSearch(t *testing.T) {
+	home := t.TempDir()
+	cwd := "/home/test/project"
+	root := piProjectRoot(home, cwd)
+	if root != filepath.Join(home, ".pi", "agent", "sessions", "--home-test-project--") {
+		t.Fatalf("wrong Pi project directory: %s", root)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := "{\"type\":\"session\",\"version\":3}\n" +
+		"{\"type\":\"message\",\"id\":\"u\",\"message\":{\"role\":\"user\",\"content\":\"needle\"}}\n" +
+		"{\"type\":\"message\",\"id\":\"a\",\"parentId\":\"u\",\"message\":{\"role\":\"assistant\",\"content\":\"reply\"}}\n"
+	if err := os.WriteFile(filepath.Join(root, "one.jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions := listPiSessions(root)
+	if len(sessions) != 1 || !piSessionMatches(sessions[0], "NEEDLE") || piSessionMatches(sessions[0], "absent") {
+		t.Fatalf("wrong current-project Pi sessions: %+v", sessions)
+	}
+}
+
 func TestReadPiSessionFollowsCurrentBranchAndIgnoresToolPayloads(t *testing.T) {
 	input := strings.Join([]string{
 		`{"type":"session","version":3,"id":"session"}`,

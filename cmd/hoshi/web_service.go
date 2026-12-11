@@ -26,10 +26,21 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 	}
 	localModel := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
 	voice := webchat.NewLocalVoice()
-	piRoot, _ := os.UserHomeDir()
-	piRoot = filepath.Join(piRoot, ".pi", "agent", "sessions")
+	home, _ := os.UserHomeDir()
+	cwd, _ := os.Getwd()
+	piRoot := piProjectRoot(home, cwd)
+	prefs := store.Store{Root: cfg.StateDir, Enabled: history.Enabled}
 	server := &http.Server{Addr: addr, Handler: (&webchat.Server{ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session { return listPiSessions(piRoot) }, LoadPiSession: func(id string) (store.Session, error) { return loadPiSession(piRoot, id) }, UpdatePiSessions: func(enabled bool) error {
-		return history.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.WebPiSessions = &enabled; return nil })
+		return prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.WebPiSessions = &enabled; return nil })
+	}, PiSessionsSetting: func() (bool, error) {
+		p, err := prefs.RuntimePreferences()
+		if err != nil {
+			return false, err
+		}
+		if p.WebPiSessions != nil {
+			return *p.WebPiSessions, nil
+		}
+		return cfg.WebPiSessions, nil
 	}, PiSessionsEnabled: cfg.WebPiSessions, WebAddress: addr, WebEnabled: cfg.WebEnabled, Model: model, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
