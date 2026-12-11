@@ -25,16 +25,22 @@ func (v *transcriptView) move(k key, text string, page int) bool {
 		step = -1
 	case k == keyDown:
 		step = 1
-	case k == keyPageUp || (k == keyText && text == "k"):
+	case k == keyPageUp || (k == keyText && text == "K"):
 		step = -page
 		v.top += step
-	case k == keyPageDown || (k == keyText && text == "j"):
+	case k == keyPageDown || (k == keyText && text == "J"):
 		step = page
 		v.top += step
+	case k == keyText && text == "k":
+		step = -1
+	case k == keyText && text == "j":
+		step = 1
 	case k == keyText && text == "g":
 		step = -v.row
 	case k == keyText && text == "G":
 		step = len(v.rows) - 1 - v.row
+	case k == keyText && text == "e":
+		return false
 	case k == keyLeft || (k == keyText && text == "h"):
 		v.preferred = max(0, v.column-1)
 	case k == keyRight || (k == keyText && text == "l"):
@@ -113,7 +119,11 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 		var frame strings.Builder
 		frame.WriteString("\x1b[?25l\x1b[H\x1b[2J")
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
-			fmt.Fprintf(&frame, "\x1b[%d;1H%s", i+1, row)
+			if v.top+i == v.row {
+				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[7m%s\x1b[0m", i+1, row)
+			} else {
+				fmt.Fprintf(&frame, "\x1b[%d;1H%s", i+1, row)
+			}
 		}
 		if promptRow > 1 && width > 1 {
 			help := ""
@@ -140,6 +150,16 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 			return err
 		}
 		page := max(1, visible-1)
+		if k == keyText && text == "e" && e.TranscriptExport != nil {
+			path, exportErr := e.TranscriptExport()
+			if exportErr != nil {
+				return exportErr
+			}
+			if _, err := fmt.Fprintf(e.out, "\x1b[H\x1b[2JExported session to %s", cleanText(path)); err != nil {
+				return err
+			}
+			continue
+		}
 		if !v.move(k, text, page) {
 			return nil
 		}

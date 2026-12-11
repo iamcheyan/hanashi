@@ -49,7 +49,8 @@ type Editor struct {
 	// Transcript renders the current conversation for the given terminal width.
 	Transcript func(width int) string
 	// TranscriptHelp labels the conversation browser and lists its controls.
-	TranscriptHelp func() string
+	TranscriptHelp   func() string
+	TranscriptExport func() (string, error)
 	// ImageLabel optionally supplies a plain-text label for an attachment. It
 	// is for display only; nil or an empty result uses the default label.
 	ImageLabel func(chat.Image) string

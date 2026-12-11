@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -45,6 +46,20 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 		if !color && strings.ContainsRune(str, '\x1b') {
 			t.Errorf("unexpected escapes in plain output: %q", str)
 		}
+	}
+}
+
+func TestInterruptedPartialAnswerIsIncludedInNextRequestHistory(t *testing.T) {
+	history := store.Store{Root: t.TempDir(), Enabled: true}
+	session := history.New("continue", "test.model")
+	if err := history.SaveTurn(&session, store.Turn{Model: session.Model, User: "first", Assistant: "partial answer", Status: "interrupted"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	backend := &testBackend{}
+	a := app{cfg: store.Settings{Model: session.Model, Thinking: chat.ThinkingOff}, history: history, session: session, backend: backend, out: io.Discard}
+	a.dispatch([]terminal.Part{{Text: "continue"}})
+	if len(backend.requests) != 1 || len(backend.requests[0].History) != 1 || backend.requests[0].History[0] != (chat.Pair{User: "first", Assistant: "partial answer"}) {
+		t.Fatalf("interrupted answer missing from follow-up context: %+v", backend.requests)
 	}
 }
 

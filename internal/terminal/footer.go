@@ -70,6 +70,9 @@ func RenderStatusBar(f Footer, width int) string {
 	if right == "" {
 		right = "no-model"
 	}
+	if f.Style == "chat-only" {
+		return truncatePlain(right, width)
+	}
 	if f.Thinking != "" {
 		if f.Thinking == "off" {
 			right += " • thinking off"

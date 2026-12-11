@@ -45,6 +45,10 @@ func (a *app) workspaceLabel() string {
 
 func (a *app) footerView() terminal.Footer {
 	window := a.cfg.ModelInfo(a.effectiveModel()).ContextWindow
+	thinking := oneLine(string(a.cfg.Thinking))
+	if a.cfg.Style == "chat-only" {
+		thinking = ""
+	}
 	if window == 0 && a.cfg.Provider == "bedrock" {
 		if model, ok := chat.BedrockPrice(a.effectiveModel()); ok {
 			window = model.Context
@@ -54,7 +58,7 @@ func (a *app) footerView() terminal.Footer {
 		Path:          a.workspaceLabel(),
 		Provider:      oneLine(a.cfg.Provider),
 		Model:         oneLine(a.effectiveModel()),
-		Thinking:      oneLine(string(a.cfg.Thinking)),
+		Thinking:      thinking,
 		ContextWindow: window,
 		Color:         a.color,
 		ToolsOff:      !a.toolsEnabled(),

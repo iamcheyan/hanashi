@@ -443,7 +443,7 @@ func (a *app) compactContext() {
 	var history []chat.Pair
 	start := min(max(a.session.ContextStart, 0), len(a.session.Turns))
 	for _, t := range a.session.Turns[start:] {
-		if t.Status == "complete" && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
+		if (t.Status == "complete" || t.Status == "interrupted") && strings.TrimSpace(t.User) != "" && strings.TrimSpace(t.Assistant) != "" {
 			history = append(history, chat.Pair{User: t.User, Assistant: t.Assistant})
 		}
 	}
