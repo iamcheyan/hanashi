@@ -54,6 +54,10 @@ func (s *Server) voiceGreeting(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) voiceTurn(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.PathValue("id"), "pi-") {
+		writeError(w, http.StatusForbidden, "Pi sessions are read-only")
+		return
+	}
 	if !s.voiceModeAvailable() {
 		writeError(w, http.StatusNotImplemented, "本机语音识别/合成服务尚未配置")
 		return

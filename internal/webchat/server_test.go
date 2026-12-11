@@ -225,6 +225,22 @@ func TestWebSessionManagementRenamePinFolderExportAndDelete(t *testing.T) {
 	}
 }
 
+func TestPiSessionsReadOnlyAndDisabled(t *testing.T) {
+	server := &Server{History: store.Store{Root: t.TempDir(), Enabled: true}, LoadPiSession: func(string) (store.Session, error) { return store.Session{ID: "pi-test", Name: "pi"}, nil }}
+	h := server.Handler()
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{{"GET", "/api/sessions/pi-test", 404}, {"POST", "/api/sessions/pi-test/messages", 403}, {"POST", "/api/sessions/pi-test/voice", 403}, {"PATCH", "/api/sessions/pi-test", 403}, {"DELETE", "/api/sessions/pi-test", 403}} {
+		r := httptest.NewRequest(tc.method, "http://127.0.0.1"+tc.path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, w.Code, tc.want)
+		}
+	}
+}
+
 func TestWebChatRejectsNonLocalHost(t *testing.T) {
 	handler := (&Server{}).Handler()
 	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)

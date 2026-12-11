@@ -74,6 +74,17 @@ func (v *transcriptView) move(k key, text string, page int) bool {
 	return true
 }
 
+// BrowseTranscript opens the read-only conversation browser outside an input prompt.
+func (e *Editor) BrowseTranscript(transcript func(int) string) error {
+	if e.in == nil || transcript == nil {
+		return errors.New("conversation browser unavailable")
+	}
+	previous, export := e.Transcript, e.TranscriptExport
+	e.Transcript, e.TranscriptExport = transcript, nil
+	defer func() { e.Transcript, e.TranscriptExport = previous, export }()
+	return e.browseTranscript(int(e.in.Fd()))
+}
+
 // browseTranscript uses a temporary screen so the conversation and draft on
 // the main screen stay exactly where they were when browsing began.
 func (e *Editor) browseTranscript(fd int) (err error) {

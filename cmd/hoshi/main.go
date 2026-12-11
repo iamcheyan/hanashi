@@ -439,7 +439,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	if !interactive {
 		return 0
 	}
-	a.editor.VimMode = cfg.VimMode
+	a.editor.VimMode = true
 	a.editor.PaintBottom()
 	var lastEmptyCtrlC time.Time
 	for {
@@ -1181,6 +1181,29 @@ func count(s string) (int, error) {
 	}
 	return n, nil
 }
+func (a *app) browsePiSession(session store.Session) {
+	if a.editor == nil {
+		return
+	}
+	previous := a.session
+	a.session = session
+	defer func() { a.session = previous }()
+	a.problem(a.editor.BrowseTranscript(a.browseTranscript))
+}
+
+func piSessionMatches(s store.Session, query string) bool {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" || strings.Contains(strings.ToLower(s.Name+" "+s.ID+" "+s.Model), query) {
+		return true
+	}
+	for _, turn := range s.Turns {
+		if strings.Contains(strings.ToLower(turn.User+" "+turn.Assistant), query) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) chooseSession(title, query string) (store.Session, bool) {
 	if a.editor == nil {
 		return store.Session{}, false
@@ -1189,6 +1212,18 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 	if err != nil {
 		a.problem(err)
 		return store.Session{}, false
+	}
+	if a.cfg.WebPiSessions {
+		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
+			if home, homeErr := os.UserHomeDir(); homeErr == nil {
+				root := piProjectRoot(home, cwd)
+				for _, piSession := range listPiSessions(root) {
+					if piSessionMatches(piSession, query) {
+						sessions = append(sessions, piSession)
+					}
+				}
+			}
+		}
 	}
 	if len(sessions) == 0 {
 		a.line(a.tr("没有匹配会话。", "No matching sessions.", "該当する会話はありません。"))
@@ -1218,6 +1253,10 @@ func (a *app) chooseSession(title, query string) (store.Session, bool) {
 	initial := slices.IndexFunc(sessions, func(s store.Session) bool { return s.ID == a.session.ID })
 	idx, err := a.editor.SelectSessions(title, options, initial)
 	if err != nil || idx < 0 || idx >= len(sessions) {
+		return store.Session{}, false
+	}
+	if strings.HasPrefix(sessions[idx].ID, "pi-") {
+		a.browsePiSession(sessions[idx])
 		return store.Session{}, false
 	}
 	selected, err := a.history.Load(sessions[idx].ID)
@@ -1528,13 +1567,13 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		a.xerjSettings()
-	case "/vim":
+	case "/plugins":
 		if len(args) == 0 {
 			state := "off"
-			if a.cfg.VimMode {
+			if a.cfg.WebPiSessions {
 				state = "on"
 			}
-			a.line(a.tr("Vim 会话浏览：", "Vim conversation browsing: ", "Vim 会話閲覧：") + state)
+			a.line(a.tr("Pi 会话浏览：", "Pi session browsing: ", "Pi 会話閲覧：") + state)
 			break
 		}
 		if len(args) != 1 || args[0] != "on" && args[0] != "off" {
@@ -1542,16 +1581,13 @@ func (a *app) command(msg string) bool {
 			break
 		}
 		enabled := args[0] == "on"
-		a.cfg.VimMode = enabled
-		if a.editor != nil {
-			a.editor.VimMode = enabled
-		}
+		a.cfg.WebPiSessions = enabled
 		a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 			value := enabled
-			p.VimMode = &value
+			p.WebPiSessions = &value
 			return nil
 		}))
-		a.line(a.tr("Vim 会话浏览：", "Vim conversation browsing: ", "Vim 会話閲覧：") + a.onOff(enabled))
+		a.line(a.tr("Pi 会话浏览：", "Pi session browsing: ", "Pi 会話閲覧：") + a.onOff(enabled))
 	case "/update":
 		if len(args) != 0 {
 			a.line(a.tr("用法：/update", "Usage: /update", "使い方：/update"))
