@@ -120,7 +120,7 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 		frame.WriteString("\x1b[?25l\x1b[H\x1b[2J")
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
 			if v.top+i == v.row {
-				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[7m%s\x1b[0m", i+1, row)
+				fmt.Fprintf(&frame, "\x1b[%d;1H%s", i+1, highlightTranscriptRow(row, width))
 			} else {
 				fmt.Fprintf(&frame, "\x1b[%d;1H%s", i+1, row)
 			}
@@ -164,6 +164,14 @@ func (e *Editor) browseTranscript(fd int) (err error) {
 			return nil
 		}
 	}
+}
+
+func highlightTranscriptRow(row string, width int) string {
+	// SGR reset inside Markdown must not cancel the selected-row background.
+	row = strings.ReplaceAll(row, "\x1b[0m", "\x1b[0;7m")
+	row = strings.ReplaceAll(row, "\x1b[m", "\x1b[0;7m")
+	padding := max(0, width-ansi.StringWidth(row))
+	return "\x1b[7m" + row + strings.Repeat(" ", padding) + "\x1b[0m"
 }
 
 var transcriptStyle = regexp.MustCompile("\x1b\\[[0-9;]*m")

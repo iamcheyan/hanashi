@@ -34,6 +34,13 @@ func TestTranscriptNavigation(t *testing.T) {
 	}
 }
 
+func TestHighlightTranscriptRowCoversWidthAfterStyleReset(t *testing.T) {
+	got := highlightTranscriptRow("\x1b[31m红\x1b[0mX", 8)
+	if !strings.Contains(got, "\x1b[0;7mX") || !strings.HasSuffix(got, "     \x1b[0m") {
+		t.Fatalf("highlight did not cover full width: %q", got)
+	}
+}
+
 func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 	const styled = "\x1b[38;5;221m中文标题\x1b[0m"
 	rows := transcriptRows(styled, 4)
