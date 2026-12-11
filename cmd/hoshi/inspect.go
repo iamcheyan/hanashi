@@ -68,7 +68,6 @@ func (a *app) showConfig() {
 	a.info(tr("模型设置", "Model settings", "モデル設定"), model...)
 	a.info(tr("聊天设置", "Chat settings", "チャット設定"),
 		infoRow{tr("回答风格", "Response style", "回答スタイル"), a.styleLabel(a.cfg.Style)},
-		infoRow{tr("省 Token 模式", "Token saver", "トークン節約"), a.onOff(a.cfg.Eco)},
 		infoRow{tr("工作区工具", "Workspace tools", "作業ツール"), a.onOff(a.toolsEnabled())},
 		infoRow{tr("XERJ", "XERJ", "XERJ"), a.xerjModeLabel()},
 		infoRow{tr("会话记录", "History", "履歴"), a.onOff(a.cfg.History)},

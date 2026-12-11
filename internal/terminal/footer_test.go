@@ -91,16 +91,15 @@ func TestRenderHeaderAlignsTitleLeftAndWorkspaceRight(t *testing.T) {
 	}
 }
 
-func TestRenderStatusBarShowsEcoAndStyleBadges(t *testing.T) {
+func TestRenderStatusBarShowsStyleBadge(t *testing.T) {
 	bar := RenderStatusBar(Footer{
 		Provider:      "openai",
 		Model:         "qwen3:4b",
 		Thinking:      "off",
 		ContextWindow: 32000,
-		Eco:           true,
 		Style:         "brief",
 	}, 96)
-	if !strings.Contains(bar, "• eco") || !strings.Contains(bar, "• brief") {
-		t.Fatalf("expected eco and brief badges in status bar: %q", bar)
+	if strings.Contains(bar, "eco") || !strings.Contains(bar, "• brief") {
+		t.Fatalf("expected brief badge without Eco: %q", bar)
 	}
 }

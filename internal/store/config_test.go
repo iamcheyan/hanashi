@@ -84,7 +84,7 @@ func TestLegacyQuery1SettingsAreIgnoredAndRemovedOnPreferenceUpdate(t *testing.T
 	if _, err := prefs.RuntimePreferences(); err != nil {
 		t.Fatalf("legacy runtime preference rejected: %v", err)
 	}
-	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.Eco = new(bool); return nil }); err != nil {
+	if err := prefs.UpdateRuntimePreferences(func(p *RuntimePreferences) error { p.LegacyEco = new(bool); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(configured.StateDir, "runtime-preferences.json"))

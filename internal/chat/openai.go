@@ -353,41 +353,57 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 	if err != nil {
 		return fail(err)
 	}
-	if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity {
-		param := rejectedOpenAIParameter(response.Body)
-		// Retry only an explicitly rejected optional parameter, before any
-		// response text or tool calls can have been delivered.
+	var rejection openAIRejection
+	toolsDisabled := false
+	for response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity || response.StatusCode == http.StatusRequestEntityTooLarge {
+		rejection = readOpenAIRejection(response.Body)
+		// Retry only explicitly rejected optional parameters, before any
+		// response text or tool calls have been delivered. Each field can be
+		// removed once, so providers rejecting both need at most two retries.
 		retry := false
-		switch param {
-		case "reasoning_effort":
-			if req.Thinking == ThinkingOff && payload.ReasoningEffort != "" {
-				payload.ReasoningEffort = ""
-				retry = true
+		if len(payload.Tools) > 0 && !toolsDisabled && req.ToolFallbackSystem != "" && rejection.rejectsTools() {
+			payload.Tools, payload.ToolChoice = nil, ""
+			if req.ToolFallbackSystem != "" {
+				for i := range payload.Messages {
+					if payload.Messages[i].Role == "system" {
+						payload.Messages[i].Content = req.ToolFallbackSystem
+						break
+					}
+				}
 			}
-		case "stream_options":
-			if payload.StreamOptions != nil {
-				payload.StreamOptions = nil
-				retry = true
+			toolsDisabled, retry = true, true
+		}
+		if !retry {
+			switch rejection.rejectedParameter() {
+			case "reasoning_effort":
+				if req.Thinking == ThinkingOff && payload.ReasoningEffort != "" {
+					payload.ReasoningEffort = ""
+					retry = true
+				}
+			case "stream_options":
+				if payload.StreamOptions != nil {
+					payload.StreamOptions = nil
+					retry = true
+				}
 			}
 		}
-		if retry {
-			response.Body.Close()
-			response, err = b.postCompletion(ctx, payload)
-			if err != nil {
-				return fail(err)
-			}
+		if !retry {
+			break
 		}
+		response.Body.Close()
+		response, err = b.postCompletion(ctx, payload)
+		if err != nil {
+			return fail(err)
+		}
+		rejection = openAIRejection{}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if instruct && response.StatusCode == http.StatusNotFound {
 			return fail(fmt.Errorf("model %s is unavailable; run ollama pull %s", req.Model, qwen4BInstruct))
 		}
-		if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity {
-			if payload.ReasoningEffort != "" {
-				return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d); check thinking support or use /think auto", response.StatusCode))
-			}
-			return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d); check the model's context, image and tool support", response.StatusCode))
+		if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity || response.StatusCode == http.StatusRequestEntityTooLarge {
+			return fail(openAIRejectionError(response.StatusCode, rejection, payload.ReasoningEffort != ""))
 		}
 		return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d)", response.StatusCode))
 	}
@@ -479,22 +495,108 @@ func (b *OpenAI) postCompletion(ctx context.Context, payload oaPayload) (*http.R
 	return response, nil
 }
 
-func rejectedOpenAIParameter(body io.Reader) string {
-	var reply struct {
-		Error struct {
-			Code  string
-			Param string
+// openAIRejection contains untrusted service data used only for local
+// classification. Never echo its fields: providers sometimes include prompts,
+// filenames, request headers or credentials in their error messages.
+type openAIRejection struct {
+	Code    string `json:"code"`
+	Type    string `json:"type"`
+	Param   string `json:"param"`
+	Message string `json:"message"`
+	Context int    `json:"context_length"`
+}
+
+func readOpenAIRejection(body io.Reader) openAIRejection {
+	data, err := io.ReadAll(io.LimitReader(body, 16<<10))
+	if err != nil {
+		return openAIRejection{}
+	}
+	var rejection openAIRejection
+	var envelope struct {
+		Error         json.RawMessage `json:"error"`
+		ContextLength int             `json:"context_length"`
+	}
+	if json.Unmarshal(data, &envelope) != nil {
+		return openAIRejection{}
+	}
+	rejection.Context = envelope.ContextLength
+	if json.Unmarshal(envelope.Error, &rejection) == nil {
+		return rejection
+	}
+	// Some local compatible services use {"error":"..."}.
+	var message string
+	if json.Unmarshal(envelope.Error, &message) == nil {
+		rejection.Message = message
+	}
+	return rejection
+}
+
+func (r openAIRejection) contextLimited() bool {
+	text := strings.ToLower(r.Code + " " + r.Type + " " + r.Message)
+	for _, marker := range []string{"context_length_exceeded", "context_window_exceeded", "maximum context length", "context length exceeded", "input length exceeds the context length", "input is too long", "prompt is too long", "too many tokens", "context limit exceeded"} {
+		if strings.Contains(text, marker) {
+			return true
 		}
 	}
-	if json.NewDecoder(io.LimitReader(body, 8192)).Decode(&reply) != nil {
-		return ""
-	}
-	switch reply.Error.Code {
+	return false
+}
+
+func (r openAIRejection) rejectedParameter() string {
+	switch r.Code {
 	case "unsupported_parameter", "unknown_parameter", "unsupported_value":
-		return reply.Error.Param
+		return r.Param
 	default:
 		return ""
 	}
+}
+
+func (r openAIRejection) rejectsTools() bool {
+	if param := strings.ToLower(r.Param); param == "tools" || param == "tool_choice" || param == "functions" || param == "function_call" {
+		return true
+	}
+	text := strings.ToLower(r.Code + " " + r.Type + " " + r.Message)
+	for _, marker := range []string{"tool use is not supported", "tool calls are not supported", "tool calling is not supported", "tool calling is unsupported", "tool_choice is not supported", "tools are not supported", "does not support tools", "does not support tool", "doesn't support tool", "does not support tool calls", "tool support is disabled", "tool capability is not supported", "tool calling is not available", "unsupported tools", "functions are not supported", "does not support function calling", "function calling is not supported"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func openAIRejectionError(status int, rejection openAIRejection, hasReasoning bool) error {
+	prefix := fmt.Sprintf("OpenAI-compatible request failed (HTTP %d)", status)
+	message := strings.ToLower(rejection.Message)
+	code := strings.ToLower(rejection.Code)
+	typ := strings.ToLower(rejection.Type)
+	if status == http.StatusRequestEntityTooLarge || code == "request_too_large" || code == "payload_too_large" || typ == "request_too_large" {
+		return errors.New(prefix + "; the service rejected the request size. Try a smaller file or split it into parts")
+	}
+	if rejection.contextLimited() || code == "context_length_exceeded" || code == "context_window_exceeded" || typ == "context_length_exceeded" ||
+		strings.Contains(message, "maximum context length") || strings.Contains(message, "context window") && (strings.Contains(message, "exceed") || strings.Contains(message, "too long")) ||
+		strings.Contains(message, "context length") && (strings.Contains(message, "exceed") || strings.Contains(message, "too long")) {
+		hint := prefix + "; the model's context limit was exceeded. Try a smaller file, start a new session, or clear old context"
+		if rejection.Context > 0 {
+			hint += fmt.Sprintf(" (service limit: %d tokens)", rejection.Context)
+		}
+		return errors.New(hint)
+	}
+	if param := rejection.rejectedParameter(); param != "" {
+		switch param {
+		case "reasoning_effort", "think":
+			return errors.New(prefix + "; the service rejected a thinking parameter. Try /think auto")
+		case "stream_options":
+			return errors.New(prefix + "; the service rejected streaming options")
+		case "tools", "tool_choice":
+			return errors.New(prefix + "; the service rejected tool calling. Try /style chat-only or --no-tools")
+		}
+	}
+	if rejection.rejectsTools() {
+		return errors.New(prefix + "; this endpoint/model does not support tool calling")
+	}
+	if hasReasoning {
+		return errors.New(prefix + "; check thinking support or use /think auto")
+	}
+	return errors.New(prefix + "; check the model's context, image and tool support")
 }
 
 func openAIIoError(err error) error {

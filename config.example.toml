@@ -11,7 +11,6 @@ system_prompt = ""       # 留空时不发送系统提示词
 # thinking = "off"       # 默认关闭思考；可改为 auto 或 on
 # tools = true           # 默认启用只读工作区工具（ls / find / grep / read）；设为 false 仅纯聊天
 # read_outside = true    # 允许只读工具用绝对路径/~/ 访问当前目录之外的本地文件；false 仅限工作区
-# eco = false            # 设为 true 启用省 Token 模式（标准风格默认简洁回答）
 # style = "normal"       # 回答风格：brief（简洁）、normal（标准）、detailed（详细）、chat-only（纯聊天）
 
 [npu]

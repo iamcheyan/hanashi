@@ -500,7 +500,7 @@ func TestDiscoverProjectContextHotkeysAndWelcomeBanner(t *testing.T) {
 	}
 }
 
-func TestEcoAndStylesKeepFullHistoryAndTools(t *testing.T) {
+func TestStylesKeepFullHistoryAndTools(t *testing.T) {
 	chdirTempWorkspace(t)
 	if err := os.WriteFile("AGENTS.md", []byte("Secret project guide marker\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -557,23 +557,22 @@ func TestEcoAndStylesKeepFullHistoryAndTools(t *testing.T) {
 		t.Fatalf("detailed mode missing prompt: %q", req2.System)
 	}
 
-	// Eco changes the style prompt while the complete history and tool access stay available.
-	a.command("/style normal")
-	a.command("/eco on")
+	// Brief style keeps full history and tool access while requesting concise answers.
+	a.command("/style brief")
 	a.dispatch([]terminal.Part{{Text: "check sample.txt"}})
 	req3 := backend.requests[3]
 	if len(req3.History) != 9 || req3.MaxOutput != 0 || len(req3.Tools) != 4 {
-		t.Fatalf("eco request: history=%d maxOut=%d tools=%d", len(req3.History), req3.MaxOutput, len(req3.Tools))
+		t.Fatalf("brief request: history=%d maxOut=%d tools=%d", len(req3.History), req3.MaxOutput, len(req3.Tools))
 	}
 	if !strings.Contains(req3.System, "Secret project guide marker") || !strings.Contains(req3.System, "Reply concisely") {
-		t.Fatalf("eco mode system prompt unexpected: %q", req3.System)
+		t.Fatalf("brief mode system prompt unexpected: %q", req3.System)
 	}
 	if a.imageMaxEdge() != 1568 || a.imageMaxBytes() != 1500000 {
-		t.Fatalf("eco changed image dimensions or size: edge=%d bytes=%d", a.imageMaxEdge(), a.imageMaxBytes())
+		t.Fatalf("brief style changed image dimensions or size: edge=%d bytes=%d", a.imageMaxEdge(), a.imageMaxBytes())
 	}
 	readOut, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"sample.txt"}`})
 	if err != nil || !strings.Contains(readOut.Text, "lines 1-120 of 120") {
-		t.Fatalf("eco read tool should return the same lines as normal mode, got err=%v text=%q", err, readOut.Text[:min(len(readOut.Text), 120)])
+		t.Fatalf("brief style read tool failed, got err=%v text=%q", err, readOut.Text[:min(len(readOut.Text), 120)])
 	}
 }
 

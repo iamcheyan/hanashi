@@ -58,7 +58,6 @@ func (a *app) footerView() terminal.Footer {
 		ContextWindow: window,
 		Color:         a.color,
 		ToolsOff:      !a.toolsEnabled(),
-		Eco:           a.cfg.Eco,
 		Style:         a.cfg.Style,
 	}
 	if view.Thinking == "" {

@@ -211,13 +211,11 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			continue
 		}
 		download := b.EffectiveModel(c.id, a.cfg.Thinking)
-		if action == 0 {
-			if err := a.selectModel(c.id); err != nil {
-				a.problem(err)
-				continue
-			}
+		jobID := "ollama-model:" + download
+		if a.downloads == nil {
+			a.downloads = newBackgroundManager()
 		}
-		a.startBackground("ollama-model:"+download, download, func(jobCtx context.Context, report func(string, int64, int64)) (any, error) {
+		if !a.downloads.Start(jobID, download, func(jobCtx context.Context, report func(string, int64, int64)) (any, error) {
 			err := b.PullModel(jobCtx, download, func(event chat.ModelPullProgress) {
 				label := a.tr("正在准备模型", "Preparing model", "モデルを準備中")
 				switch {
@@ -242,7 +240,20 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 				return a.tr("模型下载失败：", "Model download failed: ", "モデルのダウンロードに失敗しました：") + err.Error()
 			}
 			return a.tr("模型已就绪：", "Model ready: ", "モデルの準備完了：") + download
-		})
+		}) {
+			a.line(a.tr("该模型下载已在进行中。", "This model is already downloading.", "このモデルはダウンロード中です。"))
+			continue
+		}
+		if err := a.waitForBackground(jobID); err != nil {
+			a.problem(err)
+			continue
+		}
+		if action == 0 {
+			if err := a.selectModel(c.id); err != nil {
+				a.problem(err)
+				continue
+			}
+		}
 		return c.id, action == 0
 	}
 	return "", false

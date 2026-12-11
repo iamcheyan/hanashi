@@ -15,7 +15,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
-func TestWebSearchProvidersWorkInEco(t *testing.T) {
+func TestWebSearchProviders(t *testing.T) {
 	t.Setenv("TEST_SEARCH_KEY", "secret")
 	servers := map[string]*httptest.Server{
 		"tavily": httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,14 +72,6 @@ func TestWebSearchProvidersWorkInEco(t *testing.T) {
 			if err != nil || !strings.Contains(got, "Go Releases") || !strings.Contains(got, "https://go.dev/dl/") {
 				t.Fatalf("search result: %q, %v", got, err)
 			}
-			before := requests.Load()
-			a.cfg.Eco = true
-			if _, err := a.runWebSearch(context.Background(), `{"query":"go release"}`); err != nil {
-				t.Fatalf("web search failed in eco mode: %v", err)
-			}
-			if after := requests.Load(); after != before+1 {
-				t.Fatalf("eco mode request count: %d -> %d", before, after)
-			}
 		})
 	}
 }
@@ -91,7 +83,7 @@ func countRequests(next http.Handler, count *atomic.Int32) http.HandlerFunc {
 	}
 }
 
-func TestWebSearchToolExposureInEco(t *testing.T) {
+func TestWebSearchToolExposure(t *testing.T) {
 	backend := &toolCapableTestBackend{}
 	var out bytes.Buffer
 	a := &app{
@@ -117,10 +109,5 @@ func TestWebSearchToolExposureInEco(t *testing.T) {
 	a.dispatch([]terminal.Part{{Text: "hello"}})
 	if len(backend.requests) != 1 || !requestHasTool(backend.requests[0], "web_search") {
 		t.Fatalf("normal mode should expose web_search: %+v", backend.requests)
-	}
-	a.command("/eco on")
-	a.dispatch([]terminal.Part{{Text: "hello again"}})
-	if len(backend.requests) != 2 || !requestHasTool(backend.requests[1], "web_search") {
-		t.Fatalf("eco mode should expose web_search: %+v", backend.requests[1])
 	}
 }

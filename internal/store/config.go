@@ -24,13 +24,13 @@ type Options struct {
 	MaxInput, MaxOutput                                                     int
 	NoHistory, NoSaveImages, NoTools, NoReadOutside, MaxOutputSet           bool
 	Thinking, ResponseTimeout                                               string
-	SaveImages, Stream, Tools, Eco                                          *bool
+	SaveImages, Stream, Tools                                               *bool
 }
 
 type Settings struct {
 	Provider, Endpoint, Region, Profile, Model, Language, Style, System, StateDir, ConversationDir string
 	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                         int
-	Stream, History, SaveImages, Tools, Eco, ReadOutside                                           bool
+	Stream, History, SaveImages, Tools, ReadOutside                                                bool
 	VimMode                                                                                        bool
 	ProviderConfigured                                                                             bool
 	NPUModelDir, NPUPython                                                                         string
@@ -492,10 +492,6 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	s.ReadOutside = r.boolean(fallback(conversation, "read_outside", true), "chat.read_outside")
 	if o.NoReadOutside {
 		s.ReadOutside = false
-	}
-	s.Eco = r.boolean(fallback(conversation, "eco", false), "chat.eco")
-	if o.Eco != nil {
-		s.Eco = *o.Eco
 	}
 	s.Style = r.text(prefer(o.Style, fallback(conversation, "style", "normal")), "chat.style", true)
 	if !ValidStyle(s.Style) {

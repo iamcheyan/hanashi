@@ -81,14 +81,16 @@ type Request struct {
 	History             []Pair
 	Images              []Image
 	Tools               []ToolDefinition
-	ToolChoice          string
-	ToolHandler         ToolHandler
-	ToolRichHandler     ToolRichHandler
-	OnToolCall          func(ToolCall)
-	OnToolResult        func(ToolCall, time.Duration, ToolOutput, error)
-	ToolTurns           []ToolTurn
-	MaxOutput           int
-	Thinking            Thinking
+	// ToolFallbackSystem is used only when an endpoint explicitly rejects tool calling.
+	ToolFallbackSystem string
+	ToolChoice         string
+	ToolHandler        ToolHandler
+	ToolRichHandler    ToolRichHandler
+	OnToolCall         func(ToolCall)
+	OnToolResult       func(ToolCall, time.Duration, ToolOutput, error)
+	ToolTurns          []ToolTurn
+	MaxOutput          int
+	Thinking           Thinking
 }
 
 func (r Request) hasToolHandler() bool {

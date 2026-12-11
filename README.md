@@ -137,10 +137,10 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 发送 / 换行 / 中断 | Enter / Esc 后按 Enter / Ctrl+C |
 | 查看或切换模型 | `/model`（↑↓ + Enter 选择）、`/model <ID 或别名>` |
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
-| 省 Token 模式 | `/eco`、`/eco on`、`/eco off`（也可用 `--eco` / `--eco=false`） |
+| 省 Token 回答 | `/style brief`，要求模型优先给结论、保留必要细节并尽快结束 |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
 | 纯聊天与工具边界 | `/style chat-only`（也可用 `--no-tools` / `--tools=false`）；`--no-read-outside` 限制在工作区 |
-| XERJ | 在设置中选择开启项目检索，或关闭并清除 |
+| XERJ | 在设置中选择开启、关闭并保留数据，或关闭并清除数据 |
 | 联网搜索 | 配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
 | 检查并在线更新 | `/update`（检查最新稳定版，确认后下载并替换当前二进制） |
 | 粘贴剪贴板图片 | Ctrl+G（Wayland/X11；Windows 剪贴板需 WSL interop）；本地诊断 `hoshi --check-clipboard` |
@@ -148,7 +148,7 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 多行或长文本粘贴 | 终端普通粘贴；超过 10 行或 1000 字符会折叠 |
 | 展开粘贴文本继续编辑 | 光标放在文本块前或后，按 Ctrl+X 再 Ctrl+E |
 | 图片文件、列表或移除 | `/image <路径>`、`/image list`、`/image drop [序号或 all]` |
-| 会话记忆 | `/new`、`/history [关键词]`、`/session`（查看信息）、`/resume [ID]`（搜索并恢复）、`/name [名称]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export`、`/import <Pi JSONL 路径>` |
+| 会话记忆 | `/new`、`/history [关键词]`、`/session`（查看信息）、`/resume [ID]`（搜索并恢复）、`/name [名称]`、`/show`、`/rename`、`/delete`（会二次确认）、`/export` |
 | 导出会话 | `/export` 在当前目录生成独立 HTML，可离线搜索会话、复制代码和切换亮暗主题 |
 | 编辑快捷键 | `/hotkeys` 查看完整分组。Alt+B/F 按词移动，Ctrl+W / Alt+D 剪切词，Ctrl+U/K 剪切到行首/尾，Ctrl+Y 粘回 |
 | 复制回答 | `/copy` 将最近一条回答复制到系统剪贴板（Linux 使用 wl-copy 或 xclip，macOS 使用 pbcopy，Windows 使用 clip.exe） |
@@ -195,7 +195,7 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 ### 记住最后的设置
 
-正常启动时会记住显式传入的后端、端点、AWS Region/Profile、推理模式、Token 上限、兼容后端超时和流式输出、工具开关、省 Token 模式、回答风格，以及是否保存图片。`/think off`、`/model` 和 `/lang` 的选择立即保存，不必先发送消息；重新启动会继续使用最后的选择。
+正常启动时会记住显式传入的后端、端点、AWS Region/Profile、推理模式、Token 上限、兼容后端超时和流式输出、工具开关、回答风格，以及是否保存图片。`/think off`、`/model` 和 `/lang` 的选择立即保存，不必先发送消息；重新启动会继续使用最后的选择。
 
 优先级是 **本次命令行参数 → 上次保存的选择 → TOML 配置 → 默认值**。模型按后端/端点分别记忆；语言与其他运行偏好在本机共享。图片缩放、系统提示词、价格等配置仍直接保存在 TOML 中，不复制聊天内容或 AWS 凭证。
 
@@ -204,10 +204,6 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
 只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`），可用 `/style chat-only` 或 `--no-tools` 切换为纯聊天模式。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
-
-### 省 Token 模式（`/eco`）
-
-开启 `/eco on` 后，标准风格默认要求模型简洁回答，底栏显示 `• eco`。`/eco off` 或 `--eco=false` 恢复默认风格。两种模式均发送完整的有效对话，工具轮次可持续到模型作答或按 Ctrl+C 中断。RAG、联网搜索和附件使用相同的设置。
 
 ### Intel NPU
 
@@ -226,10 +222,11 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 ### XERJ 项目搜索
 
-在设置中打开 **XERJ**，也可以输入 /xerj。
+在设置中打开 **XERJ**，也可以输入 /xerj。打开后先显示“正在下载”，下载并校验本地检索引擎完成后自动变为“已开启”。
 
 - **打开**：直接问「这个项目在哪里实现 Vim 会话浏览？」。首次项目检索自动建立索引，以后只重新索引变动文件。本机检索首次下载约 38 MB 的官方 XERJ 程序并校验哈希。配置了自定义向量服务时，项目检索沿用该服务。
 - **首次建索引**：对话里会显示索引进度（已处理片段 / 总数 / 用时）。中途按 Ctrl+C 不会丢掉工作——索引会留在后台继续建立，状态栏和完成提示会告诉你进度，建好后同一段对话里提问即可直接检索。
+- **关闭**：关闭项目搜索但保留下载的检索引擎和索引数据，之后可以重新开启。
 - **关闭并清除**：确认后，删除 Hoshi 管理的 XERJ 下载和所有项目索引。原始文件和聊天历史会保留。
 
 使用项目检索时需启用聊天工具。输入 `/index status` 查看索引状态，或用 `/index build` 手动建索引。

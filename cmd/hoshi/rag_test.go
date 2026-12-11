@@ -25,7 +25,7 @@ func testEmbeddingVector(text string) []float64 {
 	}
 }
 
-func TestSemanticIndexSearchIncrementalAndDisabledInEco(t *testing.T) {
+func TestSemanticIndexSearchIncremental(t *testing.T) {
 	chdirTempWorkspace(t)
 	if err := os.WriteFile("alpha.go", []byte("package demo\n\nfunc AlphaThing() {}\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -90,18 +90,6 @@ func TestSemanticIndexSearchIncrementalAndDisabledInEco(t *testing.T) {
 		t.Fatalf("normal mode should expose semantic_search: %+v", backend.requests)
 	}
 
-	a.command("/eco on")
-	if !a.cfg.Eco {
-		t.Fatal("/eco on did not enable token-saver mode")
-	}
-	a.dispatch([]terminal.Part{{Text: "hello in eco"}})
-	if len(backend.requests) != 2 || requestHasTool(backend.requests[1], "semantic_search") {
-		t.Fatalf("eco mode must not expose semantic_search: %+v", backend.requests[1])
-	}
-	if _, err := a.runSemanticSearch(context.Background(), `{"query":"alpha"}`); err == nil || !strings.Contains(err.Error(), "Eco") {
-		t.Fatalf("semantic search should be unavailable in Eco: %v", err)
-	}
-	a.command("/eco off")
 	result, err := a.runSemanticSearch(context.Background(), `{"query":"alpha"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +117,41 @@ func TestSemanticIndexSearchIncrementalAndDisabledInEco(t *testing.T) {
 	}
 	if third := inputCount(&mu, &inputs); third <= firstInputs+1 {
 		t.Fatalf("changed file was not re-embedded: %d -> %d", firstInputs+1, third)
+	}
+}
+
+func TestAttachedFileContentsDoNotTriggerWorkspaceSearch(t *testing.T) {
+	chdirTempWorkspace(t)
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		t.Error("a file attachment alone must not trigger an embedding request")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	backend := &toolCapableTestBackend{}
+	var out bytes.Buffer
+	a := &app{
+		cfg: store.Settings{
+			Provider: "openai", Tools: true, Style: "normal", StateDir: t.TempDir(),
+			Index: store.IndexSettings{Enabled: true, Endpoint: server.URL, Model: "test-embed", TopK: 3, MaxChars: 6000, MaxFiles: 100, MaxFileBytes: 1 << 20},
+		},
+		session: store.Session{ID: "0123456789abcdef0123456789abcdef", Model: "test"},
+		backend: backend, out: &out, lang: "en",
+	}
+	file := &terminal.FilePart{Name: "compare.py", Text: "# source/path.go\nprint('hello')\n"}
+	a.dispatch([]terminal.Part{{File: file}, {Text: " 这个文件代码"}})
+	if len(backend.requests) != 1 || requests != 0 {
+		t.Fatalf("requests=%d embedding requests=%d", len(backend.requests), requests)
+	}
+	if !strings.Contains(backend.requests[0].Text, file.Text) {
+		t.Fatalf("attached code missing from request: %q", backend.requests[0].Text)
+	}
+	if strings.Contains(backend.requests[0].System, "<workspace_index>\n") {
+		t.Fatal("an irrelevant index result was added to the attached-file request")
+	}
+	if !strings.Contains(backend.requests[0].System, "answer from them directly") {
+		t.Fatal("model was not instructed to use the already attached file")
 	}
 }
 

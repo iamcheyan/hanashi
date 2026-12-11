@@ -15,12 +15,10 @@ func transientUICommand(input string) bool {
 	root := strings.ToLower(fields[0])
 	root = strings.TrimSuffix(root, "@")
 	switch root {
-	case "/settings", "/model", "/thinking", "/export", "/import", "/copy", "/session", "/hotkeys", "/new", "/resume", "/vim", "/update", "/clear", "/history", "/search", "/show", "/tokens", "/config", "/help", "/?", "/quit", "/q":
+	case "/settings", "/model", "/thinking", "/export", "/copy", "/session", "/hotkeys", "/new", "/resume", "/vim", "/update", "/clear", "/history", "/search", "/show", "/tokens", "/config", "/help", "/?", "/quit", "/q":
 		return true
 	case "/name":
 		return len(fields) == 1
-	case "/eco":
-		return len(fields) == 1 || len(fields) == 2 && (fields[1] == "on" || fields[1] == "off")
 	case "/style":
 		return len(fields) == 1 || len(fields) == 2 && (fields[1] == "brief" || fields[1] == "normal" || fields[1] == "detailed" || fields[1] == "chat-only")
 	case "/lang":

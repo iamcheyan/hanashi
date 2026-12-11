@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 type backgroundProgress struct {
@@ -125,6 +126,28 @@ func (m *backgroundManager) Status(id string) (backgroundJob, bool) {
 	return *job, true
 }
 
+func (m *backgroundManager) Cancel(id string) {
+	m.mu.Lock()
+	cancel := m.cancels[id]
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (m *backgroundManager) CancelAndWait(id string) {
+	m.mu.Lock()
+	cancel := m.cancels[id]
+	job := m.jobs[id]
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if job != nil {
+		<-job.done
+	}
+}
+
 // Consume drops a queued completion message, so a caller that already reported
 // the outcome itself does not repeat it on the next idle poll.
 func (m *backgroundManager) Consume(id string) bool {
@@ -174,6 +197,30 @@ func (a *app) startBackground(id, label string, run backgroundRun, complete func
 	a.line(a.tr("已在后台开始下载，你可以继续输入或聊天。", "Download started in the background. You can keep typing and chatting.", "バックグラウンドでダウンロードを開始しました。入力や会話を続けられます。"))
 }
 
+func (a *app) waitForBackground(id string) error {
+	line := a.newTransientLine()
+	defer line.Clear()
+	ticker := time.NewTicker(120 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		job, ok := a.downloads.Status(id)
+		if !ok {
+			return fmt.Errorf("download %s was not started", id)
+		}
+		if job.Finished {
+			a.downloads.Consume(id)
+			if job.complete != nil {
+				if message := job.complete(job.Result, job.Err); message != "" {
+					a.line(message)
+				}
+			}
+			return job.Err
+		}
+		line.Set(backgroundJobStatus(job))
+		<-ticker.C
+	}
+}
+
 func (a *app) backgroundStatus(width int) string {
 	if a.downloads == nil {
 		return ""
@@ -183,10 +230,14 @@ func (a *app) backgroundStatus(width int) string {
 		return ""
 	}
 	job := jobs[0]
-	progress := job.Progress
 	if len(jobs) > 1 {
 		job.Label = fmt.Sprintf("%s (+%d)", job.Label, len(jobs)-1)
 	}
+	return backgroundJobStatus(job)
+}
+
+func backgroundJobStatus(job backgroundJob) string {
+	progress := job.Progress
 	status := progress.Label
 	if progress.Total > 0 {
 		percent := min(100, int(progress.Done*100/progress.Total))

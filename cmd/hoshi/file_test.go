@@ -2,14 +2,60 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
+
+func TestAttachedFileContextErrorPreservesDraft(t *testing.T) {
+	var requests int
+	var sentText string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var payload struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		for _, message := range payload.Messages {
+			if message.Role == "user" {
+				sentText = message.Content
+			}
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":{"code":"context_length_exceeded","message":"private server detail"}}`)
+	}))
+	defer server.Close()
+	var out bytes.Buffer
+	history := store.Store{}
+	a := app{cfg: store.Settings{Provider: "openai", Thinking: chat.ThinkingAuto}, history: history,
+		session: history.New("fixture", "test.model"), backend: chat.NewOpenAI(server.URL+"/v1/chat/completions", true), out: &out, lang: "en"}
+	file := &terminal.FilePart{Name: "compare.py", Text: "print('hello')\n"}
+	parts := []terminal.Part{{File: file}, {Text: " explain this file"}}
+	a.dispatch(parts)
+	if requests != 1 || strings.Count(sentText, file.Text) != 1 || !strings.Contains(sentText, file.Name) {
+		t.Fatalf("requests=%d sent=%q", requests, sentText)
+	}
+	if !a.requestFailed || len(a.draft) != 2 || a.draft[0].File != file || a.draft[1].Text != parts[1].Text {
+		t.Fatalf("failed attachment request did not retain draft: %+v", a.draft)
+	}
+	if !strings.Contains(out.String(), "context limit was exceeded") || strings.Contains(out.String(), "private server detail") {
+		t.Fatalf("unhelpful or unsafe error: %q", out.String())
+	}
+}
 
 func TestFileSnapshotAndDispatch(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "code.go")

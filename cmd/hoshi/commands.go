@@ -32,10 +32,6 @@ func (a *app) slashCommands() []slashCommand {
 	if thinkState == "" {
 		thinkState = "auto"
 	}
-	ecoState := a.tr("关闭", "off", "無効")
-	if a.cfg.Eco {
-		ecoState = a.tr("开启", "on", "有効")
-	}
 	styleState := a.styleLabel(a.cfg.Style)
 	indexState := a.tr("关闭", "off", "無効")
 	if a.cfg.Index.Enabled {
@@ -50,7 +46,6 @@ func (a *app) slashCommands() []slashCommand {
 		{"/model", a.tr("选择或下载模型", "Select or download a model", "モデルを選択・ダウンロード"), nil},
 		{"/thinking", a.tr("切换推理模式", "Change thinking mode", "思考モードを変更") + " [" + thinkState + "]", []string{"off", "on", "auto"}},
 		{"/export", a.tr("导出会话", "Export a session", "会話を書き出す"), nil},
-		{"/import", a.tr("导入 Pi JSONL 会话", "Import a Pi JSONL session", "Pi JSONL 会話を読み込む"), nil},
 		{"/copy", a.tr("复制最近一条回答", "Copy the latest assistant reply", "最新の回答をコピー"), nil},
 		{"/name", a.tr("设置当前会话名称", "Set session display name", "現在の会話名を設定"), nil},
 		{"/session", a.tr("显示会话信息与统计", "Show session info and stats", "会話情報と統計を表示"), nil},
@@ -58,7 +53,6 @@ func (a *app) slashCommands() []slashCommand {
 		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
 		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
-		{"/eco", a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード") + " [" + ecoState + "]", []string{"on", "off"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed", store.StyleChatOnly}},
 		{"/xerj", "XERJ · " + a.xerjModeLabel(), nil},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
@@ -232,20 +226,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{modes[idx]}, true
-	case "/eco":
-		modes := []string{"on", "off"}
-		current := "off"
-		if a.cfg.Eco {
-			current = "on"
-		}
-		idx, err := a.editor.Select(a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード")+" · "+current, []string{
-			"on · " + a.tr("开启（默认简洁回答）", "On (concise replies by default)", "有効（既定で簡潔に回答）"),
-			"off · " + a.tr("关闭（按回答风格设置）", "Off (use the selected response style)", "無効（回答スタイルに従う）"),
-		}, slices.Index(modes, current))
-		if err != nil {
-			return nil, false
-		}
-		return []string{modes[idx]}, true
 	case "/style":
 		modes := []string{"brief", "normal", "detailed", store.StyleChatOnly}
 		current := a.cfg.Style
@@ -322,9 +302,6 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			return nil, false
 		}
 		return []string{strconv.Itoa([]int{5, turns}[idx])}, true
-	case "/import":
-		path, ok := a.promptText(a.tr("Pi 会话 JSONL 文件路径", "Pi session JSONL file path", "Pi 会話 JSONL ファイルのパス"))
-		return []string{path}, ok && path != ""
 	case "/clear":
 		return nil, a.confirm(a.tr("清空发送给模型的上下文？", "Clear the context sent to the model?", "モデルに送る文脈を消去しますか？"),
 			a.tr("清空上下文", "Clear context", "文脈を消去"))
@@ -669,7 +646,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/eco", "/style", "/xerj", "/vim", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/style", "/xerj", "/vim", "/lang", "/config"}
 	selected := 0
 	for {
 		labels := make([]string, len(commands))

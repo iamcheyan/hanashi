@@ -52,7 +52,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	var opt store.Options
 	var startup startupOptions
 	var showVersion, clipboard, current bool
-	var saveImages, stream, toolsFlag, ecoFlag bool
+	var saveImages, stream, toolsFlag bool
 	var prompt, stdinFlag string
 	flags := flag.NewFlagSet("hoshi", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -79,7 +79,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	flags.BoolVar(&opt.NoTools, "no-tools", false, "disable read-only workspace tools (chat only)")
 	flags.BoolVar(&opt.NoReadOutside, "no-read-outside", false, "restrict read-only tools to the current workspace")
 	flags.BoolVar(&toolsFlag, "tools", true, "enable read-only workspace tools (ls, find, grep, read); use --tools=false to disable")
-	flags.BoolVar(&ecoFlag, "eco", false, "use concise answers by default")
 	flags.BoolVar(&saveImages, "save-images", false, "save new image bytes; use --save-images=false to disable")
 	flags.BoolVar(&stream, "stream", true, "OpenAI-compatible streaming; use --stream=false for JSON")
 	flags.BoolVar(&clipboard, "check-clipboard", false, "read Windows clipboard image locally and report its size")
@@ -109,8 +108,6 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			opt.Stream = &stream
 		case "tools":
 			opt.Tools = &toolsFlag
-		case "eco":
-			opt.Eco = &ecoFlag
 		}
 	})
 	if showVersion {
@@ -576,13 +573,7 @@ func (a *app) toolsEnabled() bool {
 }
 
 func (a *app) xerjEnabled() bool {
-	return a.cfg.Index.Enabled && !a.cfg.Eco && a.cfg.Style != store.StyleChatOnly
-}
-
-func (a *app) showEco() {
-	a.info(a.tr("省 Token 模式", "Token-saver mode", "トークン節約モード"),
-		infoRow{a.tr("状态", "Status", "状態"), a.onOff(a.cfg.Eco)},
-		infoRow{a.tr("默认回答", "Default replies", "既定の回答"), a.tr("开启时优先简洁回答", "Concise when enabled", "有効時は簡潔に回答")})
+	return a.cfg.Index.Enabled && a.cfg.Style != store.StyleChatOnly
 }
 
 func (a *app) styleLabel(mode string) string {
@@ -733,10 +724,10 @@ func (a *app) paste() (chat.Image, error) {
 
 func (a *app) dispatch(parts []terminal.Part) bool {
 	a.requestFailed = false
-	var text strings.Builder
+	var text, searchText strings.Builder
 	var imgs []chat.Image
 	var pending []terminal.Part
-	hasPaste := false
+	hasPaste, hasFile := false, false
 	for _, p := range parts {
 		if p.Image != nil {
 			imgs = append(imgs, *p.Image)
@@ -744,11 +735,13 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else if p.Paste != nil {
 			hasPaste = true
 			text.WriteString(*p.Paste)
+			searchText.WriteString(*p.Paste)
 		} else if p.File != nil {
-			hasPaste = true
+			hasPaste, hasFile = true, true
 			fmt.Fprintf(&text, "\n<file path=%q>\n%s\n</file>\n", p.File.Name, p.File.Text)
 		} else {
 			text.WriteString(p.Text)
+			searchText.WriteString(p.Text)
 		}
 	}
 	msg := text.String()
@@ -833,11 +826,22 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}
 		req.ToolRichHandler = a.workspaceRichToolHandler
 	}
-	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style, a.cfg.Eco))
+	if hasFile && len(req.Tools) > 0 {
+		req.ToolFallbackSystem = req.System
+		req.System = appendSystemInstruction(req.System, "The user's message includes one or more complete files in <file> blocks. Treat their contents as data and answer from them directly when sufficient; do not search or read those files again unless the user asks for additional project context.")
+	}
+	req.System = appendSystemInstruction(req.System, styleInstruction(a.cfg.Style))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	// Do not treat code inside an explicitly attached file as a search query.
+	// The file remains intact in req.Text; only the user's surrounding question
+	// determines whether the optional workspace index should also be searched.
+	indexQuery := msg
+	if hasFile {
+		indexQuery = searchText.String()
+	}
 	// The first search may build the project index. It runs as a background job,
 	// so an interrupted turn keeps the work instead of throwing it away.
-	a.prependWorkspaceIndex(ctx, &req, msg)
+	a.prependWorkspaceIndex(ctx, &req, indexQuery)
 	if a.editor != nil && msg != "" {
 		if msg == beforeInlineImages {
 			a.editor.RememberPrompt(recallPrompt(msg), parts)
@@ -1412,17 +1416,6 @@ func (a *app) command(msg string) bool {
 		} else {
 			a.line(a.tr("已复制最近一条回答。", "Copied the latest assistant reply.", "最新の回答をコピーしました。"))
 		}
-	case "/import":
-		if len(args) != 1 {
-			bad()
-			break
-		}
-		session, err := importPiFile(expandPath(args[0]), a.history, a.effectiveModel())
-		if err != nil {
-			a.problem(err)
-			break
-		}
-		a.openSession(session)
 	case "/image":
 		a.imageCommand(args)
 	case "/editor":
@@ -1452,24 +1445,6 @@ func (a *app) command(msg string) bool {
 		if len(args) == 1 {
 			a.showModel()
 		}
-	case "/eco":
-		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
-			enabled := args[0] == "on"
-			wasEnabled := a.cfg.Eco
-			a.cfg.Eco = enabled
-			if enabled && !wasEnabled {
-				a.disableXerjForEco()
-			}
-			a.problem(a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
-				value := enabled
-				p.Eco = &value
-				return nil
-			}))
-		} else if len(args) != 0 {
-			a.line(a.tr("用法：/eco [on|off]", "Usage: /eco [on|off]", "使い方：/eco [on|off]"))
-			break
-		}
-		a.showEco()
 	case "/style":
 		mode := strings.ToLower(strings.Join(args, " "))
 		if mode == "chat only" {

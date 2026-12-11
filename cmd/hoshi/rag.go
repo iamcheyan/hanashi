@@ -743,7 +743,7 @@ func abs(n int) int {
 	return n
 }
 
-func (a *app) xerjAvailable() bool { return a.cfg.Index.Enabled && !a.cfg.Eco }
+func (a *app) xerjAvailable() bool { return a.cfg.Index.Enabled }
 
 func (a *app) ragAvailable() bool {
 	return a.xerjEnabled()
@@ -764,9 +764,6 @@ func (a *app) needsWorkspaceIndex() bool {
 }
 
 func (a *app) semanticIndex() (*codeIndex, error) {
-	if a.cfg.Eco {
-		return nil, errors.New("XERJ is unavailable while Eco mode is on; run /eco off to use local project search")
-	}
 	if !a.cfg.Index.Enabled {
 		return nil, errors.New("workspace index is disabled; run /index enable")
 	}
@@ -910,12 +907,8 @@ func (a *app) clearSemanticIndex() error {
 }
 
 func (a *app) setIndexEnabled(enabled bool) {
-	if enabled && (a.cfg.Eco || a.cfg.Style == store.StyleChatOnly) {
-		if a.cfg.Eco {
-			a.problem(errors.New("XERJ cannot be enabled while Eco mode is on; run /eco off first"))
-		} else {
-			a.problem(errors.New("XERJ cannot be enabled in Chat Only style; choose a tool-enabled response style first"))
-		}
+	if enabled && a.cfg.Style == store.StyleChatOnly {
+		a.problem(errors.New("XERJ cannot be enabled in Chat Only style; choose a tool-enabled response style first"))
 		return
 	}
 	if enabled && a.cfg.Index.Endpoint == "" {
@@ -942,10 +935,6 @@ func (a *app) setIndexEnabled(enabled bool) {
 }
 
 func (a *app) showIndex() {
-	if a.cfg.Eco && a.cfg.Index.Enabled {
-		a.line(a.tr("Eco 模式已暂停工作区检索，索引会保留。关闭 Eco 后即可继续使用。", "Workspace search is paused by Eco; the index is kept. Turn Eco off to resume.", "Eco モード中はワークスペース検索を一時停止します。索引は保持され、Eco を無効にすると再開します。"))
-		return
-	}
 	if !a.cfg.Index.Enabled {
 		a.line(a.tr("工作区检索已关闭。运行 /index enable 开启，普通聊天和 @ 附文件可直接使用。", "Workspace search is off. Run /index enable to start. Chat and @ attachments are available now.", "ワークスペース検索は無効です。/index enable で有効化します。チャットと @ 添付はすぐに使えます。"))
 		return

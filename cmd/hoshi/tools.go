@@ -63,16 +63,12 @@ var normalToolLimits = toolLimits{
 	grepLineChars: grepMaxLineChars,
 }
 
-func styleInstruction(style string, eco bool) string {
-	effective := style
-	if (effective == "" || effective == "normal") && eco {
-		effective = "brief"
-	}
-	switch effective {
+func styleInstruction(style string) string {
+	switch style {
 	case store.StyleChatOnly:
 		return "Answer the user's questions directly from the conversation and your knowledge. Do not attempt to call tools or output tool-call syntax. If the conversation lacks necessary information, ask the user for it."
 	case "brief":
-		return "Reply concisely in the user's language. Lead with the direct answer, include only essential details, and stop when the question is answered. No greetings, filler, repetition, or closing remarks."
+		return "Conserve tokens. Reply concisely in the user's language. Lead with the direct answer, include only essential details, and stop when the question is answered. No greetings, filler, repetition, or closing remarks."
 	case "detailed":
 		return "Reply thoroughly in the user's language. Explain the reasoning, key details, edge cases, and concrete examples or exact file and line references when relevant. Use clear structure."
 	default:

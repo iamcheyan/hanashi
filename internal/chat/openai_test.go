@@ -458,6 +458,186 @@ func TestOpenAIToolCallLoopStreamsAndReturnsToolResult(t *testing.T) {
 	}
 }
 
+func TestOpenAIToolLoopSerializesSequentialToolRounds(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []struct {
+				Role       string `json:"role"`
+				ToolCallID string `json:"tool_call_id"`
+				ToolCalls  []struct {
+					ID       string `json:"id"`
+					Function struct {
+						Name string `json:"name"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		round := calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch round {
+		case 1:
+			if len(payload.Messages) != 2 || payload.Messages[0].Role != "system" || payload.Messages[1].Role != "user" {
+				t.Fatalf("initial request messages: %+v", payload.Messages)
+			}
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"find-1\",\"type\":\"function\",\"function\":{\"name\":\"find\",\"arguments\":\"{\\\"pattern\\\":\\\"*.json\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+		case 2:
+			if len(payload.Messages) != 4 || payload.Messages[2].Role != "assistant" || len(payload.Messages[2].ToolCalls) != 1 || payload.Messages[2].ToolCalls[0].ID != "find-1" || payload.Messages[3].Role != "tool" || payload.Messages[3].ToolCallID != "find-1" {
+				t.Fatalf("first tool result was not paired with its call: %+v", payload.Messages)
+			}
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"read-1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"table.json\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+		case 3:
+			wantRoles := []string{"system", "user", "assistant", "tool", "assistant", "tool"}
+			if len(payload.Messages) != len(wantRoles) {
+				t.Fatalf("follow-up message count = %d, messages: %+v", len(payload.Messages), payload.Messages)
+			}
+			for i, role := range wantRoles {
+				if payload.Messages[i].Role != role {
+					t.Fatalf("message %d role = %q, want %q", i, payload.Messages[i].Role, role)
+				}
+			}
+			if payload.Messages[4].ToolCalls[0].ID != "read-1" || payload.Messages[5].ToolCallID != "read-1" {
+				t.Fatalf("second tool result was not paired with its call: %+v", payload.Messages)
+			}
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"The JSON config stores split settings.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			t.Errorf("unexpected request %d", round)
+		}
+	}))
+	defer server.Close()
+	got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), Request{
+		Model: "spark-test", System: "workspace tool instructions", Text: "What is this JSON for?", MaxOutput: 64,
+		Tools: []ToolDefinition{
+			{Name: "find", Parameters: map[string]any{"type": "object"}},
+			{Name: "read", Parameters: map[string]any{"type": "object"}},
+		},
+		ToolChoice: "required",
+		ToolHandler: func(_ context.Context, call ToolCall) (string, error) {
+			switch call.Name {
+			case "find":
+				return "table.json", nil
+			case "read":
+				return "{\"split\":true}", nil
+			default:
+				t.Fatalf("unexpected tool %q", call.Name)
+				return "", nil
+			}
+		},
+	}, nil)
+	if calls.Load() != 3 || got.Err != nil || got.Text != "The JSON config stores split settings." || len(got.ToolTurns) != 2 {
+		t.Fatalf("requests=%d result=%+v", calls.Load(), got)
+	}
+}
+
+func TestOpenAIRejectsToolCallingThenRetriesAttachedFileAsPlainChat(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		switch calls.Add(1) {
+		case 1:
+			if len(payload["tools"].([]any)) == 0 {
+				t.Fatal("test request did not declare tools")
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"code":"unsupported_parameter","param":"tools","message":"private backend detail"}}`)
+		case 2:
+			if _, ok := payload["tools"]; ok {
+				t.Error("fallback request still included tools")
+			}
+			messages := payload["messages"].([]any)
+			if messages[0].(map[string]any)["content"] != "safe fallback system" {
+				t.Errorf("fallback did not restore the system prompt: %#v", messages[0])
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"I read the attached code.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			t.Error("unexpected retry")
+		}
+	}))
+	defer server.Close()
+	var chunks strings.Builder
+	got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), Request{
+		Model: "minicpm5:2b-q4", System: "system with workspace tool rules", ToolFallbackSystem: "safe fallback system",
+		Text: "<file path=\"compare.py\">print(1)</file>", Tools: []ToolDefinition{{Name: "read", Parameters: map[string]any{"type": "object"}}},
+		ToolRichHandler: func(context.Context, ToolCall) (ToolOutput, error) {
+			t.Fatal("unsupported tool request must not execute a tool")
+			return ToolOutput{}, nil
+		},
+	}, func(s string) { chunks.WriteString(s) })
+	if calls.Load() != 2 || got.Err != nil || got.Text != "I read the attached code." || chunks.String() != got.Text {
+		t.Fatalf("calls=%d result=%+v chunks=%q", calls.Load(), got, chunks.String())
+	}
+}
+
+func TestOpenAIRequestRejectionReportsSafeActionableCategory(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, hint string
+		status           int
+	}{
+		{"context code", `{"error":{"code":"context_length_exceeded","message":"SECRET_VALUE"}}`, "context limit was exceeded", 400},
+		{"context message", `{"error":{"message":"Requested input exceeds the maximum context length: SECRET_VALUE"}}`, "context limit was exceeded", 400},
+		{"ollama context numeric body", `{"error":"input length exceeds the context length","model":"minicpm5:2b-q4","context_length":4096}`, "service limit: 4096 tokens", 400},
+		{"request too large", `{"error":"SECRET_VALUE"}`, "request size", 413},
+		{"unsupported tools", `{"error":{"code":"unsupported_parameter","param":"tools","message":"SECRET_VALUE"}}`, "rejected tool calling", 400},
+		{"generic", `{"error":{"message":"SECRET_VALUE"}}`, "context, image and tool support", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), Request{Model: "test", Text: "attached file contents", Thinking: ThinkingAuto}, nil)
+			if got.Err == nil || !strings.Contains(got.Err.Error(), tc.hint) || strings.Contains(got.Err.Error(), "SECRET_VALUE") || calls.Load() != 1 {
+				t.Fatalf("error=%v calls=%d", got.Err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestOpenAICompatibleRejectsBothOptionalParameters(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var wire map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+			t.Error(err)
+		}
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"code":"unsupported_parameter","param":"reasoning_effort"}}`)
+		case 2:
+			if _, ok := wire["reasoning_effort"]; ok {
+				t.Error("reasoning_effort was not removed")
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"code":"unsupported_parameter","param":"stream_options"}}`)
+		case 3:
+			if _, ok := wire["stream_options"]; ok {
+				t.Error("stream_options was not removed")
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			t.Error("too many retries")
+		}
+	}))
+	defer server.Close()
+	req := Request{Model: "example", Text: "attached file contents", Thinking: ThinkingOff}
+	got := NewOpenAI(server.URL+completionPath, true).Send(context.Background(), req, nil)
+	if calls.Load() != 3 || got.Err != nil || got.Text != "OK" {
+		t.Fatalf("calls=%d result=%+v", calls.Load(), got)
+	}
+}
+
 func TestOpenAICompatibleRejectedOptionalParameter(t *testing.T) {
 	for _, tc := range []struct {
 		code, param string

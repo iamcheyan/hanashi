@@ -25,7 +25,6 @@ type Footer struct {
 	Auto                            bool
 	Color                           bool
 	ToolsOff                        bool
-	Eco                             bool
 	Style                           string
 }
 
@@ -80,9 +79,6 @@ func RenderStatusBar(f Footer, width int) string {
 	}
 	if f.ToolsOff {
 		right += " • no-tools"
-	}
-	if f.Eco {
-		right += " • eco"
 	}
 	if f.Style == "brief" || f.Style == "detailed" || f.Style == "chat-only" {
 		right += " • " + f.Style
