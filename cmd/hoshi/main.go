@@ -472,6 +472,10 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 	a.editor.ReadFile = a.readFile
 	a.editor.Suggest = a.commandSuggestions
 	a.editor.OnHotkey = a.handleHotkey
+	a.editor.BusyHotkey = func(k byte) bool {
+		_, handled := a.handleHotkey(k)
+		return handled
+	}
 	a.editor.OnIdle = a.pollBackground
 	a.editor.Color = a.color
 	a.editor.BusyQueue = a.enqueueMessage
@@ -516,6 +520,7 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 		a.chatWindow.StatusText = func(rows int) string {
 			return fmt.Sprintf(a.tr("↑ 浏览历史 · 下方还有 %d 行 · PgDn 回到底部", "↑ Browsing history · %d rows below · PgDn to latest", "↑ 履歴を閲覧中 · 下に %d 行 · PgDn で最新へ"), rows)
 		}
+		a.editor.OnCancelScroll = a.chatWindow.CancelPendingScroll
 		fs.Header = a.headerBar
 		a.out = a.chatWindow
 		a.editor.OnScroll = func(pages int) {
@@ -523,16 +528,19 @@ func run(args []string, in *os.File, out, stderr io.Writer) int {
 			a.editor.PaintBottom()
 		}
 		a.editor.OnScrollLines = func(lines int) {
-			a.chatWindow.ScrollLines(lines)
+			a.chatWindow.QueueScrollLines(lines)
 			a.editor.PaintBottom()
 		}
 		a.editor.OnMouseSelection = a.chatWindow.SelectScreenRange
+		a.editor.MouseRows = a.chatWindow.ScreenRows
 		a.editor.ChatOutput = a.chatWindow
 		a.editor.PaintBody = func() { a.chatWindow.Paint(false) }
 		a.frameOut = bg
 		a.fullScreen = fs
 		a.editor.HeaderRows, a.editor.ComposerRows, a.editor.InAltScreen = 0, 1, true
 		a.editor.RestoreFrame = a.repaintFrame
+		a.editor.RestoreRegion = a.chatWindow.RestoreRegion
+		a.editor.PaintOverlay = a.chatWindow.PaintOverlay
 	}
 	if interactive && a.replySize != nil {
 		base := a.replySize
@@ -876,22 +884,25 @@ func (a *app) runUpdate() {
 }
 
 func (a *app) showWelcome() {
-	// The full-screen interface already shows the title in its top bar.
-	if a.fullScreen != nil && a.fullScreen.Active() {
-		if a.chatWindow != nil {
-			fmt.Fprintln(a.out, a.tr("Hoshi 已就绪 · Ctrl+C 中断 · / 查看命令", "Hoshi ready · Ctrl+C interrupt · / for commands", "Hoshi 準備完了 · Ctrl+C 中断 · / コマンド"))
-		}
-		return
-	}
+	// The startup banner is intentionally minimal; model, provider, theme and
+	// session details remain available through their explicit commands.
 	width := 80
 	if a.replySize != nil {
 		width, _ = a.replySize()
 	}
-	fmt.Fprintln(a.out, a.headerLine(width))
+	fmt.Fprintln(a.out, a.simpleHeaderBar(width, a.headerContent()))
 }
+
+func (a *app) headerContent() string { return "✦ hoshi" }
 
 func (a *app) handleHotkey(k byte) (string, bool) {
 	switch k {
+	case 15: // Ctrl+O toggles Pi-style tool output.
+		if a.chatWindow == nil {
+			return "", false
+		}
+		a.chatWindow.ToggleToolsExpanded()
+		return "", true
 	case 20: // Ctrl+T cycles thinking mode: off -> on -> auto -> off
 		switch a.cfg.Thinking {
 		case chat.ThinkingOff:
@@ -919,9 +930,9 @@ func (a *app) formatReply(s string) string {
 		if a.replySize != nil {
 			width, _ = a.replySize()
 		}
-		return safeMarkdownOutput(a.markdown.render(s, width, a.color))
+		return a.assistantMarker() + safeMarkdownOutput(a.markdown.render(s, width, a.color))
 	}
-	return s + "\n"
+	return a.assistantMarker() + s + "\n"
 }
 
 func (a *app) formatReplyPreview(s string) string {
@@ -931,9 +942,16 @@ func (a *app) formatReplyPreview(s string) string {
 		if a.replySize != nil {
 			width, _ = a.replySize()
 		}
-		return safeMarkdownOutput(a.markdown.renderPreview(s, width, a.color))
+		return a.assistantMarker() + safeMarkdownOutput(a.markdown.renderPreview(s, width, a.color))
 	}
-	return s + "\n"
+	return a.assistantMarker() + s + "\n"
+}
+
+func (a *app) assistantMarker() string {
+	if a.color {
+		return "\x1b[" + theme.Current().Accent + "m✦\x1b[0m "
+	}
+	return "✦ "
 }
 
 func (a *app) renderReply(s string) { fmt.Fprint(a.out, a.formatReply(s)) }
@@ -1094,7 +1112,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 			req.System = workspaceSystemPrompt(req.System, toolNames, rag, web, a.cfg.ReadOutside)
 		}
-		req.ToolRichHandler = a.workspaceRichToolHandler
+		req.ToolRichHandlerWithUpdates = a.workspaceRichToolHandlerWithUpdates
 	}
 	if hasFile && len(req.Tools) > 0 {
 		req.ToolFallbackSystem = req.System
@@ -1145,7 +1163,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		a.line(fmt.Sprintf(a.tr("预计输入 %d Token · Ctrl+C 中断", "Estimated input: %d tokens · Ctrl+C to cancel", "入力推定 %d トークン · Ctrl+C で中断"), chat.EstimateInput(req)))
 	}
 	a.busyGenerating = true
-	var streamed, answerShown bool
+	var streamed, answerShown, assistantMarked bool
 	var answer, earlierAnswer strings.Builder
 	started := time.Now()
 	preview := replyPreview{out: a.out, size: a.replySize, render: a.formatReplyPreview, color: a.color, immediate: a.replySize != nil}
@@ -1201,6 +1219,24 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		}()
 	}
 	turnToolCalls := 0
+	var toolRefreshStop chan struct{}
+	var toolRefreshDone chan struct{}
+	if a.chatWindow != nil {
+		toolRefreshStop, toolRefreshDone = make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(toolRefreshDone)
+			ticker := time.NewTicker(200 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-toolRefreshStop:
+					return
+				case <-ticker.C:
+					a.chatWindow.RefreshToolCards()
+				}
+			}
+		}()
+	}
 	if len(req.Tools) > 0 {
 		req.OnToolCall = func(call chat.ToolCall) {
 			uiMu.Lock()
@@ -1218,8 +1254,15 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			if !busyBrowsing {
 				preview.reset()
 			}
-			streamed = false
-			if a.markdown != nil && !busyBrowsing {
+			if a.chatWindow != nil {
+				previewLines, tail := 10, false
+				if call.Name == "shell" || call.Name == "bash" {
+					previewLines, tail = 20, true
+				}
+				a.chatWindow.StartToolCard(call.ID, formatToolCallSummary(call), formatToolCardArguments(call), previewLines, tail)
+			}
+			streamed, assistantMarked = false, false
+			if a.markdown != nil && !busyBrowsing && a.chatWindow == nil {
 				label := formatToolCallSummary(call) + "…"
 				xerj := false
 				switch call.Name {
@@ -1247,15 +1290,39 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			}
 			stopCurrentSpinner()
 			preview.reset()
-			if a.printErrors == nil {
+			if a.chatWindow != nil {
+				text := out.Text
+				if out.Preview != "" {
+					text = out.Preview
+				}
+				if err != nil {
+					if text != "" {
+						text = err.Error() + "\n" + text
+					} else {
+						text = err.Error()
+					}
+				}
+				a.chatWindow.UpdateToolCard(call.ID, text, elapsed, err != nil, true)
+			} else if a.printErrors == nil {
 				fmt.Fprintln(a.out, formatToolResultStyled(call, elapsed, out, err, a.color))
 				if err == nil && out.Preview != "" {
 					fmt.Fprintln(a.out, styleFileDiff(out.Preview, a.color))
 				}
 			}
-			if a.markdown != nil {
+			if a.markdown != nil && a.chatWindow == nil {
 				setSpinner(preview.showSpinner(a.tr("继续分析中…", "Continuing…", "分析を続けています…")))
 			}
+		}
+		req.OnToolUpdate = func(call chat.ToolCall, out chat.ToolOutput) {
+			if a.chatWindow == nil {
+				return
+			}
+			uiMu.Lock()
+			defer uiMu.Unlock()
+			if busyBrowsing {
+				return
+			}
+			a.chatWindow.UpdateToolCard(call.ID, out.Text, 0, false, false)
 		}
 	}
 	if a.interactive {
@@ -1275,7 +1342,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 				}
 			}
 			answer.Reset()
-			streamed = false
+			streamed, assistantMarked = false, false
 		}
 	}
 	if a.interactive {
@@ -1289,7 +1356,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			uiMu.Lock()
 			defer uiMu.Unlock()
 			answer.Reset()
-			streamed, answerShown = false, false
+			streamed, answerShown, assistantMarked = false, false, false
 			if !busyBrowsing {
 				stopCurrentSpinner()
 				preview.reset()
@@ -1304,7 +1371,7 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			uiMu.Lock()
 			defer uiMu.Unlock()
 			answer.Reset()
-			streamed, answerShown = false, false
+			streamed, answerShown, assistantMarked = false, false, false
 			if !busyBrowsing {
 				stopCurrentSpinner()
 				preview.reset()
@@ -1339,6 +1406,10 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 		} else {
 			streamed = true
 			visible := clean(s)
+			if !assistantMarked && strings.TrimSpace(visible) != "" {
+				fmt.Fprint(a.out, a.assistantMarker())
+				assistantMarked = true
+			}
 			answerShown = answerShown || strings.TrimSpace(visible) != ""
 			fmt.Fprint(a.out, visible)
 		}
@@ -1350,12 +1421,17 @@ func (a *app) dispatch(parts []terminal.Part) bool {
 			a.problem(err)
 		}
 	}
+	if toolRefreshStop != nil {
+		close(toolRefreshStop)
+		<-toolRefreshDone
+	}
 	a.busyGenerating = false
 	stopCurrentSpinner()
 	canceled := ctx.Err() != nil
 	cancel()
 	streamViewport := -1
 	if a.chatWindow != nil {
+		a.chatWindow.FlushPendingScroll()
 		streamViewport = a.chatWindow.ScrolledTop()
 	}
 	uiMu.Lock()

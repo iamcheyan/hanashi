@@ -196,8 +196,6 @@ func (a *app) openSession(s store.Session) {
 }
 
 func (a *app) showRestoredSession() {
-	a.line(a.session.ID + " · " + a.session.Name)
-	a.showModel()
 	a.showTurns(0)
 }
 
@@ -659,9 +657,9 @@ func (a *app) browseTranscript(width int) string {
 		fmt.Fprintln(&transcript, a.statusText(status))
 	}, func(reply string) string {
 		if a.markdown == nil {
-			return clean(reply) + "\n"
+			return a.assistantMarker() + clean(reply) + "\n"
 		}
-		return safeMarkdownOutput(a.markdown.render(clean(reply), width, a.color))
+		return a.assistantMarker() + safeMarkdownOutput(a.markdown.render(clean(reply), width, a.color))
 	})
 	return transcript.String()
 }

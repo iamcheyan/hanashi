@@ -54,7 +54,7 @@ func piMessageTokens(message pimsg.Message) int {
 }
 
 // piProjectedTokens uses real usage only when it describes the current projection.
-func piProjectedTokens(projected pisession.Projection, branch []pisession.Entry) int {
+func PiProjectedTokens(projected pisession.Projection, branch []pisession.Entry) int {
 	invalidated := map[string]bool{}
 	for _, entry := range branch {
 		if entry.Type == pisession.TypeCompaction || entry.Type == pisession.TypeContextEdit {
@@ -238,7 +238,7 @@ func (p PiConversation) CompactIfNeeded(ctx context.Context, req chat.Request) (
 	}
 	branch := p.Session.ActiveBranch()
 	reserve, _ := p.Settings.compactionTokens(req.Provider, req.Model)
-	if piProjectedTokens(p.Session.Project(), branch) <= max(0, p.Window-reserve) {
+	if PiProjectedTokens(p.Session.Project(), branch) <= max(0, p.Window-reserve) {
 		return false, nil
 	}
 	return p.Compact(ctx, req)
@@ -334,7 +334,7 @@ func (p PiConversation) Compact(ctx context.Context, source chat.Request) (bool,
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	_, err := manager.AppendCompaction(summary, projected.Entries[cut].Entry.ID, piProjectedTokens(projected, branch), nil, usage, false)
+	_, err := manager.AppendCompaction(summary, projected.Entries[cut].Entry.ID, PiProjectedTokens(projected, branch), nil, usage, false)
 	return err == nil, err
 }
 
