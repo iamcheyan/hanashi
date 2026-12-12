@@ -182,7 +182,7 @@ func TestStandaloneTranscriptBrowserUsesRawNavigationAndRestoresMode(t *testing.
 		time.Sleep(5 * time.Millisecond)
 	}
 	output := outputBuilder.String()
-	if !strings.Contains(output, "\x1b[2;1H") || !strings.Contains(output, "\x1b[?1049h") || strings.Contains(output, PromptPrefix) || !strings.HasSuffix(output, "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h") {
+	if !strings.Contains(output, "\x1b[2;1H") || !strings.Contains(output, "\x1b[?1049h") || strings.Contains(output, PromptPrefix) || !strings.HasSuffix(output, "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[5 q\x1b[?25h") {
 		t.Fatalf("browser did not render/restore full screen: %q", output)
 	}
 }

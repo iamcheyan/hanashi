@@ -361,6 +361,14 @@ class Regression:
                    self.wait(lambda s: "‹ Reading session" in s
                              and self.tmux("display-message", "-p", "-t", "chat:0.0",
                                            "#{cursor_flag}").strip() == "1"))
+        self.keys("V", "j")
+        self.check("V selects whole lines with block cursor", lambda:
+                   self.wait(lambda s: self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_flag}").strip() == "1"
+                             and "48;" in self.tmux("capture-pane", "-p", "-e", "-t", "chat:0.0")))
+        self.keys("y")
+        self.check("V y exits linewise visual mode", lambda:
+                   self.wait(lambda s: "‹ Reading session" in s and
+                             self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_flag}").strip() == "1"))
         self.keys("j")
         time.sleep(0.15)
         moved_reader = self.tmux("display-message", "-p", "-t", "chat:0.0", "#{cursor_x} #{cursor_y}")

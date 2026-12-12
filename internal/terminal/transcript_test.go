@@ -213,7 +213,7 @@ func TestTranscriptExportUsesPolicy(t *testing.T) {
 		if !fail && !strings.Contains(out.String(), "Exported session to session.md") {
 			t.Fatalf("missing export confirmation: %q", out.String())
 		}
-		if !strings.HasSuffix(out.String(), "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h") {
+		if !strings.HasSuffix(out.String(), "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[5 q\x1b[?25h") {
 			t.Fatal("export did not restore terminal screen and cursor")
 		}
 	}
@@ -387,7 +387,7 @@ func TestTranscriptPreservesStylesAndFooter(t *testing.T) {
 		strings.Contains(frame, "\x1b[2J") ||
 		strings.Count(frame, "Model and usage") != 1 ||
 		strings.Count(frame, "\x1b[?25h") < 2 ||
-		!strings.HasSuffix(frame, "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h") {
+		!strings.HasSuffix(frame, "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[5 q\x1b[?25h") {
 		t.Fatalf("unexpected browser frames: %q", frame)
 	}
 }
