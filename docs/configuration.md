@@ -11,7 +11,7 @@ Copy [settings.example.json](../settings.example.json) to either Pi settings loc
 | `defaultProvider`, `defaultModel` | Select a supported provider and model. Hoshi uses its OpenAI-compatible transport for providers it can resolve. Credentials remain in environment variables. |
 | `defaultThinkingLevel`, `modelThinkingLevels` | Map Pi thinking levels to Hoshi's supported on/off/auto modes. Provider-specific thinking controls can differ. |
 | `steeringMode`, `followUpMode`, legacy `queueMode` | Set busy-time message queue behavior. |
-| `defaultTools` | When explicitly set, selects Pi-named tools. `bash` maps to Hoshi's shell implementation. `+name` and `-name` entries merge with the inherited selection. With no explicit field, Hoshi keeps its own default read-only tools. A Pi tool list never changes Hoshi's harness mode. Writes and shell are available only when the user separately selects Hoshi's `full` harness, and Hoshi's path restrictions and approval rules still apply. |
+| `defaultTools` | When explicitly set, selects Pi-named tools. `bash` maps to Hoshi's shell implementation. `+name` and `-name` entries merge with the inherited selection. With no explicit field, Hoshi keeps its own default read-only tools. A Pi tool list never changes Hoshi's harness mode. Writes and shell are available only when the user separately selects Hoshi's `full` harness. Shell commands then run like Pi's built-in bash tool; writes outside the workspace still require Hoshi's approval. |
 | `sessionDir` | Select the Pi-compatible session directory. |
 | `compaction`, `retry` | Configure compaction thresholds and provider retry behavior. |
 | `theme`, `tuiMode` | Map supported theme and fullscreen choices. |

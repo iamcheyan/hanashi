@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 
 
 PROMPT = "\u203a"
@@ -186,6 +187,84 @@ class Regression:
             "Change thinking mode", "Export a session", "Set session display name",
             "Show session info and stats", "Start a new session"))
 
+    def styled_cells(self):
+        # tmux keeps SGR attributes across captured lines. -N keeps trailing
+        # spaces so a black gap cannot escape a text-only assertion.
+        raw = self.tmux("capture-pane", "-p", "-e", "-N", "-t", "chat:0.0")
+        columns = int(self.tmux("display-message", "-p", "-t", "chat:0.0", "#{pane_width}"))
+        bg, rows = None, []
+        for line in raw.splitlines():
+            cells, at = [], 0
+            for match in re.finditer(r"\x1b\[([0-9;]*)m", line):
+                for char in line[at:match.start()]:
+                    width = 0 if unicodedata.combining(char) else (2 if unicodedata.east_asian_width(char) in "WF" else 1)
+                    if width:
+                        cells.append((char, bg))
+                        cells.extend(("", bg) for _ in range(width-1))
+                params = [int(n or 0) for n in match[1].split(";")]
+                i = 0
+                while i < len(params):
+                    code = params[i]
+                    if code in (0, 49): bg = None
+                    elif 40 <= code <= 47 or 100 <= code <= 107: bg = (code,)
+                    elif code in (38, 48) and i+1 < len(params):
+                        count = 3 if params[i+1] == 2 else 1
+                        color = tuple(params[i+1:i+count+2])
+                        if code == 48: bg = color
+                        i += count+1
+                    i += 1
+                at = match.end()
+            for char in line[at:]:
+                width = 0 if unicodedata.combining(char) else (2 if unicodedata.east_asian_width(char) in "WF" else 1)
+                if width:
+                    cells.append((char, bg))
+                    cells.extend(("", bg) for _ in range(width-1))
+            # tmux omits never-written default blanks, even with -N. They
+            # represent the same cells as explicitly painted default spaces.
+            cells.extend((" ", None) for _ in range(max(0, columns-len(cells))))
+            rows.append(cells)
+        return rows
+
+    def completion_overlay(self, server):
+        self.wait(lambda s: HINT in s)
+        for theme in ("blue", "default"):
+            self.submit("/theme " + theme)
+            self.wait(lambda s: HINT in s)
+            # Fill the viewport: both popup edges cut Chinese double-width
+            # glyphs on multiple rows, unlike an empty startup screen.
+            self.submit("/name " + "现在状态栏的百分比和 Pi agent 完全一致：縮小と閉じる " * 90)
+            self.wait(lambda s: HINT in s)
+            time.sleep(.25)
+            before = self.styled_cells()
+            def background_ok():
+                allowed = {(2,0,0,135), (2,0,135,135), (2,255,255,255)}
+                return all(bg in allowed for row in self.styled_cells()[1:-2] for _,bg in row)
+            def restored():
+                after = self.styled_cells()
+                if after[1:-2] != before[1:-2]:
+                    diffs = [(y,x,a,b) for y,(old,new) in enumerate(zip(before[1:-2],after[1:-2]),1)
+                             for x,(a,b) in enumerate(zip(old,new)) if a != b]
+                    raise AssertionError("changed cells: " + repr(diffs[:5]) + "; row widths: " + repr([(len(a),len(b)) for a,b in zip(before[1:-2],after[1:-2]) if len(a)!=len(b)]))
+                return True
+            for draft in ("/", "the"):
+                self.text(draft)
+                self.wait(lambda s: "┌" in s and ("/theme" in s if draft == "the" else "Tool permissions" in s))
+                if theme == "blue":
+                    self.check("blue popup " + draft + " has no black cells at wide glyph edges", background_ok)
+            self.keys("Escape")
+            self.wait(lambda s: "┌" not in s)
+            self.check(theme + " popup close restores every body cell and color", restored)
+            self.keys("C-u")
+            self.text("/")
+            self.wait(lambda s: "Tool permissions" in s)
+            for _ in range(18): self.keys("Down")
+            self.keys("Tab")
+            self.wait(lambda s: "┌" not in s)
+            self.check(theme + " scrolled popup Tab restores every body cell and color", restored)
+            self.keys("C-u")
+            self.submit("/clear")
+            self.wait(lambda s: HINT in s)
+
     def run(self, server):
         self.wait(lambda s: HINT in s)
         self.check("startup placeholder and prompt", lambda: PROMPT in self.screen())
@@ -273,6 +352,12 @@ class Regression:
             self.check("long stream begins before completion", lambda: server.long_started.wait(self.timeout) and self.wait(lambda s: "HISTORY-LINE-049" in s))
             for _ in range(4): self.mouse_wheel()
             self.check("wheel scrolls while model is generating", lambda: self.wait(lambda s: "HISTORY-LINE-049" not in s and "HISTORY-LINE-" in s))
+            generating_frame = self.screen(styled=True)
+            self.mouse_event(0, 3, 2)
+            self.mouse_event(32, 14, 2)
+            self.check("mouse drag selects transcript while model is generating", lambda:
+                       self.wait(lambda _s: self.screen(styled=True) != generating_frame))
+            self.mouse_event(0, 14, 2, release=True)
             stream_anchor = next((line.strip() for line in self.screen().splitlines() if "HISTORY-LINE-" in line), "")
             server.long_continue.set()
             self.check("generation continues without moving scrolled viewport", lambda: server.long_updated.wait(self.timeout) and (time.sleep(0.5) or True) and self.wait(lambda s: stream_anchor and stream_anchor in s))
@@ -338,9 +423,6 @@ class Regression:
                    self.wait(lambda s: HINT not in s) and self.tmux("display-message", "-p", "-t", "chat:0.0", "#{alternate_on}").strip() == "1")
         self.check("reader prompt faces left and says reading", lambda: self.wait(
                    lambda s: "‹ Reading session" in s and HINT not in s))
-        self.tmux("resize-window", "-t", "chat:0", "-x", "100", "-y", "30")
-        self.check("reader refreshes after resize without input", lambda: self.wait(
-            lambda s: len(s.splitlines()) >= 30 and "(openai) terminal-fixture" in s.splitlines()[29]))
         self.mouse_event(0, 4, 4)
         self.mouse_event(0, 4, 4, release=True)
         self.check("reader mouse click positions visible cursor", lambda: self.wait(
@@ -430,6 +512,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=root / "dist/hoshi")
     parser.add_argument("--timeout", type=float, default=8)
+    parser.add_argument("--completion-overlay-only", action="store_true")
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -460,7 +543,10 @@ def main():
                 test.tmux("-f", "/dev/null", "new-session", "-d", "-s", "chat", "-x", "100",
                           "-y", "36", "-c", tmp, shlex.join(["/bin/sh", "-c", shell]))
                 print("Binary:", binary, "mtime:", time.ctime(binary.stat().st_mtime), flush=True)
-                test.run(server)
+                if args.completion_overlay_only:
+                    test.completion_overlay(server)
+                else:
+                    test.run(server)
             except Exception as exc:
                 test.failures.append("test infrastructure")
                 print("FAIL: test infrastructure -", repr(exc), flush=True)

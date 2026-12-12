@@ -211,7 +211,7 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
-只在发送时才请求模型。关闭工具时不发送工作区工具提示词。支持图片的后端会接收活动上下文中的历史图片。已知模型窗口的使用量达到阈值时，Hoshi 可自动压缩会话上下文。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`）。`/harness chat` 或 `--no-tools` 切换为纯聊天；`/harness full` 显式启用写入、编辑和 shell，直接以当前用户权限执行，并非沙箱。工作区内写入免确认，工作区外写入需逐次确认；只读 shell 命令直接执行，删除、修改、联网及未知命令逐次确认。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
+只在发送时才请求模型。关闭工具时不发送工作区工具提示词。支持图片的后端会接收活动上下文中的历史图片。已知模型窗口的使用量达到阈值时，Hoshi 可自动压缩会话上下文。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`）。`/harness chat` 或 `--no-tools` 切换为纯聊天；`/harness full` 显式启用写入、编辑和 shell，按 Pi 的内置工具方式直接以当前用户权限执行，并非沙箱。工作区内写入直接执行，工作区外写入需逐次确认。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
 
 ### Intel NPU
 
