@@ -43,6 +43,8 @@ type screen struct {
 	frameInvalidation                            uint64
 	lastWidth, lastHeight                        int
 	restore                                      func()
+	restoreRegion                                func(top, left, width, height int)
+	paintOverlay                                 func(top, left int, rows []string)
 	paintBody                                    func()
 	// header and composer reserve rows outside the scrolling body: the header
 	// sits on top and the composer above the footer. Zero keeps inline mode.
@@ -267,19 +269,21 @@ func (s *screen) clearPopup() error {
 	if s.popupHeight == 0 {
 		return nil
 	}
-	var b strings.Builder
-	b.WriteString("\x1b7")
-	for row := s.popupTop; row < s.popupTop+s.popupHeight; row++ {
-		fmt.Fprintf(&b, "\x1b[%d;%dH%s", row, s.popupLeft, strings.Repeat(" ", s.popupWidth))
+	var err error
+	if s.restoreRegion != nil {
+		s.restoreRegion(s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight)
+	} else {
+		var b strings.Builder
+		b.WriteString("\x1b7")
+		for row := s.popupTop; row < s.popupTop+s.popupHeight; row++ {
+			fmt.Fprintf(&b, "\x1b[%d;%dH%s%s\x1b[0m", row, s.popupLeft, themeBackgroundSeq(), strings.Repeat(" ", s.popupWidth))
+		}
+		b.WriteString("\x1b8")
+		_, err = io.WriteString(s.out, b.String())
 	}
-	if b.Len() == 0 {
-		return nil
-	}
-	b.WriteString("\x1b8")
-	_, err := io.WriteString(s.out, b.String())
 	s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight, s.popupScroll = 0, 0, 0, 0, 0
 	s.popupRows = nil
-	if s.restore != nil {
+	if s.restoreRegion == nil && s.restore != nil {
 		s.restore()
 	}
 	return err
@@ -331,7 +335,10 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 	pal := theme.Current()
 	geometryChanged := s.popupHeight > 0 && (s.popupTop != top || s.popupLeft != left || s.popupWidth != popupWidth || s.popupHeight != popupHeight)
 	frameRestored := false
-	if geometryChanged && s.restore != nil {
+	if geometryChanged && s.restoreRegion != nil {
+		s.restoreRegion(s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight)
+		frameRestored = true
+	} else if geometryChanged && s.restore != nil {
 		// A resized popup used to blank its old full terminal rows. Repaint the
 		// owning frame, then put the current draft back before drawing the card.
 		composerRows := slices.Clone(s.composerRows)
@@ -357,7 +364,7 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 		fg = "37"
 	}
 	border := "\x1b[" + fg + ";" + bg + "m"
-	newRows[0] = border + "┌" + strings.Repeat("─", popupWidth-2) + "┐\x1b[0m"
+	newRows[0] = border + "╭" + strings.Repeat("─", popupWidth-2) + "╮\x1b[0m"
 	for i := 0; i < contentHeight; i++ {
 		idx := s.popupScroll + i
 		text := ""
@@ -386,16 +393,28 @@ func (s *screen) drawPopup(_ []string, width, height int) error {
 		thumb := max(1, contentHeight*contentHeight/len(s.suggestions))
 		track := contentHeight - thumb
 		pos := 0
-		if maxScroll > 0 {
-			pos = track * s.popupScroll / maxScroll
+		if track > 0 && len(s.suggestions) > 1 {
+			// Anchor the thumb to the selected item, with exact endpoints: the
+			// first completion is at the top and the last is at the bottom.
+			pos = (track*s.selected + (len(s.suggestions)-1)/2) / (len(s.suggestions) - 1)
 		}
-		line := []rune(newRows[1+pos])
-		if len(line) > 1 {
-			line[len(line)-2] = '▐'
-			newRows[1+pos] = string(line)
+		// Draw a full-cell thumb centered on the thin right border.
+		thumbStyle := "\x1b[1;" + fg + ";" + bg + "m"
+		for row := pos; row < pos+thumb; row++ {
+			index := 1 + row
+			newRows[index] = strings.TrimSuffix(newRows[index], "│\x1b[0m") + thumbStyle + "█\x1b[0m"
 		}
 	}
-	newRows[popupHeight-1] = border + "└" + strings.Repeat("─", popupWidth-2) + "┘\x1b[0m"
+	newRows[popupHeight-1] = border + "╰" + strings.Repeat("─", popupWidth-2) + "╯\x1b[0m"
+	if s.paintOverlay != nil {
+		// Compose with the underlying rows before writing. Directly placing a
+		// card over half of a wide glyph lets terminals erase the other half
+		// using their default background, leaving black cells outside the card.
+		s.paintOverlay(top, left, newRows)
+		s.popupRows = newRows
+		s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight = top, left, popupWidth, popupHeight
+		return nil
+	}
 	for i, row := range newRows {
 		if geometryChanged || i >= len(s.popupRows) || s.popupRows[i] != row || s.popupTop != top || s.popupLeft != left || s.popupWidth != popupWidth {
 			fmt.Fprintf(&b, "\x1b[%d;%dH%s", top+i, left, row)

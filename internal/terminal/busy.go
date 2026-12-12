@@ -28,6 +28,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		return nil
 	}
 	fd := int(e.in.Fd())
+	e.input.fd = fd
 	state, err := term.MakeRaw(fd)
 	if err != nil {
 		return err
@@ -35,7 +36,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 	defer term.Restore(fd, state)
 	_, _ = io.WriteString(e.out, "\x1b[?2004h")
 	defer io.WriteString(e.out, "\x1b[?2004l")
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, paintBody: e.PaintBody}
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody}
 	e.activeScreen = &s
 	defer func() { e.activeScreen = nil }()
 	paused := false
@@ -93,6 +94,21 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		k, text, readErr := e.input.nextRaw()
 		if readErr != nil {
 			return readErr
+		}
+		if k == 0x1b && e.wheelScrollInterrupted(k) {
+			continue
+		}
+		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
+			e.wheelSuppressedUntil = time.Time{}
+		}
+		if k == 15 && e.BusyHotkey != nil && e.BusyHotkey(byte(k)) {
+			continue
+		}
+		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
+			unlock := uiLock()
+			e.handleTranscriptMouse(k, text)
+			unlock()
+			continue
 		}
 		if e.scrollChat(k) {
 			continue

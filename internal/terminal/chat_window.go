@@ -5,8 +5,10 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 // ChatWindow owns the document, live reply and viewport independently of the
@@ -17,7 +19,12 @@ type ChatWindow struct {
 	mu                                                         sync.Mutex
 	out                                                        io.Writer
 	region                                                     func() (int, int, int)
-	lines                                                      []string
+	entries                                                    []chatEntry
+	toolCards                                                  map[string]*ToolCard
+	toolsExpanded                                              bool
+	pendingScrollLines                                         int
+	pendingScrollTimer                                         *time.Timer
+	pendingScrollEpoch                                         uint64
 	partial                                                    string
 	pending                                                    string
 	live                                                       []string
@@ -26,7 +33,24 @@ type ChatWindow struct {
 	previous                                                   []string
 	lastTop, lastWidth                                         int
 	selecting                                                  bool
+	selectionViewport                                          []string
 	selectionRow1, selectionCol1, selectionRow2, selectionCol2 int
+}
+
+type chatEntry struct {
+	text string
+	tool *ToolCard
+}
+
+// ToolCard is a live tool execution shown in the transcript. Full output stays
+// available to the conversation; Expanded only controls its terminal preview.
+type ToolCard struct {
+	ID, Title, Arguments, Output string
+	PreviewLines                 int
+	PreviewTail                  bool
+	StartedAt                    time.Time
+	Duration                     time.Duration
+	Done, Failed                 bool
 }
 
 func (v *ChatWindow) SelectScreenRange(active bool, row1, col1, row2, col2 int) {
@@ -36,16 +60,24 @@ func (v *ChatWindow) SelectScreenRange(active bool, row1, col1, row2, col2 int) 
 	if width < 2 || bottom < top {
 		return
 	}
-	doc := append(v.documentRowsLocked(width), v.live...)
-	first := max(0, len(doc)-(bottom-top+1)-v.offset)
+	if active && !v.selecting {
+		v.selectionViewport = append([]string(nil), v.previous...)
+	}
 	v.selecting = active
-	v.selectionRow1, v.selectionCol1 = first+row1-(top-1), col1
-	v.selectionRow2, v.selectionCol2 = first+row2-(top-1), col2
+	v.selectionRow1, v.selectionCol1 = row1-(top-1), col1
+	v.selectionRow2, v.selectionCol2 = row2-(top-1), col2
 	_ = v.paintLocked()
 }
 
 func NewChatWindow(out io.Writer, region func() (int, int, int)) *ChatWindow {
 	return &ChatWindow{out: out, region: region}
+}
+
+// ScreenRows returns exactly the visible text, including the live response.
+func (v *ChatWindow) ScreenRows() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]string(nil), v.previous...)
 }
 
 func (v *ChatWindow) Write(p []byte) (int, error) {
@@ -97,12 +129,13 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 			v.partial = ""
 			s = s[1:]
 		case '\n':
-			v.lines = append(v.lines, v.partial)
+			line := v.partial
+			v.entries = append(v.entries, chatEntry{text: line})
 			v.partial = ""
 			s = s[1:]
 			if v.offset > 0 {
 				width, _, _ := v.region()
-				v.offset += len(strings.Split(ansi.Hardwrap(v.lines[len(v.lines)-1], max(1, width-1), true), "\n"))
+				v.offset += len(strings.Split(ansi.Hardwrap(line, max(1, width-1), true), "\n"))
 			}
 		case '\a', '\b':
 			s = s[1:]
@@ -116,6 +149,70 @@ func (v *ChatWindow) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), v.paintLocked()
+}
+
+// StartToolCard appends one live execution card in call order.
+func (v *ChatWindow) StartToolCard(id, title, args string, previewLines int, previewTail bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.toolCards == nil {
+		v.toolCards = make(map[string]*ToolCard)
+	}
+	if v.partial != "" {
+		v.entries = append(v.entries, chatEntry{text: v.partial})
+		v.partial = ""
+	}
+	if previewLines < 1 {
+		previewLines = 10
+	}
+	card := &ToolCard{ID: id, Title: title, Arguments: args, PreviewLines: previewLines, PreviewTail: previewTail, StartedAt: time.Now()}
+	v.entries = append(v.entries, chatEntry{tool: card})
+	v.toolCards[id] = card
+	_ = v.paintLocked()
+}
+
+// UpdateToolCard replaces a card's live preview or final result by call ID.
+func (v *ChatWindow) UpdateToolCard(id, output string, duration time.Duration, failed, done bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	card := v.toolCards[id]
+	if card == nil {
+		return
+	}
+	card.Output = ansi.Strip(output)
+	card.Duration, card.Failed, card.Done = duration, failed, done
+	_ = v.paintLocked()
+}
+
+// SetToolsExpanded matches Pi's global app.tools.expand toggle.
+func (v *ChatWindow) SetToolsExpanded(expanded bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.toolsExpanded == expanded {
+		return
+	}
+	v.toolsExpanded = expanded
+	_ = v.paintLocked()
+}
+
+func (v *ChatWindow) ToggleToolsExpanded() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.toolsExpanded = !v.toolsExpanded
+	_ = v.paintLocked()
+	return v.toolsExpanded
+}
+
+// RefreshToolCards repaints elapsed times while a tool is still running.
+func (v *ChatWindow) RefreshToolCards() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, card := range v.toolCards {
+		if !card.Done {
+			_ = v.paintLocked()
+			return
+		}
+	}
 }
 
 func (v *ChatWindow) SetLive(rows []string) {
@@ -161,6 +258,7 @@ func (v *ChatWindow) BrowseStatus() string {
 func (v *ChatWindow) Scroll(pages int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.flushQueuedScrollLocked()
 	_, top, bottom := v.region()
 	if pages == 0 {
 		v.offset = 0
@@ -193,6 +291,7 @@ func (v *ChatWindow) Transcript(width int) string {
 func (v *ChatWindow) SetTranscriptTop(row, width int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.flushQueuedScrollLocked()
 	_, top, bottom := v.region()
 	height := max(1, bottom-top+1)
 	total := len(v.documentRowsLocked(width))
@@ -209,6 +308,7 @@ func (v *ChatWindow) SetReading(reading bool) {
 	if v.reading == reading {
 		return
 	}
+	v.flushQueuedScrollLocked()
 	v.reading = reading
 	if !reading {
 		v.previous = nil
@@ -234,8 +334,12 @@ func (v *ChatWindow) documentRowsLocked(width int) []string {
 	if v.Title != nil {
 		rows = append(rows, v.Title(width), "")
 	}
-	for _, line := range v.lines {
-		rows = append(rows, strings.Split(ansi.Hardwrap(line, width-1, true), "\n")...)
+	for _, entry := range v.entries {
+		if entry.tool != nil {
+			rows = append(rows, renderToolCard(entry.tool, v.toolsExpanded, width)...)
+			continue
+		}
+		rows = append(rows, strings.Split(ansi.Hardwrap(entry.text, width-1, true), "\n")...)
 	}
 	if v.partial != "" {
 		rows = append(rows, strings.Split(ansi.Hardwrap(v.partial, width-1, true), "\n")...)
@@ -243,10 +347,149 @@ func (v *ChatWindow) documentRowsLocked(width int) []string {
 	return rows
 }
 
+func renderToolCard(card *ToolCard, expanded bool, width int) []string {
+	if width < 8 {
+		width = 8
+	}
+	pal := theme.Current()
+	style := func(code, text string) string {
+		if code == "" {
+			return text
+		}
+		return "\x1b[" + code + "m" + text + "\x1b[0m"
+	}
+	border := style(pal.Tool, "│")
+	wrap := func(prefix string, prefixWidth int, text string) []string {
+		if text == "" {
+			return nil
+		}
+		wrapped := strings.Split(ansi.Hardwrap(text, max(1, width-prefixWidth-1), true), "\n")
+		for i := range wrapped {
+			wrapped[i] = prefix + wrapped[i]
+		}
+		return wrapped
+	}
+	rows := wrap(style(pal.Tool, "┌─ "), 3, style(pal.Tool, card.Title))
+	if expanded && card.Arguments != "" {
+		rows = append(rows, wrap(border+" ", 2, "Arguments:")...)
+		for _, line := range strings.Split(strings.TrimSuffix(card.Arguments, "\n"), "\n") {
+			rows = append(rows, wrap(border+"   ", 4, line)...)
+		}
+	}
+	outputLines := strings.Split(strings.TrimSuffix(card.Output, "\n"), "\n")
+	if card.Output == "" {
+		outputLines = nil
+	}
+	shown := outputLines
+	limit := card.PreviewLines
+	if !expanded && len(shown) > limit {
+		if card.PreviewTail {
+			shown = shown[len(shown)-limit:]
+		} else {
+			shown = shown[:limit]
+		}
+	}
+	for _, line := range shown {
+		rows = append(rows, wrap(border+" ", 2, style(pal.Muted, line))...)
+	}
+	hidden := len(outputLines) - len(shown)
+	if hidden > 0 || expanded && (len(outputLines) > limit || card.Arguments != "") {
+		hint := fmt.Sprintf("... (%d more lines, Ctrl+O to expand)", hidden)
+		if expanded {
+			hint = "Ctrl+O to collapse"
+		}
+		rows = append(rows, wrap(border+" ", 2, style(pal.Muted, hint))...)
+	}
+	status := "Running"
+	if card.Done {
+		status = "Took " + formatCardDuration(card.Duration)
+		if card.Failed {
+			status = style(pal.Error, "Failed · ") + style(pal.Muted, formatCardDuration(card.Duration))
+		} else {
+			status = style(pal.Muted, status)
+		}
+	} else {
+		status = style(pal.Muted, fmt.Sprintf("Running · %.1fs", time.Since(card.StartedAt).Seconds()))
+	}
+	rows = append(rows, style(pal.Tool, "└─ ")+status)
+	return rows
+}
+
+func formatCardDuration(duration time.Duration) string {
+	if duration < time.Minute {
+		return fmt.Sprintf("%.1fs", duration.Seconds())
+	}
+	return fmt.Sprintf("%dm %02ds", int(duration/time.Minute), int(duration/time.Second)%60)
+}
+
 func (v *ChatWindow) ScrollLines(lines int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.flushQueuedScrollLocked()
 	v.offset = max(0, v.offset+lines)
+	_ = v.paintLocked()
+}
+
+// QueueScrollLines coalesces rapid mouse-wheel packets into short paint bursts,
+// leaving the input loop responsive to Esc while the user scrolls quickly.
+func (v *ChatWindow) QueueScrollLines(lines int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pendingScrollLines += lines
+	if v.pendingScrollTimer != nil {
+		return
+	}
+	epoch := v.pendingScrollEpoch
+	v.pendingScrollTimer = time.AfterFunc(35*time.Millisecond, func() {
+		v.flushQueuedScroll(epoch)
+	})
+}
+
+func (v *ChatWindow) flushQueuedScroll(epoch uint64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if epoch != v.pendingScrollEpoch {
+		return
+	}
+	v.pendingScrollTimer = nil
+	v.applyQueuedScrollLocked()
+	_ = v.paintLocked()
+}
+
+func (v *ChatWindow) applyQueuedScrollLocked() {
+	v.offset = max(0, v.offset+v.pendingScrollLines)
+	v.pendingScrollLines = 0
+}
+
+func (v *ChatWindow) flushQueuedScrollLocked() {
+	v.pendingScrollEpoch++
+	if v.pendingScrollTimer != nil {
+		v.pendingScrollTimer.Stop()
+		v.pendingScrollTimer = nil
+	}
+	v.applyQueuedScrollLocked()
+}
+
+// FlushPendingScroll applies buffered wheel movement before a mode transition
+// or another scroll command so an old timer cannot overwrite the new position.
+func (v *ChatWindow) FlushPendingScroll() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.flushQueuedScrollLocked()
+	_ = v.paintLocked()
+}
+
+// CancelPendingScroll drops buffered wheel movement after Esc interrupts a
+// rapid scroll burst.
+func (v *ChatWindow) CancelPendingScroll() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pendingScrollEpoch++
+	if v.pendingScrollTimer != nil {
+		v.pendingScrollTimer.Stop()
+		v.pendingScrollTimer = nil
+	}
+	v.pendingScrollLines = 0
 	_ = v.paintLocked()
 }
 
@@ -259,10 +502,99 @@ func (v *ChatWindow) Paint(invalidate bool) {
 	_ = v.paintLocked()
 }
 
+// RestoreRegion restores affected rows from the last painted viewport. A whole
+// row must be restored because either card edge may have covered half a glyph.
+// This does not clear the frame, change its layout or move the viewport.
+func (v *ChatWindow) RestoreRegion(top, left, width, height int) {
+	if width < 1 || height < 1 || left < 1 {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.paintOverlayLocked(top, 1, make([]string, height))
+}
+
+// PaintOverlay composes the card and the original row in cell coordinates before
+// sending it to the terminal. Clipped wide glyphs become theme-colored spaces;
+// neither the card nor its removal can leave a half glyph outside its bounds.
+func (v *ChatWindow) PaintOverlay(top, left int, rows []string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.paintOverlayLocked(top, left, rows)
+}
+
+func (v *ChatWindow) paintOverlayLocked(top, left int, rows []string) {
+	width, _, _ := v.region()
+	if left < 1 || width < 2 {
+		return
+	}
+	var frame strings.Builder
+	frame.WriteString("7")
+	for n, overlay := range rows {
+		y := top + n
+		i := y - v.lastTop
+		if i < 0 || i >= len(v.previous) {
+			continue
+		}
+		original := v.previous[i]
+		line := screenCellSlice(original, 0, width-1)
+		if overlay != "" {
+			end := left - 1 + ansi.StringWidth(overlay)
+			line = screenCellSlice(original, 0, left-1) + "[0m" + themeBackgroundSeq() + overlay + "[0m" + themeBackgroundSeq() + screenCellSlice(original, end, width-1)
+		}
+		fmt.Fprintf(&frame, "[%d;1H[0m%s%s", y, themeBackgroundSeq(), line)
+	}
+	frame.WriteString("[0m8")
+	_, _ = io.WriteString(v.out, frame.String())
+}
+
+// screenCellSlice preserves cell positions, styles and grapheme boundaries.
+// ansi.Cut can include the whole double-width glyph when start points at its
+// second cell, making the returned slice one column too wide.
+func screenCellSlice(row string, start, end int) string {
+	if end <= start {
+		return ""
+	}
+	var out strings.Builder
+	column, filled := 0, 0
+	for len(row) > 0 {
+		seq, width, n, _ := ansi.DecodeSequence(row, 0, nil)
+		if n == 0 {
+			break
+		}
+		row = row[n:]
+		if width == 0 {
+			out.WriteString(seq)
+			continue
+		}
+		lo, hi := max(start, column), min(end, column+width)
+		if hi > lo {
+			if lo == column && hi == column+width {
+				out.WriteString(seq)
+			} else {
+				out.WriteString(strings.Repeat(" ", hi-lo))
+			}
+			filled += hi - lo
+		}
+		column += width
+	}
+	out.WriteString("[0m" + themeBackgroundSeq())
+	out.WriteString(strings.Repeat(" ", end-start-filled))
+	return out.String()
+}
+
 func (v *ChatWindow) Reset() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.lines = nil
+	v.pendingScrollEpoch++
+	if v.pendingScrollTimer != nil {
+		v.pendingScrollTimer.Stop()
+		v.pendingScrollTimer = nil
+	}
+	v.pendingScrollLines = 0
+	v.entries = nil
+	v.toolCards = nil
+	v.toolsExpanded = false
 	v.partial = ""
 	v.pending = ""
 	v.live = nil
@@ -288,8 +620,9 @@ func (v *ChatWindow) paintLocked() error {
 	rows := make([]string, height)
 	copy(rows, document[start:end])
 	if v.selecting {
+		copy(rows, v.selectionViewport)
 		for i := range rows {
-			rows[i] = highlightSelection(rows[i], start+i, v.selectionRow1, v.selectionCol1, v.selectionRow2, v.selectionCol2)
+			rows[i] = highlightSelection(rows[i], i, v.selectionRow1, v.selectionCol1, v.selectionRow2, v.selectionCol2)
 		}
 	}
 	var frame strings.Builder

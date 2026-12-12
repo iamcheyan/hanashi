@@ -240,6 +240,7 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 	viewState = &v
 	var width int
 	var previous []string
+	var deferred *inputEvent
 redraw:
 	for {
 		w, height := terminalSize(fd)
@@ -319,7 +320,7 @@ redraw:
 		// Refresh a resized viewport before interpreting mouse coordinates.
 		// Waiting directly for a key can otherwise leave the old-sized frame
 		// on screen until the first click, making that click target stale rows.
-		if fd >= 0 {
+		if fd >= 0 && deferred == nil {
 			for e.input.r.Buffered() == 0 {
 				select {
 				case paused := <-pause:
@@ -341,9 +342,31 @@ redraw:
 				}
 			}
 		}
-		k, text, readErr := e.input.nextRaw()
-		if readErr != nil {
-			return readErr
+		var k key
+		var text string
+		if deferred != nil {
+			k, text = deferred.key, deferred.text
+			deferred = nil
+		} else {
+			var readErr error
+			k, text, readErr = e.input.nextRaw()
+			if readErr != nil {
+				return readErr
+			}
+		}
+		if k == 0x1b && e.wheelScrollInterrupted(k) {
+			continue
+		}
+		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
+			e.wheelSuppressedUntil = time.Time{}
+		}
+		if pause != nil && k == 0x1b {
+			// While generation is active, Esc from the reader returns to the
+			// live view instead of preserving the historical scroll position.
+			v.row = max(0, len(v.rows)-1)
+			v.top = max(0, len(v.rows)-visible)
+			v.viewportDetached = false
+			return nil
 		}
 		page := max(1, visible-1)
 		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
@@ -374,11 +397,40 @@ redraw:
 			continue
 		}
 		if k == keyWheelUp || k == keyWheelDown {
-			lines := -3
-			if k == keyWheelDown {
-				lines = 3
+			if e.wheelScrollInterrupted(k) {
+				continue
 			}
-			v.scrollViewport(lines, visible)
+			applyWheel := func(wheel key) {
+				lines := -3
+				if wheel == keyWheelDown {
+					lines = 3
+				}
+				v.scrollViewport(lines, visible)
+			}
+			applyWheel(k)
+			// Coalesce buffered wheel packets and look for Esc before repainting.
+			// This keeps a large mouse-event backlog from making the reader feel
+			// stuck and lets Esc stop the remainder of that burst immediately.
+			for e.input.r.Buffered() > 0 {
+				next, nextText, nextErr := e.input.nextRaw()
+				if nextErr != nil {
+					return nextErr
+				}
+				if next == 0x1b && e.wheelScrollInterrupted(next) {
+					continue
+				}
+				if next == keyWheelUp || next == keyWheelDown {
+					if !e.wheelScrollInterrupted(next) {
+						applyWheel(next)
+					}
+					continue
+				}
+				if next != 0x1b {
+					e.wheelSuppressedUntil = time.Time{}
+				}
+				deferred = &inputEvent{key: next, text: nextText}
+				break
+			}
 			continue
 		}
 		if k == keyText && v.policy.Bindings[text] == "export" && e.TranscriptExport != nil {

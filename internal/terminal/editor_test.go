@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/theme"
@@ -27,6 +28,22 @@ func withKeys(t *testing.T, keys string) (*Editor, *bytes.Buffer) {
 	w.Close()
 	var out bytes.Buffer
 	return New(r, &out), &out
+}
+
+func TestEscapeCancelsRecentWheelBurstAndSuppressesBufferedWheels(t *testing.T) {
+	cancelled := 0
+	ed := &Editor{lastWheelEvent: time.Now(), OnCancelScroll: func() { cancelled++ }}
+	if !ed.wheelScrollInterrupted(0x1b) || cancelled != 1 {
+		t.Fatalf("Esc should cancel a recent wheel burst: cancelled=%d", cancelled)
+	}
+	if !ed.wheelScrollInterrupted(keyWheelUp) || !ed.lastWheelEvent.IsZero() {
+		t.Fatal("queued wheel packets should be ignored after Esc")
+	}
+	ed.wheelSuppressedUntil = time.Time{}
+	ed.lastWheelEvent = time.Now().Add(-time.Second)
+	if ed.wheelScrollInterrupted(0x1b) || cancelled != 1 {
+		t.Fatal("Esc after the wheel burst should keep its normal action")
+	}
 }
 
 func requireParts(t *testing.T, got []Part, err error, want ...Part) {
@@ -276,7 +293,7 @@ func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
 		t.Fatalf("filterOptionIndices = %v, want [0]", got)
 	}
 
-	// Ctrl+T fires without discarding the typed draft.
+	// Ctrl+O and Ctrl+T fire without discarding the typed draft.
 	ed3, _ := withKeys(t, "hel\x0f\x14lo\r")
 	var hotkeys []byte
 	ed3.OnHotkey = func(k byte) (string, bool) {
@@ -285,8 +302,8 @@ func TestTabCompletionAndEmptyCtrlCAndFilterOptions(t *testing.T) {
 	}
 	parts, err = ed3.Read(nil, nil, nil)
 	requireParts(t, parts, err, Part{Text: "hello"})
-	if !reflect.DeepEqual(hotkeys, []byte{20}) {
-		t.Fatalf("hotkeys = %v, want [20]", hotkeys)
+	if !reflect.DeepEqual(hotkeys, []byte{15, 20}) {
+		t.Fatalf("hotkeys = %v, want [15 20]", hotkeys)
 	}
 }
 

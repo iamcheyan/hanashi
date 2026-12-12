@@ -112,7 +112,7 @@ func TestFullscreenCompletionAboveCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	if !strings.Contains(got, "\x1b[26;2H") || !strings.Contains(got, "/theme") || !strings.Contains(got, "┌") || a.composer != 1 {
+	if !strings.Contains(got, "\x1b[26;2H") || !strings.Contains(got, "/theme") || !strings.Contains(got, "╭") || a.composer != 1 {
 		t.Fatalf("completion should float above the unchanged composer: %q anchor=%+v", got, a)
 	}
 	if strings.Contains(got, "\x1b[26;2H\x1b[2K") {
@@ -194,7 +194,7 @@ func TestFloatingSuggestionPopupSizesToContentAndCapsWidth(t *testing.T) {
 	if s.popupWidth < 40 || s.popupWidth > 72 || s.popupHeight != 4 {
 		t.Fatalf("popup geometry %dx%d", s.popupWidth, s.popupHeight)
 	}
-	if !strings.Contains(out.String(), "┌") || !strings.Contains(out.String(), "/short") {
+	if !strings.Contains(out.String(), "╭") || !strings.Contains(out.String(), "/short") {
 		t.Fatalf("floating popup missing: %q", out.String())
 	}
 }
@@ -234,4 +234,90 @@ func TestFloatingSuggestionPopupScrollsAndClears(t *testing.T) {
 func themeBlueBackground() string {
 	theme.SetTheme(theme.Blue())
 	return themeBackgroundSeq()
+}
+
+func TestCompletionRestoresOnlyFootprintOnResizeAndClose(t *testing.T) {
+	var out bytes.Buffer
+	a := bottomAnchor{height: 30, lines: 1, active: true}
+	type rect struct{ top, left, width, height int }
+	var restored []rect
+	s := screen{out: &out, fd: -1, anchor: &a, composer: 1,
+		bottom:        func(int) []string { return []string{"status"} },
+		restore:       func() { t.Fatal("completion must not clear the whole frame") },
+		restoreRegion: func(top, left, width, height int) { restored = append(restored, rect{top, left, width, height}) },
+		suggestions:   []Completion{{Label: "/one"}}}
+	if err := s.redraw(prompt, cellsFor("draft"), 5, nil); err != nil {
+		t.Fatal(err)
+	}
+	first := rect{s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight}
+	s.suggestions = append(s.suggestions, Completion{Label: "/two"})
+	if err := s.redraw(prompt, cellsFor("draft"), 5, nil); err != nil {
+		t.Fatal(err)
+	}
+	second := rect{s.popupTop, s.popupLeft, s.popupWidth, s.popupHeight}
+	s.suggestions = nil
+	if err := s.redraw(prompt, cellsFor("draft"), 5, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(restored) != 2 || restored[0] != first || restored[1] != second {
+		t.Fatalf("restored rectangles = %v; want %v, %v", restored, first, second)
+	}
+}
+
+func TestCompletionScrollbarTracksSelectionAndPreservesSGRReset(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, composer: 1}
+	for i := 0; i < 30; i++ {
+		s.suggestions = append(s.suggestions, Completion{Label: fmt.Sprintf("/cmd-%d", i)})
+	}
+	if err := s.drawPopup(nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	first := scrollbarRows(s.popupRows)
+	if len(first) == 0 || first[0] != 1 {
+		t.Fatalf("first selection thumb should start at top border row: %v", first)
+	}
+	for _, row := range first {
+		if !strings.HasSuffix(s.popupRows[row], "\x1b[0m") || !strings.Contains(s.popupRows[row], "\x1b[1;") {
+			t.Fatalf("corrupt scrollbar reset or misaligned thumb: %q", s.popupRows[row])
+		}
+	}
+	s.selected = len(s.suggestions) - 1
+	if err := s.drawPopup(nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	last := scrollbarRows(s.popupRows)
+	if len(last) == 0 || last[len(last)-1] != len(s.popupRows)-2 {
+		t.Fatalf("last selection thumb should end at bottom border row: rows=%v popup=%d", last, len(s.popupRows))
+	}
+	for _, row := range last {
+		if !strings.HasSuffix(s.popupRows[row], "\x1b[0m") || !strings.Contains(s.popupRows[row], "\x1b[1;") {
+			t.Fatalf("corrupt scrollbar reset or misaligned thumb: %q", s.popupRows[row])
+		}
+	}
+}
+
+func TestCompletionPopupUsesRoundedWhiteBorder(t *testing.T) {
+	var out bytes.Buffer
+	s := screen{out: &out, composer: 1}
+	s.suggestions = []Completion{{Label: "/one"}, {Label: "/two"}}
+	if err := s.drawPopup(nil, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.popupRows[0], "╭") || !strings.Contains(s.popupRows[len(s.popupRows)-1], "╰") {
+		t.Fatalf("popup corners are not rounded: %#v", s.popupRows)
+	}
+	if !strings.Contains(s.popupRows[0], "\x1b[37;") {
+		t.Fatalf("popup border should use white foreground: %q", s.popupRows[0])
+	}
+}
+
+func scrollbarRows(rows []string) []int {
+	var result []int
+	for i, row := range rows {
+		if strings.Contains(row, "█") {
+			result = append(result, i)
+		}
+	}
+	return result
 }

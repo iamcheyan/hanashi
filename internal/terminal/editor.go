@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -74,9 +75,11 @@ type Editor struct {
 	Complete func(current string) (replacement string, candidates []string)
 	// Suggest supplies live slash-command suggestions below the input.
 	Suggest func(current string) []Completion
-	// OnHotkey optionally handles Ctrl+T (20) live mode cycling
+	// OnHotkey optionally handles Ctrl+O (15) tool output and Ctrl+T (20) live mode cycling
 	// without clearing the current draft.
 	OnHotkey func(key byte) (status string, handled bool)
+	// BusyHotkey handles display-only shortcuts while the model is running.
+	BusyHotkey func(byte) bool
 	// OnIdle polls background work while the user is editing.
 	OnIdle func() string
 	// BusyQueue receives a submitted line while a model request is running.
@@ -108,10 +111,15 @@ type Editor struct {
 	// screen, so the reader must not switch buffers again.
 	InAltScreen bool
 	// RestoreFrame restores the chat surface after a full-screen overlay closes.
-	RestoreFrame                 func()
+	RestoreFrame func()
+	// RestoreRegion repaints rows covered by a completion overlay.
+	RestoreRegion                func(top, left, width, height int)
+	PaintOverlay                 func(top, left int, rows []string)
 	OnScroll                     func(int)
 	OnScrollLines                func(int)
+	OnCancelScroll               func()
 	OnMouseSelection             func(bool, int, int, int, int)
+	MouseRows                    func() []string
 	ChatOutput                   io.Writer
 	PaintBody                    func()
 	FrameInvalidation            uint64
@@ -120,6 +128,9 @@ type Editor struct {
 	anchor                       bottomAnchor
 	mouseStartRow, mouseStartCol int
 	mouseSelecting               bool
+	mouseRows                    []string
+	lastWheelEvent               time.Time
+	wheelSuppressedUntil         time.Time
 }
 
 func mousePosition(text string) (int, int, bool) {
@@ -186,6 +197,60 @@ func (e *Editor) copySelection(text string) {
 	_, _ = fmt.Fprintf(e.out, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(text)))
 }
 
+// handleTranscriptMouse owns drag selection in every editor state, including
+// the raw-input watcher used while the model is streaming.
+func (e *Editor) handleTranscriptMouse(k key, text string) bool {
+	if k != keyMousePress && k != keyMouseDrag && k != keyMouseRelease {
+		return false
+	}
+	col, row, ok := mousePosition(text)
+	top, bottom := e.BodyRegion()
+	if !ok || e.Transcript == nil || !e.InAltScreen {
+		return true
+	}
+	if k == keyMousePress {
+		if s := e.activeScreen; s != nil && s.popupHeight > 0 && row+1 >= s.popupTop && row+1 < s.popupTop+s.popupHeight && col+1 >= s.popupLeft && col+1 < s.popupLeft+s.popupWidth {
+			return true
+		}
+		e.mouseSelecting = row+1 >= top && row+1 <= bottom
+		if e.mouseSelecting {
+			if e.MouseRows != nil {
+				e.mouseRows = e.MouseRows()
+			}
+			e.mouseStartRow, e.mouseStartCol = row, col
+			if e.OnMouseSelection != nil {
+				e.OnMouseSelection(true, row, col, row, col)
+			}
+		}
+	} else if k == keyMouseDrag && e.mouseSelecting {
+		row = max(top-1, min(row, bottom-1))
+		if e.OnMouseSelection != nil {
+			e.OnMouseSelection(true, e.mouseStartRow, e.mouseStartCol, row, col)
+		}
+	} else if k == keyMouseRelease && e.mouseSelecting {
+		e.mouseSelecting = false
+		if e.OnMouseSelection != nil {
+			e.OnMouseSelection(false, 0, 0, 0, 0)
+		}
+		row = max(top-1, min(row, bottom-1))
+		if row != e.mouseStartRow || col != e.mouseStartCol {
+			if e.mouseRows != nil {
+				e.copySelection(selectedText(e.mouseRows, e.mouseStartRow-(top-1), e.mouseStartCol, row-(top-1), col))
+				e.mouseRows = nil
+				return true
+			}
+			width, _ := terminalSize(int(e.in.Fd()))
+			rows := transcriptRows(e.Transcript(width), width)
+			first := 0
+			if e.TranscriptEntryRow != nil {
+				first = max(0, e.TranscriptEntryRow(width, bottom-top+1)-(bottom-top))
+			}
+			e.copySelection(selectedText(rows, first+e.mouseStartRow-(top-1), e.mouseStartCol, first+row-(top-1), col))
+		}
+	}
+	return true
+}
+
 func (e *Editor) scrollChat(k key) bool {
 	switch k {
 	case keyPageUp, keyPageDown:
@@ -199,6 +264,9 @@ func (e *Editor) scrollChat(k key) bool {
 		e.OnScroll(direction)
 		return true
 	case keyWheelUp, keyWheelDown:
+		if e.wheelScrollInterrupted(k) {
+			return true
+		}
 		if e.OnScrollLines == nil {
 			return false
 		}
@@ -208,6 +276,36 @@ func (e *Editor) scrollChat(k key) bool {
 		}
 		e.OnScrollLines(direction)
 		return true
+	}
+	return false
+}
+
+// wheelScrollInterrupted makes Esc cancel a recent burst of mouse-wheel input
+// and ignores already-buffered wheel packets for a short settling window.
+func (e *Editor) wheelScrollInterrupted(k key) bool {
+	now := time.Now()
+	switch k {
+	case keyWheelUp, keyWheelDown:
+		if !e.wheelSuppressedUntil.IsZero() {
+			if now.Before(e.wheelSuppressedUntil) {
+				return true
+			}
+			e.wheelSuppressedUntil = time.Time{}
+		}
+		e.lastWheelEvent = now
+		return false
+	case 0x1b:
+		if !e.lastWheelEvent.IsZero() && now.Sub(e.lastWheelEvent) < 500*time.Millisecond {
+			e.lastWheelEvent = time.Time{}
+			e.wheelSuppressedUntil = now.Add(300 * time.Millisecond)
+			if e.OnCancelScroll != nil {
+				e.OnCancelScroll()
+			}
+			return true
+		}
+		e.wheelSuppressedUntil = time.Time{}
+	default:
+		e.wheelSuppressedUntil = time.Time{}
 	}
 	return false
 }
@@ -444,7 +542,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 	e.input.fd = fd
 	e.input.alt = false
 	interactive := term.IsTerminal(fd)
-	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation, readingPlaceholder: e.ReadingPlaceholder}
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, restoreRegion: e.RestoreRegion, paintOverlay: e.PaintOverlay, paintBody: e.PaintBody, frameInvalidation: e.FrameInvalidation, readingPlaceholder: e.ReadingPlaceholder}
 	e.activeScreen = &s
 	defer func() { e.activeScreen = nil }()
 	if interactive {
@@ -564,41 +662,13 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 			}
 			return nil, err
 		}
-		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
-			col, row, ok := mousePosition(text)
-			top, bottom := e.BodyRegion()
-			if !ok || e.Transcript == nil || !e.InAltScreen {
-				continue
-			}
-			if k == keyMousePress {
-				e.mouseSelecting = row+1 >= top && row+1 <= bottom
-				if e.mouseSelecting {
-					e.mouseStartRow, e.mouseStartCol = row, col
-					if e.OnMouseSelection != nil {
-						e.OnMouseSelection(true, row, col, row, col)
-					}
-				}
-			} else if k == keyMouseDrag && e.mouseSelecting {
-				row = max(top-1, min(row, bottom-1))
-				if e.OnMouseSelection != nil {
-					e.OnMouseSelection(true, e.mouseStartRow, e.mouseStartCol, row, col)
-				}
-			} else if k == keyMouseRelease && e.mouseSelecting {
-				e.mouseSelecting = false
-				if e.OnMouseSelection != nil {
-					e.OnMouseSelection(false, 0, 0, 0, 0)
-				}
-				row = max(top-1, min(row, bottom-1))
-				if row != e.mouseStartRow || col != e.mouseStartCol {
-					width, _ := terminalSize(int(e.in.Fd()))
-					rows := transcriptRows(e.Transcript(width), width)
-					first := 0
-					if e.TranscriptEntryRow != nil {
-						first = max(0, e.TranscriptEntryRow(width, bottom-top+1)-(bottom-top))
-					}
-					e.copySelection(selectedText(rows, first+e.mouseStartRow-(top-1), e.mouseStartCol, first+row-(top-1), col))
-				}
-			}
+		if k == 0x1b && e.wheelScrollInterrupted(k) {
+			continue
+		}
+		if k != keyWheelUp && k != keyWheelDown && k != 0x1b {
+			e.wheelSuppressedUntil = time.Time{}
+		}
+		if e.handleTranscriptMouse(k, text) {
 			continue
 		}
 		// The mouse wheel always belongs to transcript scrolling, even while a
@@ -864,7 +934,7 @@ func (e *Editor) Read(initial []Part, paste func() (chat.Image, error), onError 
 					d.recallDraft(e.history[h].draft())
 				}
 			}
-		case 20: // Ctrl+T cycles reasoning mode
+		case 15, 20: // Ctrl+O toggles tool output; Ctrl+T cycles reasoning mode.
 			if e.OnHotkey != nil {
 				if status, handled := e.OnHotkey(byte(k)); handled {
 					if interactive {
