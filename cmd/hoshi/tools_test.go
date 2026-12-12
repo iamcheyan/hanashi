@@ -547,8 +547,14 @@ func TestPiDefaultToolsDoNotUpgradeReadOnlyHarness(t *testing.T) {
 	if len(backend.requests) != 1 || len(backend.requests[0].Tools) != 1 || backend.requests[0].Tools[0].Name != "read" {
 		t.Fatalf("Pi defaultTools bypassed readonly tool selection: %+v", backend.requests)
 	}
-	if strings.Contains(backend.requests[0].System, "ls or find") || strings.Contains(backend.requests[0].System, "grep") {
-		t.Fatalf("system prompt advertised disabled tools: %q", backend.requests[0].System)
+	// Only check the tool description section, not the project context
+	// (AGENTS.md) which may naturally mention tool names.
+	sysPrompt := backend.requests[0].System
+	if idx := strings.Index(sysPrompt, "<project_context"); idx >= 0 {
+		sysPrompt = sysPrompt[:idx]
+	}
+	if strings.Contains(sysPrompt, "ls or find") || strings.Contains(sysPrompt, "grep") {
+		t.Fatalf("system prompt advertised disabled tools: %q", sysPrompt)
 	}
 }
 
