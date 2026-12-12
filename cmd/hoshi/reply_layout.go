@@ -47,17 +47,26 @@ func mdCode() string    { return theme.Current().MarkdownCode }
 func mdString() string  { return theme.Current().MarkdownString }
 
 func (r *replyMarkdown) render(source string, width int, color bool) string {
-	return r.renderWithOptions(source, width, color, true)
+	return r.renderWithOptions(source, width, color, true, terminal.ChatIndent)
 }
 
 func (r *replyMarkdown) renderPreview(source string, width int, color bool) string {
-	return r.renderWithOptions(source, width, color, false)
+	return r.renderWithOptions(source, width, color, false, terminal.ChatIndent)
 }
 
-func (r *replyMarkdown) renderWithOptions(source string, width int, color, highlight bool) string {
+// RenderNoIndent renders without the default ChatIndent prefix. Callers that
+// supply their own prefix (e.g. assistantMarker) use this to avoid double-indent.
+func (r *replyMarkdown) RenderNoIndent(source string, width int, color bool) string {
+	return r.renderWithOptions(source, width, color, true, "")
+}
+
+func (r *replyMarkdown) RenderPreviewNoIndent(source string, width int, color bool) string {
+	return r.renderWithOptions(source, width, color, false, "")
+}
+
+func (r *replyMarkdown) renderWithOptions(source string, width int, color, highlight bool, indent string) string {
 	layout := markdownLayout{source: []byte(strings.ReplaceAll(source, "\t", "   ")), color: color, highlight: highlight}
 	doc := r.parser.Parser().Parse(text.NewReader(layout.source))
-	indent := terminal.ChatIndent
 	if width < len(indent)+2 {
 		indent = ""
 	}

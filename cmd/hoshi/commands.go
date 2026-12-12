@@ -659,7 +659,7 @@ func (a *app) browseTranscript(width int) string {
 		if a.markdown == nil {
 			return a.assistantMarker() + clean(reply) + "\n"
 		}
-		return a.assistantMarker() + safeMarkdownOutput(a.markdown.render(clean(reply), width, a.color))
+		return a.assistantMarker() + safeMarkdownOutput(a.markdown.RenderNoIndent(clean(reply), width, a.color))
 	})
 	return transcript.String()
 }
