@@ -930,7 +930,7 @@ func (a *app) formatReply(s string) string {
 		if a.replySize != nil {
 			width, _ = a.replySize()
 		}
-		return a.assistantMarker() + safeMarkdownOutput(a.markdown.RenderNoIndent(s, width, a.color))
+		return a.assistantMarker() + safeMarkdownOutput(a.markdown.render(s, width, a.color))
 	}
 	return a.assistantMarker() + s + "\n"
 }
@@ -942,7 +942,7 @@ func (a *app) formatReplyPreview(s string) string {
 		if a.replySize != nil {
 			width, _ = a.replySize()
 		}
-		return a.assistantMarker() + safeMarkdownOutput(a.markdown.RenderPreviewNoIndent(s, width, a.color))
+		return a.assistantMarker() + safeMarkdownOutput(a.markdown.renderPreview(s, width, a.color))
 	}
 	return a.assistantMarker() + s + "\n"
 }
