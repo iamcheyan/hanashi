@@ -21,6 +21,20 @@ func (b replyBackend) Send(ctx context.Context, req chat.Request, emit func(stri
 	return b(ctx, req, emit)
 }
 
+func TestAssistantReplyFormattingAddsDisplayMarkerOnly(t *testing.T) {
+	a := app{lang: "en"}
+	const answer = "# Answer"
+	if got := a.formatReply(answer); got != "✦ # Answer\n" {
+		t.Fatalf("formatted answer = %q", got)
+	}
+	if got := a.formatReplyPreview(answer); got != "✦ # Answer\n" {
+		t.Fatalf("formatted preview = %q", got)
+	}
+	if answer != "# Answer" {
+		t.Fatal("display marker modified model text")
+	}
+}
+
 func TestFullscreenPreviewKeepsMultipleRowsBeforeCompletion(t *testing.T) {
 	var frames [][]string
 	p := replyPreview{immediate: true, render: func(s string) string { return s },
@@ -203,7 +217,7 @@ func TestInterruptDraftDependsOnVisibleAnswer(t *testing.T) {
 			if (len(a.draft) == 0) != shown || a.session.Turns[0].Status != "interrupted" {
 				t.Fatalf("markdown=%t chunk=%q draft=%+v turns=%+v", markdown, chunk, a.draft, a.session.Turns)
 			}
-			if shown && (a.session.Turns[0].Assistant != chunk || !strings.Contains(out.String(), chunk)) {
+			if shown && (a.session.Turns[0].Assistant != chunk || !strings.Contains(ansi.Strip(out.String()), "✦") || !strings.Contains(out.String(), chunk)) {
 				t.Fatalf("markdown=%t did not retain partial reply: %q", markdown, out.String())
 			}
 		}

@@ -18,14 +18,15 @@ import (
 
 type testBackend struct{ requests []chat.Request }
 
-func TestFullscreenHeaderIncludesVersionAndCompactHelp(t *testing.T) {
+func TestFullscreenHeaderIsMinimalAndAligned(t *testing.T) {
 	a := &app{session: store.Session{Name: "Session title"}}
 	line := a.headerBar(96)
-	if !strings.Contains(line, "hoshi "+version) || !strings.Contains(line, "Ctrl+C") || !strings.Contains(line, "/") {
-		t.Fatalf("header missing version or key hints: %q", line)
+	plain := strings.TrimRight(line, " ")
+	if !strings.HasPrefix(plain, "✦ hoshi") || plain != "✦ hoshi" {
+		t.Fatalf("header should contain only the aligned hoshi mark: %q", line)
 	}
-	if strings.Contains(line, "recently updated") || strings.Contains(line, "最近更新") {
-		t.Fatalf("header must not invent release notes: %q", line)
+	if strings.Contains(line, "Session title") || strings.Contains(line, "Ctrl+C") || strings.Contains(line, "/") {
+		t.Fatalf("header should not repeat startup details: %q", line)
 	}
 }
 
@@ -64,12 +65,11 @@ func TestResponseSeparatesMutedStatusFromBody(t *testing.T) {
 				t.Errorf("color=%t: missing status %q in %q", color, status, str)
 			}
 		}
-		body := "\noffline reply\n"
-		if strings.Count(str, body) != 2 || !strings.Contains(str, "\nhello\n") {
+		if strings.Count(str, "offline reply\n") != 2 || !strings.Contains(str, "\nhello\n") || strings.Count(str, "✦") != 2 {
 			t.Errorf("color=%t: model or user body was styled: %q", color, str)
 		}
-		if color && !strings.Contains(str, "\x1b[39m\noffline reply\n\x1b[90mRequest tokens:") {
-			t.Errorf("terminal foreground not reset before reply: %q", str)
+		if color && !strings.Contains(str, "\x1b[1;35m✦\x1b[0m offline reply\n\x1b[90mRequest tokens:") {
+			t.Errorf("assistant marker was not reset before reply/status: %q", str)
 		}
 		if !color && strings.ContainsRune(str, '\x1b') {
 			t.Errorf("unexpected escapes in plain output: %q", str)

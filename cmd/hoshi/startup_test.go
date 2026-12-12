@@ -58,7 +58,7 @@ func TestStartupSessionAndPrint(t *testing.T) {
 		}
 	}
 	id := strings.Repeat("a", 32)
-	if got := invoke("--session-id", id, "-n", "First conversation", "--model", "fixture.old", "--print", "initial turn"); got != "fixture reply\n" {
+	if got := invoke("--session-id", id, "-n", "First conversation", "--model", "fixture.old", "--print", "initial turn"); got != "✦ fixture reply\n" {
 		t.Fatalf("unexpected output: %q", got)
 	}
 	if req := request(); req.Model != "fixture.old" {
@@ -70,7 +70,7 @@ func TestStartupSessionAndPrint(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := invoke("--session", id[:8], "--model", "fixture.new", "@"+attachment, "--print", "--system-prompt", "base rules", "--append-system-prompt", systemExtra, "--append-system-prompt", "extra rules", "follow-up", "--", "-last prompt"); got != "fixture reply\nfixture reply\n" {
+	if got := invoke("--session", id[:8], "--model", "fixture.new", "@"+attachment, "--print", "--system-prompt", "base rules", "--append-system-prompt", systemExtra, "--append-system-prompt", "extra rules", "follow-up", "--", "-last prompt"); got != "✦ fixture reply\n✦ fixture reply\n" {
 		t.Fatalf("unexpected output: %q", got)
 	}
 	for i, req := range []payload{request(), request()} {

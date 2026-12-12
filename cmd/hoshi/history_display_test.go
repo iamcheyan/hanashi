@@ -21,10 +21,17 @@ func TestShowTurnsUsesCompactFileLabelAndKeepsStoredPrompt(t *testing.T) {
 	var out bytes.Buffer
 	a := app{session: store.Session{Turns: []store.Turn{{User: user, Assistant: "answer", Status: "complete"}}}, out: &out, lang: "en"}
 	a.showTurns(0)
-	if got := out.String(); !strings.Contains(got, "[@README.md]") || strings.Contains(got, "very long file body") {
+	if got := out.String(); !strings.Contains(got, "[@README.md]") || !strings.Contains(got, "✦ answer") || strings.Contains(got, "very long file body") {
 		t.Fatalf("unexpected transcript output: %q", got)
 	}
 	if a.session.Turns[0].User != user {
 		t.Fatal("displaying transcript changed the stored prompt")
+	}
+}
+
+func TestBrowseTranscriptMarksAssistantReply(t *testing.T) {
+	a := app{session: store.Session{Turns: []store.Turn{{User: "question", Assistant: "answer", Status: "complete"}}}, lang: "en"}
+	if got := a.browseTranscript(80); !strings.Contains(got, "✦ answer") {
+		t.Fatalf("reader transcript did not mark assistant reply: %q", got)
 	}
 }
