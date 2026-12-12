@@ -10,12 +10,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
+	"golang.org/x/image/bmp"
+	"golang.org/x/text/unicode/norm"
 )
 
 func chdirTempWorkspace(t *testing.T) string {
@@ -34,6 +37,31 @@ func chdirTempWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return resolved
+}
+
+func TestResolveToolPathUsesPiPathNormalization(t *testing.T) {
+	root := chdirTempWorkspace(t)
+	if err := os.WriteFile("report file.txt", []byte("ok\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"@report file.txt", "report\u00a0file.txt", "file://" + filepath.ToSlash(filepath.Join(root, "report file.txt"))} {
+		resolved, _, err := resolveToolPath(root, path, false, false)
+		if err != nil || resolved != filepath.Join(root, "report file.txt") {
+			t.Errorf("resolveToolPath(%q) = %q, %v", path, resolved, err)
+		}
+	}
+}
+
+func TestResolveToolPathUsesPiMacOSFilenameFallbacks(t *testing.T) {
+	root := chdirTempWorkspace(t)
+	decomposedName := norm.NFD.String("café.txt")
+	if err := os.WriteFile(decomposedName, []byte("ok\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolved, _, err := resolveToolPath(root, "café.txt", false, false)
+	if err != nil || resolved != filepath.Join(root, decomposedName) {
+		t.Fatalf("NFC path fallback = %q, %v", resolved, err)
+	}
 }
 
 func TestReadToolSlicesNormalizesPathsAndEnforcesSecurity(t *testing.T) {
@@ -62,15 +90,11 @@ func TestReadToolSlicesNormalizesPathsAndEnforcesSecurity(t *testing.T) {
 	if err != nil || !strings.Contains(res, "# Hoshi") || strings.Contains(res, "second line") || !strings.Contains(res, "offset=2") {
 		t.Fatalf("unexpected read result=%q err=%v", res, err)
 	}
-	// A directory is listed instead of failing; the model often calls read on one.
+	// Pi's read tool requires a file path. Directory discovery belongs to ls/find.
 	for _, dir := range []string{"sub", "."} {
 		args, _ := json.Marshal(map[string]string{"path": dir})
-		got, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: string(args)})
-		if err != nil || !strings.Contains(got, "read target is a directory") {
-			t.Fatalf("read dir %q got=%q err=%v", dir, got, err)
-		}
-		if dir == "sub" && !strings.Contains(got, "nested.txt") {
-			t.Fatalf("directory listing missing child: %q", got)
+		if _, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: string(args)}); err == nil {
+			t.Fatalf("read should reject directory path %q", dir)
 		}
 	}
 	// Accepts @path, ./path, in-workspace absolute path, and unknown fields
@@ -86,11 +110,14 @@ func TestReadToolSlicesNormalizesPathsAndEnforcesSecurity(t *testing.T) {
 			t.Fatalf("args=%s got=%q err=%v", args, got, err)
 		}
 	}
-	// .env.example is allowed, .env is blocked
+	// Pi-compatible read exposes ordinary dotfiles.
+	if got, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":".env"}`}); err != nil || !strings.Contains(got, "SECRET=value") {
+		t.Fatalf("expected .env readable, got=%q err=%v", got, err)
+	}
 	if got, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":".env.example"}`}); err != nil || !strings.Contains(got, "EXAMPLE=1") {
 		t.Fatalf("expected .env.example readable, got=%q err=%v", got, err)
 	}
-	for _, bad := range []string{`{"path":"../outside.txt"}`, `{"path":".env"}`, `{"path":"binary.dat"}`} {
+	for _, bad := range []string{`{"path":"../outside.txt"}`, `{"path":"binary.dat"}`} {
 		if _, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: bad}); err == nil {
 			t.Fatalf("expected error for args=%s", bad)
 		}
@@ -112,8 +139,122 @@ func TestReadToolStreamsLargeFileWithoutRejecting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("large file read failed: %v", err)
 	}
-	if !strings.Contains(got, "lines 1-5") || !strings.Contains(got, "offset=6") {
+	if !strings.Contains(got, "2196 more lines in file") || !strings.Contains(got, "offset=6") {
 		t.Fatalf("unexpected large read output: %q", got[:min(len(got), 200)])
+	}
+}
+
+func TestReadPreservesTrailingBlankLineInSelectedRange(t *testing.T) {
+	chdirTempWorkspace(t)
+	selected := strings.Repeat("row\n", readDefaultLimit)
+	if err := os.WriteFile("selection.txt", []byte(selected+"\nnext"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := workspaceToolHandler(context.Background(), chat.ToolCall{
+		Name: "read", Arguments: `{"path":"selection.txt","limit":2001}`,
+	})
+	want := selected + "\n\n[1 more lines in file. Use offset=2002 to continue.]"
+	if got != want || err != nil {
+		t.Fatalf("unexpected selection ending: %q, %v", got[max(0, len(got)-100):], err)
+	}
+}
+
+func TestReadDetectsImageContentsIndependentlyOfExtension(t *testing.T) {
+	chdirTempWorkspace(t)
+	writeTestPNG(t, "image.txt")
+	if err := os.WriteFile("notes.png", []byte("plain text"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: store.Settings{Harness: store.HarnessReadOnly, Tools: true}}
+	got, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"image.txt"}`})
+	if err != nil || len(got.Images) != 1 || got.Images[0].Format != "png" {
+		t.Fatalf("image detection failed: %q, %v", got.Text, err)
+	}
+	got, err = a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"notes.png"}`})
+	if err != nil || len(got.Images) != 0 || got.Text != "plain text" {
+		t.Fatalf("text detection failed: %q, %v", got.Text, err)
+	}
+}
+
+func TestReadImageToolReportsResizeAndConversion(t *testing.T) {
+	chdirTempWorkspace(t)
+	img := image.NewRGBA(image.Rect(0, 0, 120, 60))
+	file, err := os.Create("image.bmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bmp.Encode(file, img); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: store.Settings{Harness: store.HarnessReadOnly, Tools: true, MaxEdge: 60}}
+	read := func(path string) chat.ToolOutput {
+		t.Helper()
+		result, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":` + string(mustJSON(t, path)) + "}"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := read("image.bmp")
+	want := "Read image file [image/png]\n[Image converted from image/bmp to image/png.]\n[Image: original 120x60, displayed at 60x30. Multiply coordinates by 2.00 to map to original image.]"
+	if result.Text != want || len(result.Images) != 1 || result.Images[0].Width != 60 {
+		t.Fatalf("unexpected resized image result: %q", result.Text)
+	}
+	autoResize := false
+	a.cfg.PiRun.Images.AutoResize = &autoResize
+	result = read("image.bmp")
+	if result.Text != strings.Split(want, "\n[Image: ")[0] || len(result.Images) != 1 || result.Images[0].Width != 120 {
+		t.Fatalf("unexpected unscaled image result: %q", result.Text)
+	}
+	a.cfg.MaxBytes = 10
+	result = read("image.bmp")
+	if len(result.Images) != 0 || !strings.Contains(result.Text, "automatic resizing is disabled") {
+		t.Fatalf("disabled auto-resize bypassed Hoshi's hard byte cap: %q", result.Text)
+	}
+	a.cfg.MaxBytes = 0
+	autoResize = true
+	if err := os.WriteFile("broken.png", []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result = read("broken.png")
+	if result.Text != "Read image file [image/png]\n[Image omitted: could not be resized below the inline image size limit.]" || len(result.Images) != 0 {
+		t.Fatalf("unexpected failed image result: %q", result.Text)
+	}
+}
+
+func TestImageResizeOptionsApplyPiModelProfileWithinHoshiEdgeCap(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(`{"providers":{"openai":{"models":[{"id":"vision","inputLimits":{"images":{"resize":{"maxWidth":9000,"maxHeight":1400,"maxBytes":900000,"jpegQuality":72}}}}]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: store.Settings{Provider: "openai", MaxEdge: 1600}, session: store.Session{Model: "vision"}}
+	got := a.imageResizeOptions()
+	if got.MaxWidth != 1600 || got.MaxHeight != 1400 || got.MaxBase64Bytes != 900000 || got.JPEGQuality != 72 || got.MaxBytes != a.imageMaxBytes() {
+		profile, ok := store.LoadPiImageResizeProfile("openai", "vision")
+		t.Fatalf("profile was not applied within Hoshi caps: %+v; profile=%+v ok=%v dir=%q", got, profile, ok, os.Getenv("PI_CODING_AGENT_DIR"))
+	}
+}
+
+func TestReadToolPreservesImageForTextOnlyModelHistory(t *testing.T) {
+	chdirTempWorkspace(t)
+	writeTestPNG(t, "image.png")
+	vision := false
+	a := &app{
+		cfg: store.Settings{
+			Harness: store.HarnessReadOnly,
+			Tools:   true,
+			Models:  map[string]store.ModelInfo{"text-model": {ID: "text-model", Vision: &vision}},
+		},
+		session: store.Session{Model: "text-model"},
+	}
+	result, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"image.png"}`})
+	if err != nil || len(result.Images) != 1 || !strings.Contains(string(result.Details), `"imageUnsupportedByModel":"text-model"`) {
+		t.Fatalf("image result was not retained for session replay: %+v err=%v", result, err)
 	}
 }
 
@@ -159,21 +300,21 @@ func TestLsFindGrepRespectGitignoreAndLimits(t *testing.T) {
 	mustWrite(".env", "API_KEY=secret\n")
 	mustWrite("README.md", "Hello Hoshi\n")
 	mustWrite("cmd/main.go", "package main\nfunc Hello() { /* target */ }\n")
-	mustWrite("internal/sub/util.go", "package sub\nconst longLine = \""+strings.Repeat("x", 400)+"\"\n")
+	mustWrite("internal/sub/util.go", "package sub\nconst longLine = \""+strings.Repeat("x", 600)+"\"\n")
 	mustWrite("build/out.go", "package build\nfunc Hello() {}\n")
 	mustWrite("debug.log", "Hello from ignored log\n")
 	mustWrite("keep.log", "Hello from kept log\n")
 
-	// ls hides .git and .env, marks directories with /
+	// ls includes dotfiles and marks directories with /.
 	lsOut, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "ls", Arguments: `{}`})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(lsOut, "cmd/\n") || !strings.Contains(lsOut, "README.md\n") {
+	if !strings.Contains(lsOut, "cmd/") || !strings.Contains(lsOut, "README.md") {
 		t.Fatalf("ls missing expected entries:\n%s", lsOut)
 	}
-	if strings.Contains(lsOut, ".git/") || strings.Contains(lsOut, ".env\n") {
-		t.Fatalf("ls exposed denied entries:\n%s", lsOut)
+	if !strings.Contains(lsOut, ".git/") || !strings.Contains(lsOut, ".env\n") {
+		t.Fatalf("ls omitted dotfiles:\n%s", lsOut)
 	}
 
 	// find respects .gitignore and supports ** and basename patterns
@@ -186,6 +327,10 @@ func TestLsFindGrepRespectGitignoreAndLimits(t *testing.T) {
 	}
 	if strings.Contains(findGo, "build/out.go") {
 		t.Fatalf("find included gitignored build/:\n%s", findGo)
+	}
+	findPath, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "find", Arguments: "{\"pattern\":\"cmd/*.go\"}"})
+	if err != nil || !strings.Contains(findPath, "cmd/main.go") {
+		t.Fatalf("find path glob did not match relative to search root: %q err=%v", findPath, err)
 	}
 	findLog, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "find", Arguments: `{"pattern":"*.log"}`})
 	if err != nil {
@@ -203,18 +348,132 @@ func TestLsFindGrepRespectGitignoreAndLimits(t *testing.T) {
 	if !strings.Contains(grepOut, "cmd/main.go:2:") || strings.Contains(grepOut, "build/out.go") || strings.Contains(grepOut, "README.md") {
 		t.Fatalf("unexpected grep output:\n%s", grepOut)
 	}
+	if err := os.WriteFile("context.txt", []byte("before\nmatch\nafter\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	contextOut, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "grep", Arguments: "{\"pattern\":\"match\",\"path\":\"context.txt\",\"context\":1}"})
+	if err != nil || !strings.Contains(contextOut, "context.txt-1- before") || !strings.Contains(contextOut, "context.txt-3- after") {
+		t.Fatalf("grep context was not included: %q err=%v", contextOut, err)
+	}
 	// Minified/long line truncation
 	longOut, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "grep", Arguments: `{"pattern":"longLine"}`})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(longOut, "…") {
+	if !strings.Contains(longOut, "... [truncated]") {
 		t.Fatalf("expected long grep line to be truncated:\n%s", longOut)
 	}
-	// Never leaks .env secrets
+	// Pi-compatible grep searches dotfiles.
 	secretOut, err := workspaceToolHandler(context.Background(), chat.ToolCall{Name: "grep", Arguments: `{"pattern":"API_KEY"}`})
-	if err != nil || strings.Contains(secretOut, "API_KEY") {
-		t.Fatalf("grep leaked .env secret:\n%s err=%v", secretOut, err)
+	if err != nil || !strings.Contains(secretOut, ".env:1:") {
+		t.Fatalf("grep omitted dotfile match:\n%s err=%v", secretOut, err)
+	}
+}
+
+func TestFindGlobUsesSmartCaseAndTrailingRecursiveGlob(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, candidate string
+		want               bool
+	}{
+		{"src/*.go", "SRC/Main.GO", true},
+		{"Src/*.go", "src/Main.go", false},
+		{"src/**", "src/nested/file.go", true},
+		{"src/**", "src", false},
+	} {
+		match, err := compileFindGlob(tc.pattern)
+		if err != nil {
+			t.Fatalf("compileFindGlob(%q): %v", tc.pattern, err)
+		}
+		if got := match(tc.candidate); got != tc.want {
+			t.Errorf("pattern %q match %q = %v, want %v", tc.pattern, tc.candidate, got, tc.want)
+		}
+	}
+}
+
+func TestFindWithoutFDIncludesMatchingDirectories(t *testing.T) {
+	chdirTempWorkspace(t)
+	t.Setenv("PATH", t.TempDir())
+	for _, dir := range []string{"src/Empty", "src/Nested", "other/src", ".git/src"} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := runFindTool(context.Background(), `{"pattern":"./src/{empty,nested}"}`, normalToolLimits)
+	if err != nil || got != "src/Empty/\nsrc/Nested/" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestGrepReportsExtraMatchAtContextBoundary(t *testing.T) {
+	chdirTempWorkspace(t)
+	filename := "context.txt"
+	content := "before\nneedle\nneedle " + strings.Repeat("😀", 260) + "\nafter\n"
+	if err := os.WriteFile(filename, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := ripgrepPath
+	t.Cleanup(func() { ripgrepPath = original })
+	for _, rg := range []string{original(), ""} {
+		ripgrepPath = func() string { return rg }
+		got, err := runGrepTool(context.Background(), `{"pattern":"needle","path":"context.txt","context":1,"limit":1}`, normalToolLimits)
+		want := "context.txt-1- before\ncontext.txt:2: needle\ncontext.txt-3- needle " + strings.Repeat("😀", 246) + "... [truncated]\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern. Some lines truncated to 500 chars. Use read tool to see full lines]"
+		if err != nil || got != want {
+			t.Fatalf("rg=%q returned %q, %v", rg, got, err)
+		}
+	}
+}
+
+func TestGrepPiJSONHandlesColonPathsAndMatchLimitContext(t *testing.T) {
+	if runtime.GOOS == "windows" || ripgrepPath() == "" {
+		t.Skip("requires ripgrep and a filesystem supporting colons in file names")
+	}
+	chdirTempWorkspace(t)
+	if err := os.MkdirAll("sub", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("sub/file:123.txt", []byte("before\nneedle\nafter\ngap\nsecond\nlast\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := workspaceToolHandler(context.Background(), chat.ToolCall{
+		Name: "grep", Arguments: "{\"pattern\":\"needle|second\",\"path\":\"sub\",\"context\":1,\"limit\":1}",
+	})
+	if err != nil || !strings.Contains(got, "file:123.txt:2: needle") || !strings.Contains(got, "file:123.txt-1- before") || !strings.Contains(got, "file:123.txt-3- after") || !strings.Contains(got, "1 matches limit reached") {
+		t.Fatalf("grep lost Pi JSON path/context/limit semantics: %q err=%v", got, err)
+	}
+}
+
+func TestGrepFallbackKeepsMatchesInsideFinalContextWindow(t *testing.T) {
+	chdirTempWorkspace(t)
+	if err := os.WriteFile("context-limit.txt", []byte("needle\nmore needle\nafter\nlater needle\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := ripgrepPath
+	ripgrepPath = func() string { return "" }
+	t.Cleanup(func() { ripgrepPath = previous })
+	got, err := workspaceToolHandler(context.Background(), chat.ToolCall{
+		Name: "grep", Arguments: "{\"pattern\":\"needle\",\"path\":\"context-limit.txt\",\"context\":2,\"limit\":1}",
+	})
+	if err != nil || !strings.Contains(got, "context-limit.txt:1: needle") || !strings.Contains(got, "context-limit.txt-2- more needle") || !strings.Contains(got, "context-limit.txt-3- after") || !strings.Contains(got, "1 matches limit reached") || strings.Contains(got, "later needle") {
+		t.Fatalf("fallback did not preserve the final context window: %q err=%v", got, err)
+	}
+}
+
+func TestGrepFallbackUsesUnicodePiShorthandClasses(t *testing.T) {
+	for _, tc := range []struct{ pattern, text string }{
+		{`^\d+$`, "٤٢"},
+		{`^\w+$`, "café_٣"},
+		{`^\s+$`, "　"},
+		{`^\D+$`, "abc"},
+		{`^\W+$`, "💠"},
+		{`^\S+$`, "abc"},
+	} {
+		re, err := compilePiRegex(tc.pattern)
+		if err != nil || !re.MatchString(tc.text) {
+			t.Errorf("compilePiRegex(%q): re=%v err=%v should match %q", tc.pattern, re, err, tc.text)
+		}
+	}
+	if _, err := compilePiRegex(`(?=lookahead)`); err == nil {
+		t.Fatal("accepted a look-around unsupported by Pi's Rust regex engine")
 	}
 }
 
@@ -267,6 +526,29 @@ func TestHarnessControlsAdvertisedAndExecutableTools(t *testing.T) {
 				t.Fatalf("%s allowed shell", tc.mode)
 			}
 		}
+	}
+}
+
+func TestPiDefaultToolsDoNotUpgradeReadOnlyHarness(t *testing.T) {
+	backend := &toolCapableTestBackend{}
+	a := &app{
+		cfg: store.Settings{
+			Provider:          "bedrock",
+			Tools:             true,
+			Harness:           store.HarnessReadOnly,
+			PiDefaultTools:    []string{"read", "bash", "edit", "write"},
+			PiDefaultToolsSet: true,
+		},
+		session: store.Session{ID: "s1", Model: "m1"},
+		backend: backend,
+		out:     io.Discard,
+	}
+	a.dispatch([]terminal.Part{{Text: "read only"}})
+	if len(backend.requests) != 1 || len(backend.requests[0].Tools) != 1 || backend.requests[0].Tools[0].Name != "read" {
+		t.Fatalf("Pi defaultTools bypassed readonly tool selection: %+v", backend.requests)
+	}
+	if strings.Contains(backend.requests[0].System, "ls or find") || strings.Contains(backend.requests[0].System, "grep") {
+		t.Fatalf("system prompt advertised disabled tools: %q", backend.requests[0].System)
 	}
 }
 
@@ -376,12 +658,13 @@ func TestInlineImagePathsLeadingTrailingQuotedAndOutOfWorkspaceRead(t *testing.T
 	var out bytes.Buffer
 	a := &app{
 		cfg: store.Settings{
-			Provider:  "openai",
-			MaxInput:  100000,
-			MaxOutput: 1024,
-			MaxEdge:   1568,
-			MaxBytes:  1500000,
-			Tools:     true,
+			Provider:    "openai",
+			MaxInput:    100000,
+			MaxOutput:   1024,
+			MaxEdge:     1568,
+			MaxBytes:    1500000,
+			Tools:       true,
+			ReadOutside: true,
 		},
 		session: store.Session{ID: "s1", Model: "vision-model"},
 		backend: backend,
@@ -480,9 +763,13 @@ func TestDiscoverProjectContextHotkeysAndWelcomeBanner(t *testing.T) {
 	if err := os.MkdirAll(sub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	label, content := discoverProjectContextFrom(sub)
-	if label != "../../AGENTS.md" || !strings.Contains(content, "Use pure Go.") {
-		t.Fatalf("discoverProjectContextFrom = (%q, %q)", label, content)
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	if err := os.WriteFile(filepath.Join(sub, "AGENTS.override.md"), []byte("Subproject guide"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := discoverProjectContextFrom(sub)
+	if len(files) < 2 || !strings.Contains(files[len(files)-2].text, "Use pure Go.") || files[len(files)-1].text != "Subproject guide" {
+		t.Fatalf("project context = %+v", files)
 	}
 
 	var out bytes.Buffer
@@ -594,7 +881,7 @@ func TestStylesKeepFullHistoryAndTools(t *testing.T) {
 		t.Fatalf("brief style changed image dimensions or size: edge=%d bytes=%d", a.imageMaxEdge(), a.imageMaxBytes())
 	}
 	readOut, err := a.workspaceRichToolHandler(context.Background(), chat.ToolCall{Name: "read", Arguments: `{"path":"sample.txt"}`})
-	if err != nil || !strings.Contains(readOut.Text, "lines 1-120 of 120") {
+	if err != nil || !strings.Contains(readOut.Text, "line content") || strings.Contains(readOut.Text, "File:") {
 		t.Fatalf("brief style read tool failed, got err=%v text=%q", err, readOut.Text[:min(len(readOut.Text), 120)])
 	}
 }
@@ -643,8 +930,8 @@ func TestReadToolsAllowOutsideAccessWhenEnabled(t *testing.T) {
 	}
 	limits.allowOutside = true
 	secretArgs, _ := json.Marshal(map[string]string{"path": secret})
-	if _, err := call("read", string(secretArgs)); err == nil {
-		t.Fatal("denied credential directory was readable")
+	if got, err := call("read", string(secretArgs)); err != nil || !strings.Contains(got, "secret") {
+		t.Fatalf("Pi-compatible outside read failed: %q %v", got, err)
 	}
 
 	a := &app{cfg: store.Settings{ReadOutside: true}}

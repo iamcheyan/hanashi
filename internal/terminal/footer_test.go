@@ -98,6 +98,13 @@ func TestChatOnlyStatusBarKeepsUsageWithoutThinkingBadge(t *testing.T) {
 	}
 }
 
+func TestRenderStatusBarUsesDynamicRightStatusInsteadOfModel(t *testing.T) {
+	got := RenderStatusBar(Footer{Model: "model-name", Provider: "provider", Thinking: "high", StatusRight: "↑ 浏览历史 · 下方还有 42 行", ContextWindow: 32000, Color: false}, 96)
+	if !strings.Contains(got, "↑ 浏览历史 · 下方还有 42 行") || strings.Contains(got, "model-name") || strings.Contains(got, "provider") || strings.Contains(got, "thinking") {
+		t.Fatalf("dynamic status did not replace model slot: %q", got)
+	}
+}
+
 func TestRenderStatusBarShowsStyleBadge(t *testing.T) {
 	bar := RenderStatusBar(Footer{
 		Provider:      "openai",

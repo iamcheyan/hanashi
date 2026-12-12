@@ -1,0 +1,42 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultProvider": "openai",
+  "defaultModel": "gpt-4.1-mini",
+  "defaultThinkingLevel": "off",
+  "steeringMode": "one-at-a-time",
+  "followUpMode": "one-at-a-time",
+  "tuiMode": "fullscreen",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 16384,
+    "keepRecentTokens": 20000
+  },
+  "retry": {
+    "enabled": true,
+    "maxRetries": 3,
+    "baseDelayMs": 2000
+  },
+  "hoshi": {
+    "openai": {
+      "endpoint": "https://api.openai.com/v1/chat/completions",
+      "stream": true,
+      "responseTimeout": "5m"
+    },
+    "chat": {
+      "systemPrompt": "",
+      "readOutside": true,
+      "style": "normal"
+    },
+    "history": {
+      "enabled": true,
+      "saveImages": true
+    },
+    "images": {
+      "maxEdge": 2000,
+      "maxBytes": 3538943
+    },
+    "ui": {
+      "language": "zh"
+    }
+  }
+}

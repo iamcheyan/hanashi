@@ -18,12 +18,14 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
 const maxUpload = 16 << 20
 
 type Server struct {
+	Provider, API                string
 	PagePath                     string
 	active                       sync.Map
 	ASR                          SpeechToText
@@ -33,8 +35,10 @@ type Server struct {
 	LocalModelBackend            chat.Backend
 	ListLocalModels              func(context.Context) ([]string, error)
 	Model, System                string
+	ModelContextWindow           func(string) int
 	Language                     string
 	Thinking                     chat.Thinking
+	PiRunSettings                store.PiRunSettings
 	MaxOutput, MaxEdge, MaxBytes int
 	locks                        sync.Map
 	localModels                  sync.Map
@@ -83,17 +87,23 @@ func (s *Server) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		page, err := os.ReadFile(s.PagePath)
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "Web chat page is unavailable; install and enable the web-chat plugin")
-			return
+		// The page is embedded in the binary. PagePath remains for tests that
+		// inject a fixture document.
+		document := page
+		if s.PagePath != "" {
+			data, err := os.ReadFile(s.PagePath)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "Web chat page is unavailable")
+				return
+			}
+			document = string(data)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if s.voiceModeAvailable() {
 			w.Header().Set("X-Hoshi-Voice-Available", "true")
 		}
-		_, _ = w.Write(page)
+		_, _ = io.WriteString(w, document)
 	})
 	mux.HandleFunc("GET /api/sessions", s.listSessions)
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.updateSession)
@@ -103,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/folders", s.createFolder)
 	mux.HandleFunc("DELETE /api/folders/{name}", s.deleteFolder)
 	mux.HandleFunc("POST /api/sessions", s.newSession)
+	mux.HandleFunc("POST /api/sessions/{id}/fork", s.forkSession)
 	mux.HandleFunc("GET /api/sessions/{id}", s.getSession)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", s.sendMessage)
 	mux.HandleFunc("DELETE /api/sessions/{id}/generation", s.stopGeneration)
@@ -334,8 +345,33 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "Could not create conversation")
 		return
 	}
+	if session.Pi != nil {
+		if err := session.Pi.SaveEmpty(); err != nil {
+			writeError(w, 500, "Could not create conversation")
+			return
+		}
+	}
 	writeJSON(w, sessionView{ID: session.ID, Name: session.Name, Model: session.Model})
 }
+func (s *Server) forkSession(w http.ResponseWriter, r *http.Request) {
+	id, external := strings.CutPrefix(r.PathValue("id"), "pi-")
+	if !external || !s.piEnabled() || s.LoadPiSession == nil || !s.History.Enabled || s.History.PiDir == "" {
+		writeError(w, http.StatusNotFound, "Pi session not found")
+		return
+	}
+	source, err := s.LoadPiSession(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Pi session not found")
+		return
+	}
+	fork, err := s.History.Fork(source, source.Name+" (fork from Pi)", source.Model)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not fork Pi session")
+		return
+	}
+	writeJSON(w, sessionView{ID: fork.ID, Name: fork.Name, Model: fork.Model})
+}
+
 func (s *Server) piEnabled() bool {
 	if s.PiSessionsSetting != nil {
 		enabled, err := s.PiSessionsSetting()
@@ -455,19 +491,18 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "Conversation not found")
 		return
 	}
+	if session.Pi != nil && !store.IsHoshiPiSession(session.Pi) {
+		writeError(w, 403, "Pi sessions are read-only")
+		return
+	}
 	if session.Model == "" {
 		session.Model = s.Model
 	}
-	var history []chat.Pair
-	for _, turn := range session.Turns {
-		if (turn.Status == "complete" || turn.Status == "interrupted") && strings.TrimSpace(turn.User) != "" && strings.TrimSpace(turn.Assistant) != "" {
-			history = append(history, chat.Pair{User: turn.User, Assistant: turn.Assistant})
-		}
-	}
-	backend := s.Backend
-	if s.LocalModelBackend != nil {
-		if _, installed := s.localModels.Load(session.Model); installed {
-			backend = s.LocalModelBackend
+	backend, request, piConversation := s.conversationRequest(session, text, imgs)
+	if piConversation != nil {
+		if _, err := piConversation.CompactIfNeeded(ctx, request); err != nil {
+			writeError(w, http.StatusBadGateway, "Could not prepare session context")
+			return
 		}
 	}
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -483,7 +518,28 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	var streamMu sync.Mutex
 	var streamText strings.Builder
 	streamErr := false
-	result := backend.Send(ctx, chat.Request{Model: session.Model, Text: text, System: s.System, History: history, Images: imgs, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, func(chunk string) {
+	resetStream := func() error {
+		streamMu.Lock()
+		defer streamMu.Unlock()
+		streamText.Reset()
+		if _, err := io.WriteString(w, "event: retry\ndata: {}\n\n"); err != nil {
+			streamErr = true
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+	persistRetry := request.OnRetry
+	request.OnRetry = func(attempt, limit int, delay time.Duration) error {
+		if persistRetry != nil {
+			if err := persistRetry(attempt, limit, delay); err != nil {
+				return err
+			}
+		}
+		return resetStream()
+	}
+	request.OnContextRetry = resetStream
+	result := backend.Send(ctx, request, func(chunk string) {
 		streamMu.Lock()
 		defer streamMu.Unlock()
 		if streamErr {
@@ -535,10 +591,12 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
 		return
 	}
-	if err := s.History.SaveTurn(&session, turn, imgs); err != nil {
-		data, _ := json.Marshal(map[string]string{"error": "Could not save conversation"})
-		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
-		return
+	if session.Pi == nil {
+		if err := s.History.SaveTurn(&session, turn, imgs); err != nil {
+			data, _ := json.Marshal(map[string]string{"error": "Could not save conversation"})
+			_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", data)
+			return
+		}
 	}
 	if writeFailed {
 		return
@@ -548,6 +606,40 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+}
+
+func (s *Server) conversationRequest(session store.Session, text string, images []chat.Image) (chat.Backend, chat.Request, *store.PiConversation) {
+	backend := s.Backend
+	provider, api := s.Provider, s.API
+	if _, installed := s.localModels.Load(session.Model); s.LocalModelBackend != nil && installed {
+		backend, provider, api = s.LocalModelBackend, "openai", "openai-completions"
+	}
+	settings := store.MergePiRunSettings(s.PiRunSettings, store.LoadPiRunSettings(session.Cwd))
+	request := chat.Request{BlockImages: settings.BlockImages(), Model: session.Model, Text: text, System: s.System, Images: images, Thinking: s.Thinking, MaxOutput: s.MaxOutput, Provider: provider, API: api, Retry: chat.DefaultRetryPolicy()}
+	var conversation *store.PiConversation
+	if session.Pi != nil {
+		if store.IsHoshiPiSession(session.Pi) {
+			conversation = &store.PiConversation{Session: session.Pi, Backend: backend, Settings: settings}
+			if s.ModelContextWindow != nil {
+				conversation.Window = s.ModelContextWindow(session.Model)
+			}
+			conversation.Bind(&request)
+			request.BeforeSettle = func(ctx context.Context) error {
+				_, err := conversation.CompactIfNeeded(ctx, request)
+				return err
+			}
+		} else {
+			request.Context = session.Pi.Project().Messages
+			request.ProjectContext = func() []pimsg.Message { return session.Pi.Project().Messages }
+		}
+	} else {
+		for _, turn := range session.Turns {
+			if (turn.Status == "complete" || turn.Status == "interrupted") && strings.TrimSpace(turn.User) != "" && strings.TrimSpace(turn.Assistant) != "" {
+				request.History = append(request.History, chat.Pair{User: turn.User, Assistant: turn.Assistant})
+			}
+		}
+	}
+	return backend, request, conversation
 }
 
 func (s *Server) stopGeneration(w http.ResponseWriter, r *http.Request) {

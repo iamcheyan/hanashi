@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 const (
@@ -27,7 +28,8 @@ func (a *app) xerjStatusText(text string) string {
 	if !a.color {
 		return "✶ XERJ · " + text
 	}
-	return "\x1b[35m✶\x1b[0m \x1b[35mXERJ\x1b[0m\x1b[90m · " + text + "\x1b[39m"
+	pal := theme.Current()
+	return "\x1b[" + pal.ToolAccent + "m✶\x1b[0m \x1b[" + pal.ToolAccent + "mXERJ\x1b[0m\x1b[" + pal.Muted + "m · " + text + "\x1b[39m"
 }
 
 // xerjLine prints one host-side XERJ status line.

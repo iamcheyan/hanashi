@@ -12,6 +12,7 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/iamcheyan/hoshi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -36,13 +37,14 @@ type markdownLayout struct {
 	highlight bool
 }
 
-const (
-	muted  = "38;5;248"
-	violet = "38;5;141"
-	yellow = "38;5;221"
-	blue   = "38;5;111"
-	green  = "38;5;114"
-)
+// Markdown colors come from the active theme so the whole interface can change
+// palette together; the layout code only reads them through these helpers.
+func mdMuted() string   { return theme.Current().MarkdownMuted }
+func mdMarker() string  { return theme.Current().MarkdownMarker }
+func mdHeading() string { return theme.Current().MarkdownHeading }
+func mdLink() string    { return theme.Current().MarkdownLink }
+func mdCode() string    { return theme.Current().MarkdownCode }
+func mdString() string  { return theme.Current().MarkdownString }
 
 func (r *replyMarkdown) render(source string, width int, color bool) string {
 	return r.renderWithOptions(source, width, color, true)
@@ -110,7 +112,7 @@ func (m markdownLayout) inline(parent ast.Node, style string) string {
 			for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 				code.WriteString(strings.ReplaceAll(string(child.Text(m.source)), "\n", " "))
 			}
-			out.WriteString(m.style(code.String(), combineStyle(style, violet)))
+			out.WriteString(m.style(code.String(), combineStyle(style, mdMarker())))
 		case *ast.Emphasis:
 			code := "3"
 			if n.Level == 2 {
@@ -120,14 +122,14 @@ func (m markdownLayout) inline(parent ast.Node, style string) string {
 		case *ext.Strikethrough:
 			out.WriteString(m.inline(n, combineStyle(style, "9")))
 		case *ast.Link:
-			label := m.inline(n, combineStyle(style, blue+";4"))
+			label := m.inline(n, combineStyle(style, mdLink()+";4"))
 			out.WriteString(label)
 			url := clean(string(n.Destination))
 			if visible := ansi.Strip(label); visible != url && visible != strings.TrimPrefix(url, "mailto:") {
-				out.WriteString(m.style(" ("+url+")", muted))
+				out.WriteString(m.style(" ("+url+")", mdMuted()))
 			}
 		case *ast.AutoLink:
-			out.WriteString(m.style(clean(string(n.Label(m.source))), combineStyle(style, blue+";4")))
+			out.WriteString(m.style(clean(string(n.Label(m.source))), combineStyle(style, mdLink()+";4")))
 		case *ast.RawHTML:
 			for _, segment := range n.Segments.Sliced(0, n.Segments.Len()) {
 				raw := string(segment.Value(m.source))
@@ -259,7 +261,7 @@ func (m markdownLayout) blocks(parent ast.Node, width, depth int) []string {
 func (m markdownLayout) block(node ast.Node, width, depth int) []string {
 	switch n := node.(type) {
 	case *ast.Heading:
-		style := yellow + ";1"
+		style := mdHeading() + ";1"
 		prefix := ""
 		if n.Level == 1 {
 			style += ";4"
@@ -277,14 +279,14 @@ func (m markdownLayout) block(node ast.Node, width, depth int) []string {
 	case *ast.CodeBlock:
 		return m.code(n, "", width)
 	case *ast.ThematicBreak:
-		return []string{m.style(strings.Repeat("─", min(80, width)), muted)}
+		return []string{m.style(strings.Repeat("─", min(80, width)), mdMuted())}
 	case *ast.Blockquote:
 		if width < 3 {
 			return m.blocks(n, width, depth)
 		}
 		rows := m.blocks(n, width-2, 0)
 		for i, row := range rows {
-			rows[i] = m.style("│ ", muted) + m.style(strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m\x1b["+muted+";3m"), muted+";3")
+			rows[i] = m.style("│ ", mdMuted()) + m.style(strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m\x1b["+mdMuted()+";3m"), mdMuted()+";3")
 		}
 		return rows
 	case *ast.List:
@@ -316,24 +318,24 @@ func (m markdownLayout) code(node ast.Node, lang string, width int) []string {
 	}
 	code := source
 	if m.color {
-		code = m.style(source, green)
+		code = m.style(source, mdCode())
 		language, _, _ := strings.Cut(strings.TrimSpace(lang), " ")
 		if m.highlight && language != "" {
 			if lexer := lexers.Get(language); lexer != nil {
 				if tokens, err := lexer.Tokenise(nil, source); err == nil {
 					var highlighted strings.Builder
 					for token := tokens(); token != chroma.EOF; token = tokens() {
-						style := green
+						style := mdCode()
 						switch token.Type.Category() {
 						case chroma.Keyword:
-							style = blue
+							style = mdLink()
 						case chroma.Name:
-							style = yellow
+							style = mdHeading()
 						case chroma.Comment, chroma.Operator, chroma.Punctuation:
-							style = muted
+							style = mdMuted()
 						case chroma.Literal:
 							if token.Type.SubCategory() == chroma.LiteralString {
-								style = "38;5;186"
+								style = mdString()
 							}
 						}
 						for i, line := range strings.Split(token.Value, "\n") {
@@ -348,11 +350,11 @@ func (m markdownLayout) code(node ast.Node, lang string, width int) []string {
 			}
 		}
 	}
-	rows := wrapMarkdown(m.style("```"+lang, muted), width)
+	rows := wrapMarkdown(m.style("```"+lang, mdMuted()), width)
 	for _, line := range strings.Split(code, "\n") {
 		rows = append(rows, wrapMarkdown("  "+line, width)...)
 	}
-	return append(rows, wrapMarkdown(m.style("```", muted), width)...)
+	return append(rows, wrapMarkdown(m.style("```", mdMuted()), width)...)
 }
 
 func (m markdownLayout) list(list *ast.List, width, depth int) []string {
@@ -374,7 +376,7 @@ func (m markdownLayout) list(list *ast.List, width, depth int) []string {
 				}
 			}
 		}
-		prefix := indent + m.style(marker, violet)
+		prefix := indent + m.style(marker, mdMarker())
 		continuation := indent + strings.Repeat(" ", len(marker))
 		if len(continuation) >= width {
 			prefix = ""

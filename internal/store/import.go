@@ -35,6 +35,9 @@ func (s Store) ImportText(name, model string, turns []Turn) (Session, error) {
 
 // Fork makes an independent copy of a saved conversation, including saved images.
 func (s Store) Fork(source Session, name, model string) (Session, error) {
+	if s.PiDir != "" {
+		return s.piFork(source, name, model)
+	}
 	if err := validateSession(&source); err != nil {
 		return Session{}, err
 	}
@@ -117,7 +120,7 @@ func (s Store) publishSession(session Session, copyImages func(root, dir *os.Fil
 	if err := privateDirectory(dir); err != nil {
 		return err
 	}
-	state := diskState{ID: session.ID, Name: session.Name, Model: session.Model, ContextStart: &session.ContextStart}
+	state := diskState{ID: session.ID, Name: session.Name, Model: session.Model, ContextStart: &session.ContextStart, Cwd: session.Cwd}
 	state.Created = now()
 	if err := writeState(dir, state); err != nil {
 		return err

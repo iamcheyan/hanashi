@@ -24,6 +24,9 @@ type diskState struct {
 	ContextStart *int    `json:"context_start"`
 	Created      string  `json:"created_at"`
 	Updated      string  `json:"updated_at"`
+	// Cwd records the project a session belongs to so resume can list only the
+	// current directory. Older sessions omit it.
+	Cwd string `json:"cwd,omitempty"`
 }
 
 type diskAttachment struct {

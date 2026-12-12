@@ -18,7 +18,7 @@ func TestConcurrentInstallerProcesses(t *testing.T) {
 	}
 	root := t.TempDir()
 	var commands []*exec.Cmd
-	for _, id := range []string{"web-chat", "vim-browser", "xerj"} {
+	for _, id := range []string{"vim-browser", "vim-browser", "xerj", "ollama-model-search"} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestConcurrentInstallerProcesses$")
 		cmd.Env = append(os.Environ(), "HOSHI_PLUGIN_LOCK_TEST_ROOT="+root, "HOSHI_PLUGIN_LOCK_TEST_ID="+id)
 		if err := cmd.Start(); err != nil {
@@ -48,7 +48,7 @@ func TestManagersShareRegistryLock(t *testing.T) {
 		t.Fatal("same root must share its lock")
 	}
 	var wg sync.WaitGroup
-	for _, id := range []string{"web-chat", "vim-browser", "xerj"} {
+	for _, id := range []string{"vim-browser", "vim-browser", "xerj", "ollama-model-search"} {
 		data := fixture(t, id, nil)
 		wg.Add(1)
 		go func() {

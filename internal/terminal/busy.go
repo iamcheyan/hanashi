@@ -3,15 +3,28 @@ package terminal
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"golang.org/x/term"
 )
 
-// WatchBusyBrowser listens for Esc while the model is running. Other key events
-// are queued for the next editor prompt; Ctrl+C cancels the active request.
-func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan bool, before, after func(), interrupt func()) error {
-	if e == nil || e.in == nil || e.BrowserPolicy == nil || e.Transcript == nil || !term.IsTerminal(int(e.in.Fd())) {
+func busyBrowserAction(policy *BrowserPolicy, k key, text string) string {
+	if k == 3 {
+		// Ctrl+C is the dedicated interrupt key; Esc belongs to the Vim-mode
+		// navigation language and never cancels generation.
+		return "interrupt"
+	}
+	if k == keyBrowse || k == 0x1b || k == keyText && policy != nil && policy.Bindings[text] == "browse" {
+		return "browse"
+	}
+	return ""
+}
+
+// WatchBusyBrowser listens for interruption, busy queue submission, and the
+// plugin's browse binding while a model is running.
+func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pause <-chan bool, before, after func(), interrupt func(), saved *[]Part, uiLock func() func()) error {
+	if e == nil || e.in == nil || (e.BrowserPolicy == nil && e.OnScroll == nil && e.OnScrollLines == nil && e.BusyQueue == nil) || e.Transcript == nil || !term.IsTerminal(int(e.in.Fd())) {
 		return nil
 	}
 	fd := int(e.in.Fd())
@@ -20,7 +33,25 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		return err
 	}
 	defer term.Restore(fd, state)
+	_, _ = io.WriteString(e.out, "\x1b[?2004h")
+	defer io.WriteString(e.out, "\x1b[?2004l")
+	s := screen{out: e.out, fd: fd, bottom: e.bottom, top: e.top, anchor: &e.anchor, color: e.Color, placeholder: e.Placeholder, header: e.HeaderRows, composer: e.ComposerRows, restore: e.RestoreFrame, paintBody: e.PaintBody}
+	e.activeScreen = &s
+	defer func() { e.activeScreen = nil }()
 	paused := false
+	d := newDraft(*saved)
+	defer func() { *saved = d.parts() }()
+	repaint := func() error {
+		unlock := uiLock()
+		defer unlock()
+		if e.ComposerRows == 0 {
+			return nil
+		}
+		return s.redraw(prompt, d.cells, d.pos, e.draftLabel)
+	}
+	if err := repaint(); err != nil {
+		return err
+	}
 	for {
 		if paused {
 			select {
@@ -63,7 +94,31 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 		if readErr != nil {
 			return readErr
 		}
-		if k == 0x1b {
+		if e.scrollChat(k) {
+			continue
+		}
+		if e.BusyQueue != nil && k != keyBrowse && k != 0x1b {
+			if !e.busyKeyDraft(k, text, &d) {
+				if interrupt != nil {
+					interrupt()
+				}
+			} else if err := repaint(); err != nil {
+				return err
+			}
+			continue
+		}
+
+		switch busyBrowserAction(e.BrowserPolicy, k, text) {
+		case "interrupt":
+			e.input.alt = false
+			if interrupt != nil {
+				interrupt()
+			}
+			continue
+		case "browse":
+			if e.BrowserPolicy == nil {
+				continue
+			}
 			if before != nil {
 				before()
 			}
@@ -71,6 +126,7 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			e.Transcript, e.TranscriptExport = previousTranscript, nil
 			browseErr := e.browseTranscriptUntil(fd, pause)
 			e.Transcript, e.TranscriptExport = previousTranscript, previousExport
+			s.composerRows = nil
 			e.PaintTop()
 			if after != nil {
 				after()
@@ -81,12 +137,6 @@ func (e *Editor) WatchBusyBrowser(ctx context.Context, stop <-chan struct{}, pau
 			}
 			if browseErr != nil {
 				return browseErr
-			}
-			continue
-		}
-		if k == 3 {
-			if interrupt != nil {
-				interrupt()
 			}
 			continue
 		}

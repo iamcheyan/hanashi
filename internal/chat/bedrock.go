@@ -151,6 +151,11 @@ func (b *Bedrock) getClient(ctx context.Context) (converseStream, error) {
 }
 
 func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
+	var replayErr error
+	req, replayErr = withPiContext(req)
+	if replayErr != nil {
+		return nil, replayErr
+	}
 	fields, err := bedrockThinking(req)
 	if err != nil {
 		return nil, err
@@ -177,16 +182,23 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 	for _, turn := range req.History {
 		input.Messages = append(input.Messages, textMessage(types.ConversationRoleUser, turn.User), textMessage(types.ConversationRoleAssistant, turn.Assistant))
 	}
-	current := types.Message{Role: types.ConversationRoleUser}
-	for _, img := range req.Images {
-		current.Content = append(current.Content, &types.ContentBlockMemberImage{Value: types.ImageBlock{
-			Format: types.ImageFormat(img.Format), Source: &types.ImageSourceMemberBytes{Value: img.Data},
-		}})
+	appendPrompt := func(prompt Prompt) {
+		current := types.Message{Role: types.ConversationRoleUser}
+		for _, img := range prompt.Images {
+			current.Content = append(current.Content, &types.ContentBlockMemberImage{Value: types.ImageBlock{
+				Format: types.ImageFormat(img.Format), Source: &types.ImageSourceMemberBytes{Value: img.Data},
+			}})
+		}
+		if hasText(prompt.Text) {
+			current.Content = append(current.Content, &types.ContentBlockMemberText{Value: prompt.Text})
+		}
+		input.Messages = append(input.Messages, current)
 	}
-	if hasText(req.Text) {
-		current.Content = append(current.Content, &types.ContentBlockMemberText{Value: req.Text})
+	appendPrompt(Prompt{Text: req.Text, Images: req.Images})
+	for _, prompt := range req.InitialSteering {
+		appendPrompt(prompt)
 	}
-	input.Messages = append(input.Messages, current)
+
 	for i, turn := range req.ToolTurns {
 		assistant := types.Message{Role: types.ConversationRoleAssistant}
 		if hasText(turn.Text) {
@@ -216,10 +228,15 @@ func bedrockInput(req Request) (*bedrockruntime.ConverseStreamInput, error) {
 				Content:   content,
 			}})
 		}
-		if cachePoints && i == len(req.ToolTurns)-1 {
+		if cachePoints && len(user.Content) > 0 && i == len(req.ToolTurns)-1 {
 			user.Content = append(user.Content, &types.ContentBlockMemberCachePoint{Value: types.CachePointBlock{Type: types.CachePointTypeDefault}})
 		}
-		input.Messages = append(input.Messages, user)
+		if len(user.Content) > 0 {
+			input.Messages = append(input.Messages, user)
+		}
+		for _, prompt := range turn.Following {
+			appendPrompt(prompt)
+		}
 	}
 	if len(req.Tools) > 0 {
 		tools := make([]types.Tool, 0, len(req.Tools)+1)
@@ -264,9 +281,6 @@ func bedrockSupportsPromptCaching(model string) bool {
 func (b *Bedrock) SupportsTools() bool { return b != nil }
 
 func (b *Bedrock) Send(ctx context.Context, req Request, onText func(string)) Result {
-	if len(req.Tools) == 0 || !req.hasToolHandler() {
-		return b.sendOnce(ctx, req, onText)
-	}
 	return runToolLoop(ctx, req, onText, b.sendOnce)
 }
 

@@ -2,8 +2,11 @@
   "bindings": {
     "q": "quit",
     "i": "quit",
+    "I": "quit",
     "a": "quit",
     "A": "quit",
+    "o": "quit",
+    "O": "quit",
     "k": "up",
     "j": "down",
     "K": "page-up",

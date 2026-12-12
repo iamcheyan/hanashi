@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/rivo/uniseg"
 )
 
@@ -26,6 +27,7 @@ type Footer struct {
 	Color                           bool
 	ToolsOff                        bool
 	Style                           string
+	StatusRight                     string
 }
 
 // FormatTokens prints compact counts the same way pi's formatTokens does.
@@ -66,24 +68,27 @@ func RenderStatusBar(f Footer, width int) string {
 		return ""
 	}
 	left, percentAt := footerStats(f)
-	right := f.Model
+	right := f.StatusRight
+	if right == "" {
+		right = f.Model
+	}
 	if right == "" {
 		right = "no-model"
 	}
-	if f.Style != "chat-only" && f.Thinking != "" {
+	if f.StatusRight == "" && f.Style != "chat-only" && f.Thinking != "" {
 		if f.Thinking == "off" {
 			right += " • thinking off"
 		} else {
 			right += " • " + f.Thinking
 		}
 	}
-	if f.ToolsOff {
+	if f.StatusRight == "" && f.ToolsOff {
 		right += " • no-tools"
 	}
-	if f.Style == "brief" || f.Style == "detailed" {
+	if f.StatusRight == "" && (f.Style == "brief" || f.Style == "detailed") {
 		right += " • " + f.Style
 	}
-	if f.Provider != "" {
+	if f.StatusRight == "" && f.Provider != "" {
 		withProvider := "(" + f.Provider + ") " + right
 		if visibleWidth(left)+2+visibleWidth(withProvider) <= width {
 			right = withProvider
@@ -92,6 +97,9 @@ func RenderStatusBar(f Footer, width int) string {
 	line := placeFooter(left, right, width)
 	if f.Color {
 		line = colorizeStats(line, left, percentAt, f)
+		if pal := theme.Current(); pal.FooterBG != "" {
+			line = paintFooterBar(line, width, pal)
+		}
 	}
 	return line
 }
@@ -115,7 +123,7 @@ func RenderHeader(title, right string, width int, color bool) string {
 		pad = max(gap, width-leftWidth-visibleWidth(rightText))
 	}
 	if color {
-		styledLeft := "\x1b[1;35m" + left + "\x1b[0m"
+		styledLeft := "\x1b[" + theme.Current().Accent + "m" + left + "\x1b[0m"
 		if rightText == "" {
 			return styledLeft
 		}
@@ -193,19 +201,37 @@ func colorizeStats(line, left string, percentAt int, f Footer) string {
 	if f.ContextPercent != nil {
 		switch {
 		case *f.ContextPercent > 90:
-			colored = "\x1b[31m" + chip + "\x1b[39m"
+			colored = "\x1b[" + theme.Current().Error + "m" + chip + "\x1b[39m"
 		case *f.ContextPercent > 70:
-			colored = "\x1b[33m" + chip + "\x1b[39m"
+			colored = "\x1b[" + theme.Current().Warning + "m" + chip + "\x1b[39m"
 		}
 	}
 	return dimText(head) + colored + dimText(tail)
+}
+
+// paintFooterBar fills the whole status row with the theme's bar colors so the
+// pinned line reads as terminal chrome rather than transcript text.
+func paintFooterBar(line string, width int, pal theme.Theme) string {
+	if pad := width - visibleWidth(line); pad > 0 {
+		line += strings.Repeat(" ", pad)
+	}
+	base := "\x1b[" + pal.FooterFG + "m\x1b[" + pal.FooterBG + "m"
+	if pal.FooterFG == "" {
+		base = "\x1b[" + pal.FooterBG + "m"
+	}
+	// Re-apply the bar foreground after every inner reset so chips keep the
+	// bar's text color while the background stays filled.
+	if pal.FooterFG != "" {
+		line = strings.ReplaceAll(line, "\x1b[39m", "\x1b[39m\x1b["+pal.FooterFG+"m")
+	}
+	return base + line + "\x1b[0m"
 }
 
 func dimText(s string) string {
 	if s == "" {
 		return ""
 	}
-	return "\x1b[90m" + s + "\x1b[39m"
+	return "\x1b[" + theme.Current().Muted + "m" + s + "\x1b[39m"
 }
 
 func visibleWidth(s string) int {

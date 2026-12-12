@@ -73,7 +73,7 @@ func parseGitignoreLine(base, raw string) (gitignoreRule, bool) {
 	if hasSlash {
 		anchored = true
 	}
-	re, err := globToRegexp(line)
+	re, err := globToRegexp(line, false)
 	if err != nil {
 		return gitignoreRule{}, false
 	}
@@ -137,13 +137,14 @@ func (m *gitignoreMatcher) ignored(relSlash string, isDir bool) bool {
 // file basenames at any depth; patterns with '/' match relative slash paths.
 func compileGlob(pattern string) (func(relSlash string) bool, error) {
 	pattern = strings.TrimSpace(filepath.ToSlash(pattern))
-	pattern = strings.TrimPrefix(pattern, "./")
-	pattern = strings.TrimPrefix(pattern, "/")
+	for strings.HasPrefix(pattern, "./") {
+		pattern = pattern[2:]
+	}
 	if pattern == "" {
 		return nil, os.ErrInvalid
 	}
 	hasSlash := strings.Contains(pattern, "/")
-	re, err := globToRegexp(pattern)
+	re, err := globToRegexp(pattern, true)
 	if err != nil {
 		return nil, err
 	}
@@ -161,28 +162,61 @@ func compileGlob(pattern string) (func(relSlash string) bool, error) {
 	}, nil
 }
 
+// compileFindGlob follows Pi's find smart-case behavior. A trailing /** is
+// expanded to /**/* so a directory does not match its own descendant pattern.
+func compileFindGlob(pattern string) (func(relSlash string) bool, error) {
+	pattern = strings.TrimSpace(filepath.ToSlash(pattern))
+	if strings.HasSuffix(pattern, "/**") {
+		pattern += "/*"
+	}
+	caseInsensitive := strings.ToLower(pattern) == pattern
+	match, err := compileGlob(pattern)
+	if err != nil || !caseInsensitive {
+		return match, err
+	}
+	return func(relSlash string) bool { return match(strings.ToLower(relSlash)) }, nil
+}
+
 // globToRegexp converts a glob pattern supporting *, ?, **, and [...] classes
 // into an anchored regular expression matching slash-separated paths.
-func globToRegexp(pattern string) (*regexp.Regexp, error) {
+func globToRegexp(pattern string, alternation bool) (*regexp.Regexp, error) {
 	var b strings.Builder
 	b.WriteString("^")
+	braceDepth := 0
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
 		switch c {
 		case '\\':
 			if i+1 < len(pattern) {
 				i++
-				b.WriteString(regexp.QuoteMeta(string(pattern[i])))
+				b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
 			} else {
 				b.WriteString(`\\`)
 			}
+		case '{', '}', ',':
+			switch {
+			case alternation && c == '{':
+				braceDepth++
+				b.WriteString("(?:")
+			case braceDepth > 0 && c == '}':
+				braceDepth--
+				b.WriteByte(')')
+			case braceDepth > 0 && c == ',':
+				b.WriteByte('|')
+			default:
+				b.WriteString(regexp.QuoteMeta(string(c)))
+			}
 		case '*':
 			if i+1 < len(pattern) && pattern[i+1] == '*' {
+				start := i
 				// Collapse consecutive stars.
 				for i+1 < len(pattern) && pattern[i+1] == '*' {
 					i++
 				}
-				if i+1 < len(pattern) && pattern[i+1] == '/' {
+				wholeSegment := (start == 0 || pattern[start-1] == '/') && (i+1 == len(pattern) || pattern[i+1] == '/')
+				if !wholeSegment {
+					b.WriteString("[^/]*")
+				} else if i+1 < len(pattern) && pattern[i+1] == '/' {
 					// "**/foo" matches both "foo" and "a/b/foo".
 					i++
 					b.WriteString("(?:.*/)?")
@@ -218,7 +252,7 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 				i = end
 			}
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
 		}
 	}
 	b.WriteString("$")

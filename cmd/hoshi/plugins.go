@@ -46,9 +46,6 @@ func pluginIsInstalled(id string) bool {
 // Missing plugins override legacy enable preferences without downloading anything.
 func applyPluginAvailability(cfg *store.Settings) {
 	manager := pluginManager()
-	if _, err := manager.PackagePath("web-chat"); err != nil {
-		cfg.WebEnabled = false
-	}
 	if _, err := manager.PackagePath("vim-browser"); err != nil {
 		cfg.VimMode = false
 	}
@@ -187,8 +184,6 @@ func runPlugins(args []string, out, stderr io.Writer) int {
 			prefs := store.Store{Root: cfg.StateDir, Enabled: true}
 			if err := prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error {
 				switch id {
-				case "web-chat":
-					p.WebEnabled = &enabled
 				case "vim-browser":
 					p.VimMode = &enabled
 				case "xerj":

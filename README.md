@@ -15,7 +15,7 @@
 
 ### 阅读模式
 
-在 `/plugins` 插件页用空格勾选“阅读模式”，回车应用后确认下载启用；再次取消勾选可停用。输入时按 Esc，打开当前会话的只读浏览界面。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
+在 `/plugins` 插件页用空格勾选“阅读模式”，回车应用后确认下载启用；再次取消勾选可停用。空闲输入时按 Esc 打开当前会话的只读浏览界面；模型生成期间按 `v` 浏览，按 Esc 或 Ctrl+C 中断生成。`h/l` 左右移动，`j/k` 向下或向上翻页，方向键可逐行移动，`g/G` 跳到会话首尾。按 Esc、`q` 或 `A` 返回草稿原来的位置。完整按键见 [Vim 会话浏览手册](https://hoshi.iamcheyan.com/vim.html)。
 
 ## HX90 实测 · Qwen4
 
@@ -99,7 +99,7 @@ hoshi --export 9f42c8 notes.html
 - 用 /history 查看会话 ID。恢复会话时，可用 --model 指定本次使用的模型。
 - 可在启动时提供一条或多条消息，Hoshi 会依次发送。有终端时回答后进入交互界面。用 --print 只输出回答，错误写入标准错误。原有的 -p TEXT 和 --prompt TEXT 继续可用。用 -- 传入以连字符开头的消息。
 - @文件 会附到第一条消息，支持 UTF-8 文本、PNG 和 JPEG。
-- --session-id 接受完整的 32 位小写十六进制 ID，存在时恢复，缺少时以该 ID 创建。--session-dir 可指定专用的会话目录，请使用尚未创建或仅当前用户可访问的目录。--no-session 等同于 --no-history，用于临时聊天。
+- --session-id 接受完整的 32 位小写十六进制 ID，存在时恢复，缺少时以该 ID 创建。默认会话目录遵循 Pi 的项目编码路径规则，可用 --session-dir 覆盖。--no-session 在内存中运行一次会话，设置与模型偏好仍可保存。
 - --system-prompt TEXT 覆盖本次基础系统提示，可多次用 --append-system-prompt 追加文字或文件内容。--export 接受 Hoshi 会话 ID 或 Pi JSONL 路径，默认导出 HTML，也可指定 .md 路径。
 
 交互会话的首条成功消息会自动成为会话标题，手动命名的会话不会被覆盖。发送前显示输入 Token 估算及因预算限制省略的历史轮数。请求失败或被中断后，完整文字和图片附件会保留在输入草稿中，可编辑后重试。输入 /editor 可用 VISUAL（优先）或 EDITOR 编写长消息，编辑内容会载入输入框，确认后再按 Enter 发送。
@@ -129,13 +129,13 @@ hoshi --provider openai --model qwen2.5:1.5b
 
 ### 本地网页聊天
 
-先运行 `hoshi plugins install web-chat` 并用 `hoshi plugins enable web-chat` 显式启用页面资源插件。已有模型配置时，运行 `hoshi --web` 会在 `http://127.0.0.1:8765` 启动本机网页聊天。界面默认沿用 Hoshi 的语言设置，支持中文、英文和日文。网页会话侧栏可折叠，默认过滤未命名对话；支持按 Enter 发送、Ctrl+Enter 换行，生成期间会逐段显示回复并渲染 Markdown。网页显示当前模型和输入/输出 Token 数，可切换到本机 Ollama 中已安装的模型。支持上传 PNG/JPEG 图片和 UTF-8 文本文件（单个文件最大 16 MiB）。网页请求只发送聊天内容，不启用工作区工具、XERJ 或联网搜索。按 Ctrl+C 停止服务。
+网页聊天内置在主程序中，不需要安装插件。已有模型配置时，运行 `hoshi --web` 会在 `http://127.0.0.1:8765` 启动本机网页聊天。界面默认沿用 Hoshi 的语言设置，支持中文、英文和日文。网页会话侧栏可折叠，默认过滤未命名对话；支持按 Enter 发送、Ctrl+Enter 换行，生成期间会逐段显示回复并渲染 Markdown。网页显示当前模型和输入/输出 Token 数，可切换到本机 Ollama 中已安装的模型。支持上传 PNG/JPEG 图片和 UTF-8 文本文件（单个文件最大 16 MiB）。网页请求只发送聊天内容，不启用工作区工具、XERJ 或联网搜索。按 Ctrl+C 停止服务。
 
 需要时可用 `--web-addr 127.0.0.1:9000` 更换端口。服务只允许绑定 `localhost` 或回环 IP，并要求启用会话历史。
 
 默认连接 `http://localhost:11434/v1/chat/completions`。其他地址可用 `--endpoint` 指定完整 URL；仅回环地址允许 HTTP。已登记的云端供应商会从进程环境读取 API Key。供应商自动发现、环境变量和协议说明见下文。只返回非流式 JSON 的服务可在配置中设置 `[openai]` 的 `stream = false`。
 
-[配置示例](config.example.toml)以及既有配置、会话和偏好目录仍兼容 Python 版；默认读取 `~/.config/hoshi/config.toml`，状态保存在 `~/.local/state/hoshi` 及兼容端点的独立目录。`--no-history` 不读写历史或上次选择。已有旧配置及会话时，Hoshi 会按位置回退到旧目录。
+[Pi 兼容 JSON 配置示例](settings.example.json)可复制到 `~/.pi/agent/settings.json`，项目配置放在 `.pi/settings.json`。Pi 格式文件可共用，Hoshi 会应用已支持的字段；Hoshi 专属选项放在顶层 `hoshi` 对象下。配置层级和未支持字段的行为见[配置说明](docs/configuration.md)。旧版 `~/.config/hoshi/config.toml` 仍可读取。非会话状态默认保存在 `~/.local/state/hoshi`。新会话使用 Pi v3 JSONL，并保存在 Pi 默认项目会话目录。旧版 Hoshi 回合会话停止读取，原目录保留。--no-history 同时跳过会话历史与上次选择偏好。
 
 | 操作 | 命令或按键 |
 |---|---|
@@ -145,6 +145,8 @@ hoshi --provider openai --model qwen2.5:1.5b
 | 查看或切换模型推理 | `/think`、`/think on`、`/think off`、`/think auto` |
 | 省 Token 回答 | `/style brief`，要求模型优先给结论、保留必要细节并尽快结束 |
 | 回答风格 | `/style`、`/style brief`、`/style normal`、`/style detailed`、`/style chat-only`（也可用 `--style`） |
+| 配色主题 | `/theme [default|blue]`，或 `--theme blue`；默认沿用原配色，blue 参考 Vim 内置 blue |
+| 全屏界面 | 交互模式默认整屏（顶部栏 + 正文区 + 输入区 + 状态栏），背景随主题铺满；`--no-fullscreen` 或 `ui.fullscreen=false` 回到旧模式 |
 | 纯聊天与工具边界 | `/harness chat|readonly|full`（默认 readonly；full 可写文件和执行 shell，不是沙箱）；`--no-tools` 禁用工具，`--no-read-outside` 限制只读工具在工作区 |
 | XERJ | 在设置中选择开启、关闭并保留数据，或关闭并清除数据 |
 | 联网搜索 | 配置 `[search]` 或设置 `TAVILY_API_KEY` / `BRAVE_API_KEY` 后自动启用 |
@@ -203,13 +205,13 @@ Anthropic 使用原生 Messages API、x-api-key 鉴权和分页模型列表，�
 
 正常启动时会记住显式传入的后端、端点、AWS Region/Profile、推理模式、Token 上限、兼容后端超时和流式输出、工具开关、回答风格，以及是否保存图片。`/think off`、`/model` 和 `/lang` 的选择立即保存，不必先发送消息；重新启动会继续使用最后的选择。
 
-优先级是 **本次命令行参数 → 上次保存的选择 → TOML 配置 → 默认值**。模型按后端/端点分别记忆；语言与其他运行偏好在本机共享。图片缩放、系统提示词、价格等配置仍直接保存在 TOML 中，不复制聊天内容或 AWS 凭证。
+运行时选择优先于 Pi JSON 默认值；项目 JSON 覆盖用户 JSON，命令行参数覆盖配置。上次保存的模型选择仅在未设置 Pi `defaultModel` 时作为回退。语言与其他运行偏好保存在本机状态目录。Hoshi 专属的图片缩放、系统提示词和模型价格写在 JSON 的 `hoshi` 对象中，不复制聊天内容或云端凭证。
 
 运行偏好位于状态目录的 `runtime-preferences.json`（默认 `~/.local/state/hoshi/runtime-preferences.json`），权限为 `0600`；不会改写配置文件。删除这个文件即可恢复为 TOML/默认设置，模型和语言仍使用各自的旧偏好文件。`--help`、`--version`、`--current-model`、`--check-clipboard` 和 `update` 不会保存本次选项。
 
 `--no-history` 或 `[history] enabled = false` 仍是临时模式，不加载或保存这些偏好，也不会覆盖旧选择。可以用 `--stream=false` / `--stream=true` 切换并记住兼容后端是否流式输出，用 `--save-images=false` / `--save-images=true` 切换并记住图片保存开关；`--no-save-images` 等同于关闭图片保存。历史开关本身不自动记忆，以免一次临时会话永久关闭保存。
 
-只在发送时才请求模型。关闭工具时不发送工作区工具提示词。程序不重发历史图片、不自动总结，也不在后台检查更新。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`）。`/harness chat` 或 `--no-tools` 切换为纯聊天；`/harness full` 显式启用写入、编辑和 shell，直接以当前用户权限执行，并非沙箱。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
+只在发送时才请求模型。关闭工具时不发送工作区工具提示词。支持图片的后端会接收活动上下文中的历史图片。已知模型窗口的使用量达到阈值时，Hoshi 可自动压缩会话上下文。OpenAI 兼容、Anthropic 和 Bedrock 后端默认提供只读工作区工具（`ls`、`find`、`grep`、`read`）。`/harness chat` 或 `--no-tools` 切换为纯聊天；`/harness full` 显式启用写入、编辑和 shell，直接以当前用户权限执行，并非沙箱。工作区内写入免确认，工作区外写入需逐次确认；只读 shell 命令直接执行，删除、修改、联网及未知命令逐次确认。Hoshi 发送从当前上下文起点开始的完整对话。模型服务没有返回用量时显示未知。Windows 剪贴板需在有 Windows Terminal + WSL2 的机器上验收。
 
 ### Intel NPU
 
@@ -350,6 +352,6 @@ hx90 实测提问「你是谁？只用一句话回答」，模型已加载时约
 gh workflow run go-release.yml --ref main -f bump=patch
 ```
 
-工作流自动分配下一个 `vX.Y.Z`，把版本写入二进制并发布六个平台架构组合，同时附带 `hoshi-plugin-web-chat.zip`、`hoshi-plugin-vim-browser.zip` 和六个平台的 `hoshi-plugin-xerj-{os}-{arch}.zip`。`SHA256SUMS` 覆盖全部主程序和插件 ZIP。普通分支推送不会自动成为正式 Release。
+工作流自动分配下一个 `vX.Y.Z`，把版本写入二进制并发布六个平台架构组合，同时附带 `hoshi-plugin-vim-browser.zip` 和六个平台的 `hoshi-plugin-xerj-{os}-{arch}.zip`。`SHA256SUMS` 覆盖全部主程序和插件 ZIP。普通分支推送不会自动成为正式 Release。
 
 Web/Vim 插件只拆出页面资源和浏览行为配置，HTTP 服务、模型调用、终端输入与渲染基础机制仍在 Hoshi 核心。插件安装后默认关闭，需显式启用；管理命令、清单格式、许可证及本地打包方法见 [插件文档](docs/plugins.md)。

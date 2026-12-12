@@ -272,6 +272,7 @@ func downloadBytes(value int64) string {
 }
 
 func (a *app) pollBackground() string {
+	a.syncFrame()
 	if a.downloads == nil {
 		return ""
 	}

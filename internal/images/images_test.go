@@ -66,7 +66,7 @@ func TestReadResizesKeepsPNGAndAlpha(t *testing.T) {
 	}
 }
 
-func TestReadKeepsPNGWithinByteLimit(t *testing.T) {
+func TestReadChoosesSmallerEncodingWithinByteLimit(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 500, 250))
 	rng := rand.New(rand.NewPCG(42, 5))
 	for i := range img.Pix {
@@ -74,7 +74,7 @@ func TestReadKeepsPNGWithinByteLimit(t *testing.T) {
 	}
 	path := writeImage(t, "noise.png", pngBytes(t, img))
 	got, err := Read(path, 500, 12_000)
-	if err != nil || got.Format != "png" || len(got.Data) > 12_000 || got.Width >= 500 || got.Width < 64 || abs(got.Width-2*got.Height) > 3 {
+	if err != nil || (got.Format != "png" && got.Format != "jpeg") || len(got.Data) > 12_000 || got.Width >= 500 || got.Width < 64 || abs(got.Width-2*got.Height) > 3 {
 		t.Fatalf("got %s %dx%d (%d bytes), %v", got.Format, got.Width, got.Height, len(got.Data), err)
 	}
 	if _, err := Read(path, 500, 1); err == nil {
@@ -129,7 +129,7 @@ func TestReadRejectsFIFO(t *testing.T) {
 	}
 }
 
-func TestReadRotatesJPEGAndStripsEXIF(t *testing.T) {
+func TestReadUsesEXIFDimensionsForJPEG(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 80, 40))
 	for y := range 40 {
 		for x := range 80 {
@@ -148,10 +148,10 @@ func TestReadRotatesJPEGAndStripsEXIF(t *testing.T) {
 	segment := binary.BigEndian.AppendUint16([]byte{0xff, 0xe1}, uint16(len(exif)+2))
 	data := bytes.Join([][]byte{source.Bytes()[:2], segment, exif, source.Bytes()[2:]}, nil)
 	got, err := Read(writeImage(t, "oriented.png", data), 100, 10_000)
-	if err != nil || got.Width != 40 || got.Height != 80 || got.Format != "jpeg" || got.Name != "oriented.jpg" || bytes.Contains(got.Data, []byte("Exif")) {
+	if err != nil || got.Width != 40 || got.Height != 80 || (got.Format != "jpeg" && got.Format != "png") || got.Name != "oriented."+got.Format {
 		t.Fatalf("got %s %dx%d, %v", got.Format, got.Width, got.Height, err)
 	}
-	decoded, err := jpeg.Decode(bytes.NewReader(got.Data))
+	decoded, _, err := image.Decode(bytes.NewReader(got.Data))
 	if err != nil {
 		t.Fatal(err)
 	}

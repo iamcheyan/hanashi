@@ -218,6 +218,11 @@ type oaPayload struct {
 }
 
 func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) {
+	var err error
+	req, err = withPiContext(req)
+	if err != nil {
+		return oaPayload{}, err
+	}
 	p := oaPayload{Model: req.Model, MaxTokens: req.MaxOutput, Stream: stream}
 	switch req.Thinking {
 	case ThinkingOn:
@@ -238,23 +243,35 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 	for _, turn := range req.History {
 		p.Messages = append(p.Messages, oaMessage{Role: "user", Content: turn.User}, oaMessage{Role: "assistant", Content: turn.Assistant})
 	}
-	var content any = req.Text
-	if len(req.Images) != 0 {
-		parts := make([]oaPart, 0, len(req.Images)+1)
-		for _, img := range req.Images {
-			if img.Format != "png" && img.Format != "jpeg" {
-				return oaPayload{}, errors.New("the OpenAI-compatible backend accepts PNG and JPEG images only")
+	appendPrompt := func(prompt Prompt) error {
+		var content any = prompt.Text
+		if len(prompt.Images) != 0 {
+			parts := make([]oaPart, 0, len(prompt.Images)+1)
+			for _, img := range prompt.Images {
+				if img.Format != "png" && img.Format != "jpeg" {
+					return errors.New("the OpenAI-compatible backend accepts PNG and JPEG images only")
+				}
+				parts = append(parts, oaPart{Type: "image_url", Image: map[string]string{
+					"url": "data:image/" + img.Format + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
+				}})
 			}
-			parts = append(parts, oaPart{Type: "image_url", Image: map[string]string{
-				"url": "data:image/" + img.Format + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
-			}})
+			if hasText(prompt.Text) {
+				parts = append(parts, oaPart{Type: "text", Text: prompt.Text})
+			}
+			content = parts
 		}
-		if hasText(req.Text) {
-			parts = append(parts, oaPart{Type: "text", Text: req.Text})
-		}
-		content = parts
+		p.Messages = append(p.Messages, oaMessage{Role: "user", Content: content})
+		return nil
 	}
-	p.Messages = append(p.Messages, oaMessage{Role: "user", Content: content})
+	if err := appendPrompt(Prompt{Text: req.Text, Images: req.Images}); err != nil {
+		return oaPayload{}, err
+	}
+	for _, prompt := range req.InitialSteering {
+		if err := appendPrompt(prompt); err != nil {
+			return oaPayload{}, err
+		}
+	}
+
 	for _, turn := range req.ToolTurns {
 		calls := make([]oaToolCall, 0, len(turn.Calls))
 		for _, call := range turn.Calls {
@@ -279,6 +296,11 @@ func openAIPayload(req Request, stream bool, ollama ...bool) (oaPayload, error) 
 			parts = append(parts, oaPart{Type: "text", Text: "Image(s) returned by the read tool."})
 			p.Messages = append(p.Messages, oaMessage{Role: "user", Content: parts})
 		}
+		for _, prompt := range turn.Following {
+			if err := appendPrompt(prompt); err != nil {
+				return oaPayload{}, err
+			}
+		}
 	}
 	for _, tool := range req.Tools {
 		p.Tools = append(p.Tools, map[string]any{"type": "function", "function": map[string]any{
@@ -298,6 +320,7 @@ func (b *OpenAI) SupportsTools() bool { return b != nil }
 
 func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Result {
 	if b != nil && b.anthropic {
+		req.Provider, req.API = "anthropic", "anthropic-messages"
 		var reply reply
 		if err := ctx.Err(); err != nil {
 			return reply.result(ctx, "error", err)
@@ -315,9 +338,6 @@ func (b *OpenAI) Send(ctx context.Context, req Request, onText func(string)) Res
 			}
 			req.MaxOutput = limit
 		}
-	}
-	if len(req.Tools) == 0 || !req.hasToolHandler() || !b.SupportsTools() {
-		return b.sendOnce(ctx, req, onText)
 	}
 	return runToolLoop(ctx, req, onText, b.sendOnce)
 }
@@ -405,7 +425,7 @@ func (b *OpenAI) sendOnce(ctx context.Context, req Request, onText func(string))
 		if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity || response.StatusCode == http.StatusRequestEntityTooLarge {
 			return fail(openAIRejectionError(response.StatusCode, rejection, payload.ReasoningEffort != ""))
 		}
-		return fail(fmt.Errorf("OpenAI-compatible request failed (HTTP %d)", response.StatusCode))
+		return fail(providerHTTPError("OpenAI-compatible", response.StatusCode, readOpenAIRejection(response.Body)))
 	}
 	if response.ContentLength > maxResponse {
 		return fail(errOALimit)

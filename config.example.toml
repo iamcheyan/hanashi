@@ -8,6 +8,8 @@
 [chat]
 provider = "bedrock"     # "openai" 使用 OpenAI 兼容后端，"npu" 使用 Intel NPU
 system_prompt = ""       # 留空时不发送系统提示词
+# steering_mode = "one-at-a-time" # Enter: 插入，支持 all 批量发送
+# follow_up_mode = "one-at-a-time" # Alt+Enter: 后续，支持 all 批量发送
 # thinking = "off"       # 默认关闭思考；可改为 auto 或 on
 # harness = "readonly"  # chat: no tools; readonly (default): read tools; full: write/edit/shell (not sandboxed)
 # tools = true           # 默认启用只读工作区工具（ls / find / grep / read）；设为 false 仅纯聊天
@@ -26,15 +28,17 @@ system_prompt = ""       # 留空时不发送系统提示词
 
 [ui]
 language = "zh"          # 界面语言：zh（简体中文）、en（英语）、ja（日语）；不影响模型回复
+# theme = "default"      # 配色主题：default（原配色）或 blue（参考 Vim blue）；也可用 /theme 切换
+# fullscreen = true      # 全屏界面（类似 nvim）；设为 false 或启动加 --no-fullscreen 回到旧的滚动流
 # vim_mode = false       # 开启后用 Esc 浏览当前会话
 
 [history]
 enabled = true
-save_images = false      # false: 只保存附件名、尺寸、格式、字节数，不保存像素
+# Pi JSONL 会保存内嵌图片以便续聊。将 enabled 设为 false 可关闭会话写盘。
 
 [images]
-max_edge = 1568
-max_bytes = 1500000
+max_edge = 2000
+max_bytes = 3538943
 
 # 可选：工作区检索。默认关闭，可用 /index enable 开启本机 XERJ。
 # 若填写自定义 endpoint 和 model，则改用该向量服务。

@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,94 +25,123 @@ var ripgrepPath = sync.OnceValue(func() string {
 	return path
 })
 
-func findWithRipgrep(ctx context.Context, root, absDir string, matchGlob func(string) bool, limit, maxChars int) (string, bool) {
-	rg := ripgrepPath()
-	if rg == "" {
-		return "", false
-	}
-	cmd := exec.CommandContext(ctx, rg,
-		"--files",
-		"--hidden",
-		"--no-require-git",
-		"--color=never",
-		"--glob", "!.git",
-		"--glob", "!.git/**",
-	)
-	cmd.Dir = absDir
-	stdout, err := cmd.StdoutPipe()
+// findWithFD uses the same native glob engine as Pi when fd is installed.
+func findWithFD(ctx context.Context, root, dir, pattern string, limit, maxBytes int, allowOutside bool) (string, bool) {
+	fd, err := exec.LookPath("fd")
 	if err != nil {
 		return "", false
 	}
-	if err := cmd.Start(); err != nil {
-		return "", false
+	if runtime.GOOS == "windows" {
+		pattern = strings.ReplaceAll(pattern, "\\", "/")
 	}
-
-	var matches []string
-	truncated := false
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		relBaseSlash := filepath.ToSlash(strings.TrimPrefix(scanner.Text(), "./"))
-		if relBaseSlash == "" {
-			continue
-		}
-		absPath := filepath.Join(absDir, filepath.FromSlash(relBaseSlash))
-		relRoot, err := filepath.Rel(root, absPath)
-		if err != nil {
-			continue
-		}
-		relRootSlash := filepath.ToSlash(relRoot)
-		if hasDeniedSegment(relRootSlash) {
-			continue
-		}
-		if matchGlob(relBaseSlash) || matchGlob(relRootSlash) {
-			matches = append(matches, relRootSlash)
-			if len(matches) >= limit {
-				truncated = true
-				break
-			}
-		}
+	for strings.HasPrefix(pattern, "./") {
+		pattern = pattern[2:]
 	}
-	_, _ = io.Copy(io.Discard, stdout)
-	waitErr := cmd.Wait()
-	if ctx.Err() != nil {
-		return "", false
-	}
-	if !truncated && waitErr != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(waitErr, &exitErr) || exitErr.ExitCode() != 1 {
-			return "", false
-		}
-	}
-	if len(matches) == 0 {
-		return "No files found matching pattern.\n", true
-	}
-	sort.Strings(matches)
-	var out strings.Builder
-	shown := 0
-	for _, m := range matches {
-		line := m + "\n"
-		if out.Len()+len(line) > maxChars {
-			truncated = true
+	args := []string{"--color=never", "--hidden", "--print0", "--exclude", ".git"}
+	insideRepo := false
+	for path := dir; ; path = filepath.Dir(path) {
+		if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+			insideRepo = true
 			break
 		}
-		out.WriteString(line)
-		shown++
+		if filepath.Dir(path) == path {
+			break
+		}
 	}
-	if truncated {
-		fmt.Fprintf(&out, "[truncated at %d results; narrow pattern or path]\n", shown)
+	if !insideRepo {
+		args = append(args, "--no-require-git")
 	}
-	return out.String(), true
-}
-
-func grepWithRipgrep(ctx context.Context, root, absTarget, relTarget string, isDir bool, args grepArgs, limit, maxChars, maxLineChars int) (string, bool) {
-	rg := ripgrepPath()
-	if rg == "" {
+	var matchPath func(string) bool
+	absolutePattern := filepath.IsAbs(pattern)
+	if runtime.GOOS == "windows" && strings.Contains(pattern, "/") {
+		// Enumerate with fd because Windows versions disagree on full-path globs.
+		matchPath, err = compileFindGlob(pattern)
+		if err != nil {
+			return "", false
+		}
+		pattern = ""
+	} else {
+		args = append(args, "--glob")
+		if pattern == strings.ToLower(pattern) {
+			args = append(args, "--ignore-case")
+		}
+	}
+	if matchPath == nil && strings.Contains(pattern, "/") {
+		args = append(args, "--full-path")
+		if !absolutePattern {
+			escape := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]", "{", "\\{", "}", "\\}")
+			pattern = escape.Replace(strings.TrimRight(filepath.ToSlash(dir), "/")) + "/" + pattern
+		}
+	}
+	cmd := exec.CommandContext(ctx, fd, append(args, "--", pattern, dir)...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
 		return "", false
 	}
+	var matches []string
+	scanner := bufio.NewScanner(stdout)
+	scanner.Split(splitNullPath)
+	for scanner.Scan() {
+		path := filepath.Clean(scanner.Text())
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || rel == "." || !pathInside(dir, path) || !symlinkAllowed(root, path, allowOutside) {
+			continue
+		}
+		result := filepath.ToSlash(rel)
+		if matchPath != nil {
+			candidate := result
+			if absolutePattern {
+				candidate = filepath.ToSlash(path)
+			}
+			if !matchPath(candidate) {
+				continue
+			}
+		}
+		if strings.HasSuffix(filepath.ToSlash(scanner.Text()), "/") {
+			result += "/"
+		}
+		matches = append(matches, result)
+		if len(matches) > limit {
+			_ = cmd.Process.Kill()
+			break
+		}
+	}
+	if scanner.Err() != nil {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil || scanner.Err() != nil || waitErr != nil && len(matches) <= limit {
+		return "", false
+	}
+	var notices []string
+	if len(matches) > limit {
+		matches = matches[:limit]
+		notices = append(notices, fmt.Sprintf("%d results limit reached. Use limit=%d for more, or refine pattern", limit, limit*2))
+	}
+	if len(matches) == 0 {
+		return "No files found matching pattern", true
+	}
+	return formatPiToolLines(matches, notices, maxBytes), true
+}
+
+func splitNullPath(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if end := bytes.IndexByte(data, 0); end >= 0 {
+		return end + 1, data[:end], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
+func grepWithRipgrep(ctx context.Context, absTarget string, isDir bool, args grepArgs, limit, maxChars, maxLineChars int) (string, bool, error) {
+	rg := ripgrepPath()
+	if rg == "" {
+		return "", false, nil
+	}
 	rgArgs := []string{
-		"--no-heading",
-		"--with-filename",
+		"--json",
+		"--no-config",
 		"--line-number",
 		"--color=never",
 		"--hidden",
@@ -125,7 +157,18 @@ func grepWithRipgrep(ctx context.Context, root, absTarget, relTarget string, isD
 		rgArgs = append(rgArgs, "--fixed-strings")
 	}
 	if g := strings.TrimSpace(args.Glob); g != "" {
-		rgArgs = append(rgArgs, "--glob", g)
+		prefix := ""
+		if strings.HasPrefix(g, "!") {
+			prefix, g = "!", g[1:]
+		}
+		for strings.HasPrefix(g, "./") {
+			g = g[2:]
+		}
+		rgArgs = append(rgArgs, "--glob", prefix+g)
+	}
+	contextLines := grepContextLines(args.Context)
+	if contextLines > 0 {
+		rgArgs = append(rgArgs, "--context", strconv.Itoa(contextLines))
 	}
 	rgArgs = append(rgArgs, "--", args.Pattern)
 	cmdDir := absTarget
@@ -138,47 +181,62 @@ func grepWithRipgrep(ctx context.Context, root, absTarget, relTarget string, isD
 
 	cmd := exec.CommandContext(ctx, rg, rgArgs...)
 	cmd.Dir = cmdDir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", false
+		return "", false, nil
 	}
 	if err := cmd.Start(); err != nil {
-		return "", false
+		return "", false, nil
 	}
 
-	var out strings.Builder
-	matchCount := 0
-	truncated := false
+	var rows []string
+	var lastFile string
+	matchCount, trailingEnd, outputBytes := 0, 0, 0
+	moreMatches, stopped, linesTruncated := false, false, false
 	reader := bufio.NewReaderSize(stdout, 64*1024)
 	for {
-		rawLine, readErr := reader.ReadString('\n')
-		if len(rawLine) > 0 {
-			line := strings.TrimRight(rawLine, "\r\n")
-			filePart, rest, ok := strings.Cut(line, ":")
-			if ok {
-				numPart, textPart, ok2 := strings.Cut(rest, ":")
-				if ok2 {
-					relRootSlash := relTarget
-					if isDir {
-						cleanFile := strings.TrimPrefix(filepath.ToSlash(filePart), "./")
-						absFile := filepath.Join(absTarget, filepath.FromSlash(cleanFile))
-						if rel, err := filepath.Rel(root, absFile); err == nil {
-							relRootSlash = filepath.ToSlash(rel)
-						}
-					}
-					if !hasDeniedSegment(relRootSlash) {
-						formatted := fmt.Sprintf("%s:%s:%s\n", relRootSlash, numPart, truncateRunes(textPart, maxLineChars))
-						if out.Len()+len(formatted) > maxChars {
-							truncated = true
-							break
-						}
-						out.WriteString(formatted)
-						matchCount++
-						if matchCount >= limit {
-							truncated = true
-							break
-						}
-					}
+		raw, readErr := reader.ReadBytes('\n')
+		var event struct {
+			Type string
+			Data struct {
+				Path, Lines ripgrepText
+				Number      int `json:"line_number"`
+			}
+		}
+		if json.Unmarshal(raw, &event) == nil && (event.Type == "match" || event.Type == "context") {
+			file := event.Data.Path.decode()
+			number := event.Data.Number
+			isMatch := event.Type == "match"
+			inWindow := file == lastFile && number <= trailingEnd
+			if matchCount < limit || inWindow {
+				name := filepath.Base(file)
+				if isDir {
+					name = strings.TrimPrefix(filepath.ToSlash(file), "./")
+				}
+				sep := "-"
+				if isMatch && matchCount < limit {
+					sep = ":"
+				}
+				line := strings.TrimSuffix(strings.TrimSuffix(event.Data.Lines.decode(), "\n"), "\r")
+				short := truncateGrepLine(line, maxLineChars)
+				linesTruncated = linesTruncated || short != line
+				if outputBytes-1 <= maxChars {
+					row := fmt.Sprintf("%s%s%d%s %s", name, sep, number, sep, short)
+					rows = append(rows, row)
+					outputBytes += len(row) + 1
+				}
+			}
+			if isMatch && matchCount < limit {
+				matchCount++
+				lastFile, trailingEnd = file, number+contextLines
+			} else if matchCount == limit {
+				moreMatches = moreMatches || isMatch
+				if moreMatches && !(inWindow && number < trailingEnd) {
+					stopped = true
+					_ = cmd.Process.Kill()
+					break
 				}
 			}
 		}
@@ -186,22 +244,36 @@ func grepWithRipgrep(ctx context.Context, root, absTarget, relTarget string, isD
 			break
 		}
 	}
-	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
-		return "", false
+		return "", true, ctx.Err()
 	}
-	if !truncated && waitErr != nil {
+	if !stopped && waitErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(waitErr, &exitErr) || exitErr.ExitCode() != 1 {
-			return "", false
+			if message := strings.TrimSpace(stderr.String()); message != "" {
+				return "", true, fmt.Errorf("ripgrep failed: %s", truncateRunes(clean(message), 1000))
+			}
+			return "", true, waitErr
 		}
 	}
 	if matchCount == 0 {
-		return "No matches found.\n", true
+		return "No matches found", true, nil
 	}
-	if truncated {
-		fmt.Fprintf(&out, "[truncated at %d matches; narrow path, glob, or pattern]\n", matchCount)
+	var notices []string
+	if moreMatches {
+		notices = append(notices, fmt.Sprintf("%d matches limit reached. Use limit=%d for more, or refine pattern", limit, limit*2))
 	}
-	return out.String(), true
+	return formatGrepRows(rows, notices, maxChars, maxLineChars, linesTruncated), true, nil
+}
+
+// Ripgrep encodes invalid UTF-8 as base64 in JSON events.
+type ripgrepText struct{ Text, Bytes string }
+
+func (t ripgrepText) decode() string {
+	if t.Bytes == "" {
+		return t.Text
+	}
+	data, _ := base64.StdEncoding.DecodeString(t.Bytes)
+	return strings.ToValidUTF8(string(data), "�")
 }

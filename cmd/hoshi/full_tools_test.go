@@ -17,7 +17,8 @@ import (
 
 func callFullTool(ctx context.Context, name string, args any) (string, error) {
 	raw, _ := json.Marshal(args)
-	return fullToolHandler(ctx, chat.ToolCall{Name: name, Arguments: string(raw)})
+	out, err := fullToolHandler(ctx, chat.ToolCall{Name: name, Arguments: string(raw)})
+	return out.Text, err
 }
 
 func TestFullWriteCreatesParentsOverwritesAndAllowsOutside(t *testing.T) {
@@ -91,7 +92,6 @@ func TestFullEditValidationLeavesOriginalIntact(t *testing.T) {
 	chdirTempWorkspace(t)
 	original := "ababa\nunique\nother\n"
 	tests := []any{
-		[]map[string]any{{"oldText": "aba", "newText": "x"}}, // overlapping occurrences
 		[]map[string]any{{"oldText": "unique", "newText": "x"}, {"oldText": "nique", "newText": "y"}},
 		[]map[string]any{{"oldText": "unique", "newText": "x"}, {"oldText": "missing", "newText": "y"}},
 		[]map[string]any{{"oldText": "unique"}},
@@ -110,6 +110,21 @@ func TestFullEditValidationLeavesOriginalIntact(t *testing.T) {
 		if string(data) != original {
 			t.Fatalf("failed edit mutated file: %q", data)
 		}
+	}
+}
+
+func TestFullEditCountsOverlappingOccurrencesLikePi(t *testing.T) {
+	chdirTempWorkspace(t)
+	if err := os.WriteFile("file", []byte("ababa\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := callFullTool(context.Background(), "edit", map[string]any{"path": "file", "edits": []map[string]string{{"oldText": "aba", "newText": "x"}}})
+	if err != nil || result != "Successfully replaced 1 block(s) in file." {
+		t.Fatalf("Pi-compatible overlapping substring count: %+v %v", result, err)
+	}
+	data, err := os.ReadFile("file")
+	if err != nil || string(data) != "xba\n" {
+		t.Fatalf("content=%q err=%v", data, err)
 	}
 }
 
@@ -189,4 +204,80 @@ func TestFullShellTruncationPersistsFullOutput(t *testing.T) {
 			t.Fatalf("full output bytes=%d err=%v", len(data), err)
 		}
 	}
+}
+
+func TestPiEditAcceptsLegacyArgumentsAndKeepsBOMAndCRLF(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.txt")
+	original := []byte("\uFEFFfirst\r\nold value\r\nlast\r\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	arguments, err := json.Marshal(map[string]string{"path": path, "oldText": "old value", "newText": "new value\nsecond line"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runEditTool(context.Background(), string(arguments)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("\uFEFFfirst\r\nnew value\r\nsecond line\r\nlast\r\n")
+	if string(got) != string(want) {
+		t.Fatalf("legacy edit changed BOM or untouched line endings: %q", got)
+	}
+}
+
+func TestPiEditFuzzyMatchesTypographyAndPreservesUntouchedLineEndings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fuzzy.txt")
+	original := "first\r\nconst name = “value” — old   \r\nlast\r\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	arguments, err := json.Marshal(map[string]any{
+		"path":    path,
+		"oldText": "const name = \"value\" - old\n",
+		"newText": "const name = \"value\" - new\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runEditTool(context.Background(), string(arguments)); err != nil {
+		t.Fatalf("fuzzy edit failed: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "first\r\nconst name = \"value\" - new\r\nlast\r\n"
+	if string(got) != want {
+		t.Fatalf("fuzzy edit changed unexpected bytes: %q", got)
+	}
+}
+
+func TestPiEditAcceptsObjectAndStringEditForms(t *testing.T) {
+	for _, editValue := range []string{"{\"oldText\":\"old\",\"newText\":\"new\"}", "\"[{\\\"oldText\\\":\\\"old\\\",\\\"newText\\\":\\\"new\\\"}]\""} {
+		path := filepath.Join(t.TempDir(), "edit.txt")
+		if err := os.WriteFile(path, []byte("old\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		arguments := []byte("{\"path\":" + string(mustJSON(t, path)) + ",\"edits\":" + editValue + "}")
+		if _, err := runEditTool(context.Background(), string(arguments)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !strings.HasPrefix(string(got), "new") {
+			t.Fatalf("edit form %s produced %q, %v", editValue, got, err)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, value string) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

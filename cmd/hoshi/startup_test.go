@@ -87,7 +87,19 @@ func TestStartupSessionAndPrint(t *testing.T) {
 	}
 	invoke("--fork", id, "--name", "Branch", "--print", "forked turn")
 	request()
-	h := store.Store{Root: root, Enabled: true}
+	temporary := filepath.Join(t.TempDir(), "must-not-exist.jsonl")
+	invoke("--no-session", "--session", temporary, "--model", "fixture.old", "--print", "in memory")
+	if req := request(); len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Content != "in memory" {
+		t.Fatalf("unexpected temporary request: %+v", req)
+	}
+	if _, err := os.Stat(temporary); !os.IsNotExist(err) {
+		t.Fatalf("temporary session touched the named session file: %v", err)
+	}
+	settings, err := store.Load(store.Options{})
+	if err != nil || (store.Store{Root: settings.StateDir, Enabled: true}).LastModel() != "fixture.old" {
+		t.Fatalf("temporary session should retain the model preference: settings=%+v err=%v", settings, err)
+	}
+	h := store.Store{Root: root, PiDir: root, Enabled: true}
 	sessions, err := h.ListTranscripts("")
 	if err != nil || len(sessions) != 2 || sessions[0].Name != "Branch" || len(sessions[0].Turns) != 5 || len(sessions[1].Turns) != 4 {
 		t.Fatalf("fork did not create an independent session: %+v, %v", sessions, err)

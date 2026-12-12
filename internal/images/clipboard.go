@@ -70,14 +70,20 @@ exit 0
 // Paste explicitly reads an image from the system clipboard. It does not query
 // clipboard text. ctx can cancel the clipboard read before its deadline.
 func Paste(ctx context.Context, maxEdge, maxBytes int) (chat.Image, error) {
-	if err := checkLimits(maxEdge, maxBytes); err != nil {
+	return PasteWithOptions(ctx, ResizeOptions{MaxWidth: maxEdge, MaxHeight: maxEdge, MaxBytes: maxBytes, JPEGQuality: 80})
+}
+
+// PasteWithOptions applies the selected model's image resize profile.
+func PasteWithOptions(ctx context.Context, options ResizeOptions) (chat.Image, error) {
+	if err := checkResizeOptions(options); err != nil {
 		return chat.Image{}, err
 	}
 	data, err := readSystemClipboard(ctx)
 	if err != nil {
 		return chat.Image{}, err
 	}
-	return prepare(data, "clipboard.png", false, maxEdge, maxBytes)
+	image, _, err := prepareImage(data, "clipboard.png", false, options, true)
+	return image, err
 }
 
 func readWindowsClipboard(ctx context.Context) ([]byte, error) {

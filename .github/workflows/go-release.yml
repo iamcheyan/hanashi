@@ -164,8 +164,8 @@ jobs:
           done
           test "$(find . -maxdepth 1 -type f -name 'hoshi-*' ! -name 'hoshi-plugin-*' | wc -l)" -eq "${#expected[@]}"
           plugins=(
-            hoshi-plugin-web-chat.zip
             hoshi-plugin-vim-browser.zip
+            hoshi-plugin-ollama-model-search.zip
             hoshi-plugin-xerj-linux-amd64.zip
             hoshi-plugin-xerj-linux-arm64.zip
             hoshi-plugin-xerj-windows-amd64.zip
@@ -196,7 +196,7 @@ jobs:
           created=$(gh api "repos/$repo/git/refs" --method POST -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA" --jq '.object.sha')
           test "$created" = "$GITHUB_SHA"
           gh release create "$VERSION" --repo "$repo" --verify-tag --target "$GITHUB_SHA" --latest \
-            --title "$VERSION" --notes "Linux, Windows, and macOS amd64/arm64 builds plus optional Web Chat, Vim Browser, and pinned XERJ plugin archives from commit $GITHUB_SHA. SHA256SUMS covers all binaries and plugin ZIPs." \
+            --title "$VERSION" --notes "Linux, Windows, and macOS amd64/arm64 builds plus optional Web Chat, Vim Browser, Ollama Model Search, and pinned XERJ plugin archives from commit $GITHUB_SHA. SHA256SUMS covers all binaries and plugin ZIPs." \
             dist/hoshi-linux-amd64 dist/hoshi-linux-arm64 \
             dist/hoshi-windows-amd64.exe dist/hoshi-windows-arm64.exe \
             dist/hoshi-darwin-amd64 dist/hoshi-darwin-arm64 \

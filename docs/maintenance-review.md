@@ -22,7 +22,7 @@ Cross-compilation does not replace execution on Windows or macOS. Browser smoke 
 
 ## Remaining Work
 
-- Web Chat and Vim Browser currently externalize resources, not their complete implementations. HTTP/model handling and terminal browsing still live in the host. See `plugins.md` for the exact boundary.
+- Web chat is now a bundled default feature: the page is embedded in the binary and `/web` needs no plugin. Vim Browser still externalizes resources only; terminal browsing remains in the host. See `plugins.md` for the Vim/XERJ boundary.
 - Validate plugin installation against actual GitHub release assets after publishing them. Offline lifecycle tests do not validate the production download path.
 - Isolated PTY confirmed notification rendering and the harness menu; complete visual acceptance during resize, selection and Vim browsing remains.
 - Project-scoped Pi session discovery handles nested sessions and preserves ordinary flat IDs; regression tests reject escaping paths and symlinks. Continue checking real nested sessions when available.

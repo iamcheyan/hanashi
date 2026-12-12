@@ -18,6 +18,17 @@ import (
 
 type testBackend struct{ requests []chat.Request }
 
+func TestFullscreenHeaderIncludesVersionAndCompactHelp(t *testing.T) {
+	a := &app{session: store.Session{Name: "Session title"}}
+	line := a.headerBar(96)
+	if !strings.Contains(line, "hoshi "+version) || !strings.Contains(line, "Ctrl+C") || !strings.Contains(line, "/") {
+		t.Fatalf("header missing version or key hints: %q", line)
+	}
+	if strings.Contains(line, "recently updated") || strings.Contains(line, "最近更新") {
+		t.Fatalf("header must not invent release notes: %q", line)
+	}
+}
+
 func TestClearKeepsSessionAndContext(t *testing.T) {
 	var out bytes.Buffer
 	h := store.Store{Root: t.TempDir(), Enabled: true}
@@ -149,6 +160,7 @@ func TestThinkChoiceSurvivesRestartWithoutSending(t *testing.T) {
 }
 
 func TestStartupChoicesAreRememberedAndPrivateModeDoesNotOverwrite(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	stream, save := false, true
@@ -166,7 +178,7 @@ func TestStartupChoicesAreRememberedAndPrivateModeDoesNotOverwrite(t *testing.T)
 		t.Fatalf("settings not restored: %+v, %v, %s", restarted, err, &out)
 	}
 	if got := (store.Store{Root: restarted.ConversationDir, Enabled: true}).LastModel(); got != "fixture.model" {
-		t.Fatalf("model not remembered: %q", got)
+		t.Fatalf("model not remembered: %q (initial=%q endpoint=%q restarted=%q endpoint=%q model=%q output=%q)", got, cfg.ConversationDir, cfg.Endpoint, restarted.ConversationDir, restarted.Endpoint, restarted.Model, out.String())
 	}
 	private, err := store.Load(store.Options{NoHistory: true, Thinking: "on"})
 	if err != nil {

@@ -21,6 +21,25 @@ func (b replyBackend) Send(ctx context.Context, req chat.Request, emit func(stri
 	return b(ctx, req, emit)
 }
 
+func TestFullscreenPreviewKeepsMultipleRowsBeforeCompletion(t *testing.T) {
+	var frames [][]string
+	p := replyPreview{immediate: true, render: func(s string) string { return s },
+		paint: func(rows []string) { frames = append(frames, append([]string(nil), rows...)) }}
+	p.feed("first\nsecond\nthird")
+	if len(frames) != 1 || strings.Join(frames[0], "\n") != "first\nsecond\nthird" {
+		t.Fatalf("stream lost earlier rows: %q", frames)
+	}
+	p.last = time.Now().Add(-previewInterval)
+	p.feed("\nfourth")
+	if len(frames[1]) != 4 {
+		t.Fatalf("stream did not grow: %q", frames[1])
+	}
+	p.clear()
+	if len(frames[2]) != 0 || p.rows != 0 {
+		t.Fatal("preview did not clear")
+	}
+}
+
 func TestStreamRendersMarkdownWithoutRepeatingFullScreenClear(t *testing.T) {
 	renderer := newReplyRenderer(80)
 	var out bytes.Buffer

@@ -8,6 +8,7 @@ import (
 )
 
 func TestHarnessConfig(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "config.toml")
 	for _, tc := range []struct {
@@ -38,6 +39,7 @@ func TestHarnessConfig(t *testing.T) {
 }
 
 func TestHarnessPreferencesPrecedence(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "config.toml")

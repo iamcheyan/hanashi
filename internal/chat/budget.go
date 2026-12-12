@@ -31,6 +31,21 @@ func EstimateInput(req Request) int {
 			total++
 		}
 	}
+	for _, message := range req.Context {
+		size := uint64(8) + textTokens(message.Summary) + textTokens(message.Output)
+		for _, block := range message.ContentBlocks() {
+			size += textTokens(block.Text) + textTokens(block.Thinking) + textTokens(string(block.Arguments))
+		}
+		for _, section := range message.Sections {
+			if section.Text != nil {
+				size += textTokens(*section.Text)
+			}
+		}
+		if size >= math.MaxInt-total {
+			return math.MaxInt
+		}
+		total += size
+	}
 	for _, turn := range req.History {
 		cost := 16 + textTokens(turn.User) + textTokens(turn.Assistant)
 		if cost >= math.MaxInt-total {

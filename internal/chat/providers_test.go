@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 func clearProviderEnv(t *testing.T) {
@@ -174,5 +176,62 @@ func TestAnthropicDefaultUsesAdvertisedOutputLimit(t *testing.T) {
 	b := NewOpenAI(server.URL+"/v1/chat/completions", false)
 	if result := b.Send(context.Background(), Request{Model: "claude-example", Text: "test"}, nil); result.Err != nil || result.Text != "ok" {
 		t.Fatalf("unexpected response: %+v", result)
+	}
+}
+
+func TestAnthropicReplaysPiThinkingForSameModel(t *testing.T) {
+	clearProviderEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Model    string
+			Messages []struct{ Content json.RawMessage }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || len(payload.Messages) != 3 {
+			t.Errorf("unexpected messages: %+v (%v)", payload, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var blocks []anthropicBlock
+		if err := json.Unmarshal(payload.Messages[1].Content, &blocks); err != nil {
+			t.Error(err)
+		}
+		if payload.Model == "claude-fixture" {
+			if len(blocks) != 3 || blocks[0].Type != "thinking" || blocks[0].Thinking == nil || *blocks[0].Thinking != "thinking text" || blocks[0].Signature != "signed-value" || blocks[1].Type != "redacted_thinking" || blocks[1].Data != "encrypted-value" || blocks[2].Text != "prior answer" {
+				t.Errorf("signed Anthropic blocks not replayed in order: %+v", blocks)
+			}
+		} else if len(blocks) != 1 || blocks[0].Text != "prior answer" {
+			t.Errorf("thinking crossed model boundary: %+v", blocks)
+		}
+		fmt.Fprint(w, "{\"type\":\"message\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"new thought\",\"signature\":\"new signature\"},{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\"}")
+	}))
+	defer server.Close()
+	t.Setenv("ANTHROPIC_BASE_URL", server.URL+"/v1")
+	backend := NewOpenAI(server.URL+"/v1/chat/completions", false)
+	assistant := pimsg.Message{Role: pimsg.RoleAssistant, API: "anthropic-messages", Provider: "anthropic", Model: "claude-fixture", StopReason: pimsg.StopStop}
+	assistant.SetContentBlocks([]pimsg.Content{
+		{Type: pimsg.BlockThinking, Thinking: "thinking text", ThinkingSignature: "signed-value"},
+		{Type: pimsg.BlockThinking, Redacted: true, ThinkingSignature: "encrypted-value"},
+		{Type: pimsg.BlockText, Text: "prior answer"},
+	})
+	for _, model := range []string{"claude-fixture", "claude-other"} {
+		var persisted pimsg.Message
+		var visible strings.Builder
+		result := backend.Send(context.Background(), Request{
+			Model: model, Text: "continue", MaxOutput: 128,
+			Context: []pimsg.Message{PiUserMessage(Prompt{Text: "first question"}), assistant},
+			OnMessage: func(message pimsg.Message) error {
+				if message.Role == pimsg.RoleAssistant {
+					persisted = message
+				}
+				return nil
+			},
+		}, func(text string) { visible.WriteString(text) })
+		if result.Err != nil || result.Text != "ok" {
+			t.Fatalf("model %s: %+v", model, result)
+		}
+		blocks := persisted.ContentBlocks()
+		if visible.String() != "ok" || persisted.Provider != "anthropic" || len(blocks) != 2 || blocks[0].Thinking != "new thought" || blocks[0].ThinkingSignature != "new signature" {
+			t.Fatalf("thinking not preserved from response: %+v", persisted)
+		}
 	}
 }

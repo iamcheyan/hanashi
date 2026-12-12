@@ -40,26 +40,6 @@ func (a *app) refreshPluginState(id string, enabled bool) error {
 		if err := a.saveXerjEnabled(enabled); err != nil {
 			return err
 		}
-	case "web-chat":
-		if !enabled {
-			if err := stopDetachedWebService(a.cfg); err != nil {
-				return err
-			}
-		}
-		if enabled {
-			cfg := a.cfg
-			cfg.WebEnabled = true
-			if err := startDetachedWebService(cfg, a.history, a.backend, a.session.Model, a.lang); err != nil {
-				return err
-			}
-		}
-		if err := a.prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.WebEnabled = &enabled; return nil }); err != nil {
-			if enabled {
-				_ = stopDetachedWebService(a.cfg)
-			}
-			return err
-		}
-		a.cfg.WebEnabled = enabled
 	}
 	return nil
 }

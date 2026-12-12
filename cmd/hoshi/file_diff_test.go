@@ -2,26 +2,38 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/iamcheyan/hoshi/internal/chat"
 )
 
 func TestFullToolsShowDiffOutsideGit(t *testing.T) {
 	dir := t.TempDir() // no .git
 	path := filepath.Join(dir, "notes.txt")
-	result, err := callFullTool(context.Background(), "write", map[string]any{"path": path, "content": "alpha\nbeta\n"})
-	if err != nil || !strings.Contains(result, "(new file)") || !strings.Contains(result, "+alpha") || !strings.Contains(result, "+beta") {
-		t.Fatalf("new file diff: %q %v", result, err)
+	call := func(name string, args any) (chat.ToolOutput, error) {
+		raw, _ := json.Marshal(args)
+		return fullToolHandler(context.Background(), chat.ToolCall{Name: name, Arguments: string(raw)})
 	}
-	result, err = callFullTool(context.Background(), "edit", map[string]any{"path": path, "edits": []map[string]string{{"oldText": "beta", "newText": "gamma"}}})
-	if err != nil || !strings.Contains(result, "-beta") || !strings.Contains(result, "+gamma") {
-		t.Fatalf("edit diff: %q %v", result, err)
+	result, err := call("write", map[string]any{"path": path, "content": "alpha\nbeta\n"})
+	if err != nil || result.Text != "Successfully wrote to "+path || len(result.Details) != 0 || !strings.Contains(result.Preview, "(new file)") || !strings.Contains(result.Preview, "+alpha") || !strings.Contains(result.Preview, "+beta") {
+		t.Fatalf("new file diff: %+v %v", result, err)
 	}
-	result, err = callFullTool(context.Background(), "write", map[string]any{"path": path, "content": "new\n"})
-	if err != nil || !strings.Contains(result, "-alpha") || !strings.Contains(result, "+new") {
-		t.Fatalf("overwrite diff: %q %v", result, err)
+	result, err = call("edit", map[string]any{"path": path, "edits": []map[string]string{{"oldText": "beta", "newText": "gamma"}}})
+	var details piEditDiffDetails
+	if err != nil || result.Text != "Successfully replaced 1 block(s) in "+path+"." || json.Unmarshal(result.Details, &details) != nil {
+		t.Fatalf("edit result: %+v %v", result, err)
+	}
+	wantPatch := "--- " + path + "\n+++ " + path + "\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n"
+	if details.Patch != wantPatch || details.Diff != " 1 alpha\n-2 beta\n+2 gamma" || result.Preview != details.Diff || details.FirstChangedLine == nil || *details.FirstChangedLine != 2 {
+		t.Fatalf("edit details: %+v", details)
+	}
+	result, err = call("write", map[string]any{"path": path, "content": "new\n"})
+	if err != nil || !strings.Contains(result.Preview, "-alpha") || !strings.Contains(result.Preview, "+new") {
+		t.Fatalf("overwrite diff: %+v %v", result, err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "new\n" {
 		t.Fatalf("saved: %q %v", data, err)
@@ -56,5 +68,25 @@ func TestFileDiffBounded(t *testing.T) {
 	}
 	if got := fileChangeDiff(strings.Repeat("a", 2<<20), "x", true); !strings.Contains(got, "omitted") {
 		t.Fatalf("large diff: %q", got)
+	}
+}
+
+func TestEditDiffKeepsLargeFileLineNumbersAndFinalNewline(t *testing.T) {
+	prefix := strings.Repeat("unchanged\n", 1800)
+	got := editDiff("notes.txt", prefix+"before", prefix+"after")
+	if got.FirstChangedLine == nil || *got.FirstChangedLine != 1801 || !strings.Contains(got.Patch, "@@ -1797,5 +1797,5 @@") || strings.Count(got.Patch, "No newline at end of file") != 2 {
+		t.Fatalf("large file diff: %+v", got)
+	}
+}
+
+func TestEditDiffReturnsSeparatedHunksAndMissingFinalNewline(t *testing.T) {
+	before := "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm"
+	after := "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\nK\nl\nm"
+	got := editDiff("x.txt", before, after)
+	if strings.Count(got.Patch, "@@ ") != 2 || strings.Count(got.Patch, "\\ No newline at end of file") != 1 {
+		t.Fatalf("expected two unified hunks and EOF markers: %+v", got)
+	}
+	if got.FirstChangedLine == nil || *got.FirstChangedLine != 2 || !strings.Contains(got.Diff, "+ 2 B") || !strings.Contains(got.Diff, "+11 K") {
+		t.Fatalf("unexpected display diff: %+v", got)
 	}
 }

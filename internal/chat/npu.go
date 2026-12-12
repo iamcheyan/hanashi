@@ -31,7 +31,7 @@ func NewNPU(modelDir, python string, stream bool) *NPU {
 	return &NPU{modelDir: modelDir, python: python, stream: stream}
 }
 
-func (b *NPU) Send(ctx context.Context, req Request, onText func(string)) Result {
+func (b *NPU) sendOnce(ctx context.Context, req Request, onText func(string)) Result {
 	var reply reply
 	fail := func(err error) Result { return reply.result(ctx, "error", err) }
 	if err := ctx.Err(); err != nil {
@@ -39,6 +39,11 @@ func (b *NPU) Send(ctx context.Context, req Request, onText func(string)) Result
 	}
 	if err := validateSend(req); err != nil {
 		return fail(err)
+	}
+	var replayErr error
+	req, replayErr = withPiContext(req)
+	if replayErr != nil {
+		return fail(replayErr)
 	}
 	if len(req.Images) != 0 {
 		return fail(errors.New("the Intel NPU backend supports text only"))
@@ -62,7 +67,32 @@ func (b *NPU) Send(ctx context.Context, req Request, onText func(string)) Result
 		add("assistant", turn.Assistant)
 	}
 	add("user", req.Text)
+	addPrompts := func(prompts []Prompt) error {
+		for _, prompt := range prompts {
+			if len(prompt.Images) != 0 {
+				return errors.New("the Intel NPU backend supports text only")
+			}
+			add("user", prompt.Text)
+		}
+		return nil
+	}
+	if err := addPrompts(req.InitialSteering); err != nil {
+		return fail(err)
+	}
+	for _, turn := range req.ToolTurns {
+		if len(turn.Calls) != 0 {
+			return fail(errToolUse)
+		}
+		add("assistant", turn.Text)
+		if err := addPrompts(turn.Following); err != nil {
+			return fail(err)
+		}
+	}
 	return b.generate(ctx, messages, req, onText)
+}
+
+func (b *NPU) Send(ctx context.Context, req Request, onText func(string)) Result {
+	return runToolLoop(ctx, req, onText, b.sendOnce)
 }
 
 func (b *NPU) generate(ctx context.Context, messages []map[string]string, req Request, onText func(string)) Result {

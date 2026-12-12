@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -20,47 +23,51 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"github.com/iamcheyan/hoshi/internal/store"
+	"github.com/iamcheyan/hoshi/internal/theme"
+	"golang.org/x/text/collate"
+	textunicode "golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/language"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
-	readMaxScanBytes = 64 << 20
-	readCountMaxSize = 2 << 20
-	readDefaultLimit = 200
-	readMaxLines     = 500
-	readMaxChars     = 12 << 10
+	readDefaultLimit = 2000
 
-	lsDefaultLimit = 150
-	lsMaxLimit     = 500
-	lsMaxChars     = 8 << 10
+	readMaxChars = 50 << 10
 
-	findDefaultLimit = 100
-	findMaxLimit     = 300
-	findMaxChars     = 8 << 10
+	lsDefaultLimit = 500
 
-	grepDefaultLimit = 50
-	grepMaxLimit     = 200
-	grepMaxFileBytes = 2 << 20
-	grepMaxLineChars = 240
-	grepMaxChars     = 10 << 10
+	lsMaxChars = 50 << 10
+
+	findDefaultLimit = 1000
+
+	findMaxChars = 50 << 10
+
+	grepDefaultLimit = 100
+
+	grepMaxFileBytes = 1 << 40
+	grepMaxLineChars = 500
+	grepMaxChars     = 50 << 10
 
 	projectContextMaxBytes = 6 << 10
 )
 
 type toolLimits struct {
-	readDefault, readMax, readChars int
-	lsDefault, lsMax, lsChars       int
-	findDefault, findMax, findChars int
-	grepDefault, grepMax, grepChars int
-	grepLineChars                   int
-	allowOutside                    bool
+	readDefault, readChars int
+	lsDefault, lsChars     int
+	findDefault, findChars int
+	grepDefault, grepChars int
+	grepLineChars          int
+	allowOutside           bool
 }
 
 var normalToolLimits = toolLimits{
-	readDefault: readDefaultLimit, readMax: readMaxLines, readChars: readMaxChars,
-	lsDefault: lsDefaultLimit, lsMax: lsMaxLimit, lsChars: lsMaxChars,
-	findDefault: findDefaultLimit, findMax: findMaxLimit, findChars: findMaxChars,
-	grepDefault: grepDefaultLimit, grepMax: grepMaxLimit, grepChars: grepMaxChars,
+	readDefault: readDefaultLimit, readChars: readMaxChars,
+	lsDefault: lsDefaultLimit, lsChars: lsMaxChars,
+	findDefault: findDefaultLimit, findChars: findMaxChars,
+	grepDefault: grepDefaultLimit, grepChars: grepMaxChars,
 	grepLineChars: grepMaxLineChars,
 }
 
@@ -97,7 +104,7 @@ var workspaceTools = []chat.ToolDefinition{
 			"type": "object",
 			"properties": map[string]any{
 				"path":  map[string]any{"type": "string", "description": "Directory path (default '.')"},
-				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": lsMaxLimit, "description": "Maximum entries (default 150)"},
+				"limit": map[string]any{"type": "number", "description": "Maximum entries (default 500)"},
 			},
 		},
 	},
@@ -109,7 +116,7 @@ var workspaceTools = []chat.ToolDefinition{
 			"properties": map[string]any{
 				"pattern": map[string]any{"type": "string", "description": "Glob pattern; without '/' matches file names at any depth"},
 				"path":    map[string]any{"type": "string", "description": "Directory to search (default '.')"},
-				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": findMaxLimit, "description": "Maximum results (default 100)"},
+				"limit":   map[string]any{"type": "number", "description": "Maximum results (default 1000)"},
 			},
 			"required": []string{"pattern"},
 		},
@@ -124,28 +131,30 @@ var workspaceTools = []chat.ToolDefinition{
 				"path":        map[string]any{"type": "string", "description": "File or directory to search (default '.')"},
 				"glob":        map[string]any{"type": "string", "description": "Optional file filter glob, e.g. '*.go'"},
 				"ignore_case": map[string]any{"type": "boolean", "description": "Case-insensitive search"},
+				"ignoreCase":  map[string]any{"type": "boolean", "description": "Case-insensitive search"},
 				"literal":     map[string]any{"type": "boolean", "description": "Treat pattern as literal text"},
-				"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": grepMaxLimit, "description": "Maximum matches (default 50)"},
+				"context":     map[string]any{"type": "number", "description": "Number of context lines around matches"},
+				"limit":       map[string]any{"type": "number", "description": "Maximum matches (default 100)"},
 			},
 			"required": []string{"pattern"},
 		},
 	},
 	{
 		Name:        "read",
-		Description: "Read a UTF-8 text file (with 1-based line numbers) or a PNG/JPEG image. Path may be workspace-relative, absolute, or start with ~/. Use offset and limit for large text files. A directory path returns a limited listing; prefer ls for directories.",
+		Description: "Read a UTF-8 text file or a supported image. Path may be workspace-relative, absolute, or start with ~/. Use offset and limit for large text files.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path":   map[string]any{"type": "string", "description": "Text file or PNG/JPEG path; relative, absolute, or ~/"},
-				"offset": map[string]any{"type": "integer", "minimum": 1, "description": "1-based first line for text files (default 1)"},
-				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": readMaxLines, "description": "Maximum lines for text files (default 200)"},
+				"offset": map[string]any{"type": "number", "description": "1-based first line for text files (default 1)"},
+				"limit":  map[string]any{"type": "number", "description": "Maximum lines for text files (default 2000)"},
 			},
 			"required": []string{"path"},
 		},
 	},
 }
 
-func workspaceSystemPrompt(base string, semantic, webSearch, readOutside bool) string {
+func workspaceSystemPrompt(base string, availableTools []string, semantic, webSearch, readOutside bool) string {
 	cwd := "."
 	if dir, err := os.Getwd(); err == nil && dir != "" {
 		cwd = filepath.ToSlash(clean(dir))
@@ -155,18 +164,30 @@ func workspaceSystemPrompt(base string, semantic, webSearch, readOutside bool) s
 	if top := workspaceTopLevel(32); top != "" {
 		fmt.Fprintf(&b, "Top-level entries: %s\n", top)
 	}
-	tools := "ls, find, grep, read"
-	if semantic {
-		tools += ", semantic_search"
+	toolSet := make(map[string]bool, len(availableTools))
+	for _, name := range availableTools {
+		toolSet[name] = true
 	}
-	if webSearch {
-		tools += ", web_search"
-	}
+	tools := strings.Join(availableTools, ", ")
 	fmt.Fprintf(&b, "Tools: %s.\n", tools)
-	if semantic {
-		b.WriteString("For questions about this workspace, its code, or its files, call semantic_search before grep, find, or read. Hoshi may already have put one XERJ result in <workspace_index>; treat that block as retrieval, confirm the files with read, and call semantic_search again when it misses the behavior you need. Use grep only after semantic_search, or immediately when you already have an exact symbol, path, or error string. If the user mentions XERJ or the project index, semantic_search is mandatory.")
+	if semantic && toolSet[semanticSearchTool.Name] {
+		b.WriteString("For questions about this workspace, call semantic_search first. Verify its results with read when that tool is available. If the user mentions XERJ or the project index, semantic_search is mandatory.")
 	} else {
-		b.WriteString("For questions about this workspace or its files, inspect layout with ls or find, locate symbols or text with grep, and read relevant sections with read.")
+		var guidance []string
+		if toolSet["ls"] || toolSet["find"] {
+			guidance = append(guidance, "inspect the workspace layout with the available ls or find tools")
+		}
+		if toolSet["grep"] {
+			guidance = append(guidance, "locate relevant symbols or text with grep")
+		}
+		if toolSet["read"] {
+			guidance = append(guidance, "read relevant file sections")
+		}
+		if len(guidance) == 0 {
+			b.WriteString("No workspace tools are enabled. Answer from the conversation and ask for files or access when needed.")
+		} else {
+			b.WriteString("For questions about this workspace, " + strings.Join(guidance, ", and ") + ".")
+		}
 	}
 	if webSearch {
 		b.WriteString(" For current events, external documentation, package versions, or facts that are not in local files, call web_search.")
@@ -175,76 +196,71 @@ func workspaceSystemPrompt(base string, semantic, webSearch, readOutside bool) s
 		b.WriteString(" You can also inspect other local directories read-only by passing an absolute path or a ~/ path. Do not claim files are unavailable without checking them.")
 	}
 	b.WriteString(" When multiple files or searches are needed, issue tool calls in parallel in a single turn. Never guess file contents. Do not claim to modify files. For general chat unrelated to files, answer directly without calling tools.")
-	if label, content := discoverProjectContext(); content != "" {
-		fmt.Fprintf(&b, "\n\n<project_context path=%q>\n%s\n</project_context>", label, content)
+	if project := projectContextPrompt(); project != "" {
+		b.WriteString("\n\n" + project)
 	}
 	return appendSystemInstruction(base, b.String())
 }
 
-// discoverProjectContext locates the nearest AGENTS.md or CLAUDE.md in the
-// current workspace (up to the enclosing git root), bounded to projectContextMaxBytes.
-func discoverProjectContext() (string, string) {
-	cwd, err := os.Getwd()
-	if err != nil || cwd == "" {
-		return "", ""
+type projectContextFile struct{ path, text string }
+
+func readProjectContext(dir string) projectContextFile {
+	for _, name := range []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"} {
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		f, err := os.Open(candidate)
+		if err != nil {
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, projectContextMaxBytes+1))
+		f.Close()
+		if readErr != nil || len(data) == 0 || bytes.IndexByte(data, 0) >= 0 {
+			continue
+		}
+		truncated := len(data) > projectContextMaxBytes
+		if truncated {
+			data = data[:projectContextMaxBytes]
+			for len(data) > 0 && !utf8.Valid(data) {
+				data = data[:len(data)-1]
+			}
+			if nl := bytes.LastIndexByte(data, '\n'); nl > projectContextMaxBytes/2 {
+				data = data[:nl]
+			}
+		}
+		if !utf8.Valid(data) {
+			continue
+		}
+		text := strings.TrimSpace(string(data))
+		if text == "" {
+			continue
+		}
+		if truncated {
+			text += "\n[truncated]"
+		}
+		return projectContextFile{path: candidate, text: text}
 	}
-	return discoverProjectContextFrom(cwd)
+	return projectContextFile{}
 }
 
-func discoverProjectContextFrom(start string) (string, string) {
-	home, _ := os.UserHomeDir()
-	absHome, _ := filepath.Abs(home)
+func discoverProjectContextFrom(start string) []projectContextFile {
 	dir, err := filepath.Abs(start)
 	if err != nil {
-		return "", ""
+		return nil
 	}
-	for depth := 0; depth < 5; depth++ {
-		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-			candidate := filepath.Join(dir, name)
-			info, err := os.Stat(candidate)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			f, err := os.Open(candidate)
-			if err != nil {
-				continue
-			}
-			data, readErr := io.ReadAll(io.LimitReader(f, projectContextMaxBytes+1))
-			f.Close()
-			if readErr != nil || len(data) == 0 || bytes.IndexByte(data, 0) >= 0 {
-				continue
-			}
-			truncated := len(data) > projectContextMaxBytes
-			if truncated {
-				data = data[:projectContextMaxBytes]
-				for len(data) > 0 && !utf8.Valid(data) {
-					data = data[:len(data)-1]
-				}
-				if nl := bytes.LastIndexByte(data, '\n'); nl > projectContextMaxBytes/2 {
-					data = data[:nl]
-				}
-			}
-			if !utf8.Valid(data) {
-				continue
-			}
-			text := strings.TrimSpace(string(data))
-			if text == "" {
-				continue
-			}
-			if truncated {
-				text += "\n[truncated]"
-			}
-			label := name
-			if rel, err := filepath.Rel(start, candidate); err == nil && rel != "" {
-				label = filepath.ToSlash(rel)
-			}
-			return label, text
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			break
-		}
-		if absHome != "" && dir == absHome {
-			break
+	var files []projectContextFile
+	seen := map[string]bool{}
+	if global := readProjectContext(pisession.AgentDir()); global.path != "" {
+		files = append(files, global)
+		seen[global.path] = true
+	}
+	var ancestors []projectContextFile
+	for {
+		if file := readProjectContext(dir); file.path != "" && !seen[file.path] {
+			ancestors = append(ancestors, file)
+			seen[file.path] = true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -252,7 +268,22 @@ func discoverProjectContextFrom(start string) (string, string) {
 		}
 		dir = parent
 	}
-	return "", ""
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		files = append(files, ancestors[i])
+	}
+	return files
+}
+
+func projectContextPrompt() string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, file := range discoverProjectContextFrom(cwd) {
+		fmt.Fprintf(&b, "\n\n<project_context path=%q>\n%s\n</project_context>", file.path, file.text)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func workspaceTopLevel(maxItems int) string {
@@ -270,9 +301,6 @@ func workspaceTopLevel(maxItems int) string {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if deniedWorkspacePath(name) {
-			continue
-		}
 		isDir := entry.IsDir()
 		if entry.Type()&os.ModeSymlink != 0 {
 			target, err := filepath.EvalSymlinks(filepath.Join(root, name))
@@ -280,7 +308,7 @@ func workspaceTopLevel(maxItems int) string {
 				continue
 			}
 			rel, err := filepath.Rel(root, target)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || hasDeniedSegment(rel) {
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				continue
 			}
 			if st, err := os.Stat(target); err == nil {
@@ -361,11 +389,11 @@ func formatToolCallSummary(call chat.ToolCall) string {
 		if p == "" {
 			return "read"
 		}
-		if args.Offset > 0 && args.Limit > 0 {
-			return fmt.Sprintf("read %s:%d-%d", p, args.Offset, args.Offset+args.Limit-1)
-		}
-		if args.Offset > 0 {
-			return fmt.Sprintf("read %s:%d+", p, args.Offset)
+		if args.Offset != nil && *args.Offset > 0 {
+			if args.Limit != nil && *args.Limit > 0 {
+				return fmt.Sprintf("read %s:%g-%g", p, *args.Offset, *args.Offset+*args.Limit-1)
+			}
+			return fmt.Sprintf("read %s:%g+", p, *args.Offset)
 		}
 		return "read " + p
 	default:
@@ -395,10 +423,11 @@ func formatToolResultStyled(call chat.ToolCall, elapsed time.Duration, out chat.
 	}
 	summary := formatToolCallSummary(call)
 	toolName, rest, hasRest := strings.Cut(summary, " ")
-	nameColor := "36"
+	pal := theme.Current()
+	nameColor := pal.Tool
 	mark := "✓"
 	if toolName == "XERJ" {
-		nameColor = "35"
+		nameColor = pal.ToolAccent
 		mark = "✶"
 	}
 	nameStyled := "\x1b[" + nameColor + "m" + toolName + "\x1b[0m"
@@ -407,20 +436,20 @@ func formatToolResultStyled(call chat.ToolCall, elapsed time.Duration, out chat.
 	}
 	dur := formatToolDuration(elapsed)
 	if err != nil {
-		return fmt.Sprintf("  \x1b[31m✗\x1b[0m %s  \x1b[90m%s\x1b[0m  \x1b[31m%s\x1b[0m", nameStyled, dur, clean(err.Error()))
+		return fmt.Sprintf("  \x1b["+pal.Error+"m✗\x1b[0m %s  \x1b["+pal.Muted+"m%s\x1b[0m  \x1b["+pal.Error+"m%s\x1b[0m", nameStyled, dur, clean(err.Error()))
 	}
-	markStyled := "\x1b[32m" + mark + "\x1b[0m"
+	markStyled := "\x1b[" + pal.Success + "m" + mark + "\x1b[0m"
 	if toolName == "XERJ" {
-		markStyled = "\x1b[35m" + mark + "\x1b[0m"
+		markStyled = "\x1b[" + pal.ToolAccent + "m" + mark + "\x1b[0m"
 	}
 	if len(out.Images) > 0 {
-		return fmt.Sprintf("  %s %s  \x1b[90m%s · %s\x1b[0m", markStyled, nameStyled, clean(out.Text), dur)
+		return fmt.Sprintf("  %s %s  \x1b["+pal.Muted+"m%s · %s\x1b[0m", markStyled, nameStyled, clean(out.Text), dur)
 	}
 	lines := strings.Count(out.Text, "\n")
 	if lines > 0 {
-		return fmt.Sprintf("  %s %s  \x1b[90m%dL · %s\x1b[0m", markStyled, nameStyled, lines, dur)
+		return fmt.Sprintf("  %s %s  \x1b["+pal.Muted+"m%dL · %s\x1b[0m", markStyled, nameStyled, lines, dur)
 	}
-	return fmt.Sprintf("  %s %s  \x1b[90m%s\x1b[0m", markStyled, nameStyled, dur)
+	return fmt.Sprintf("  %s %s  \x1b["+pal.Muted+"m%s\x1b[0m", markStyled, nameStyled, dur)
 }
 
 func formatToolDuration(d time.Duration) string {
@@ -436,6 +465,9 @@ func formatToolDuration(d time.Duration) string {
 var fullToolDispatchMu sync.Mutex
 
 func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, error) {
+	if call.Name == "bash" {
+		call.Name = "shell"
+	}
 	if a.cfg.Harness == store.HarnessFull {
 		fullToolDispatchMu.Lock()
 		defer fullToolDispatchMu.Unlock()
@@ -450,8 +482,7 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 		if a.cfg.Harness != store.HarnessFull {
 			return chat.ToolOutput{}, errors.New("write and shell tools require the full harness")
 		}
-		text, err := fullToolHandlerWithApproval(ctx, call, a.authorizeFullTool)
-		return chat.ToolOutput{Text: text}, err
+		return fullToolHandlerWithApproval(ctx, call, a.authorizeFullTool)
 	}
 	if call.Name == "web_search" {
 		text, err := a.runWebSearch(ctx, call.Arguments)
@@ -464,8 +495,15 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 	if call.Name == "read" || call.Name == "read_file" {
 		var args readArgs
 		if err := decodeToolArgs(call.Arguments, &args); err == nil {
-			if path, ok := normalizeLocalImagePath(args.Path); ok {
-				return a.readImageTool(path)
+			if err := ctx.Err(); err != nil {
+				return chat.ToolOutput{}, err
+			}
+			if root, err := workspaceRoot(); err == nil {
+				if resolved, _, err := resolveToolPath(root, args.Path, false, a.cfg.ReadOutside); err == nil {
+					if mime := images.ImageMIME(resolved); mime != "" {
+						return a.readImageTool(resolved, mime)
+					}
+				}
 			}
 		}
 	}
@@ -475,27 +513,42 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 	return chat.ToolOutput{Text: text}, err
 }
 
-func (a *app) readImageTool(path string) (chat.ToolOutput, error) {
+func (a *app) readImageTool(path, mime string) (chat.ToolOutput, error) {
+	if a.cfg.PiRun.BlockImages() {
+		return chat.ToolOutput{Text: "Image reading is disabled."}, nil
+	}
+	resize := a.cfg.PiRun.Images.AutoResize == nil || *a.cfg.PiRun.Images.AutoResize
+	options := a.imageResizeOptions()
+	if !resize {
+		// Keep source dimensions within the wire's hard edge and byte limits.
+		options.MaxWidth, options.MaxHeight, options.MaxBase64Bytes = 8000, 8000, 0
+	}
+	img, original, resized, err := images.ReadToolImageWithOptions(path, options, resize)
+	if err != nil {
+		if errors.Is(err, images.ErrImageRead) {
+			return chat.ToolOutput{}, err
+		}
+		message := "[Image omitted: could not be resized below the inline image size limit.]"
+		if mime == "image/bmp" && errors.Is(err, images.ErrImageConvert) {
+			message = "[Image omitted: could not be converted to a supported inline image format.]"
+		} else if !resize {
+			message = "[Image omitted: it exceeds the inline image size limit and automatic resizing is disabled.]"
+		}
+		return chat.ToolOutput{Text: "Read image file [" + mime + "]\n" + message}, nil
+	}
+	outputMIME := "image/" + img.Format
+	out := chat.ToolOutput{Text: "Read image file [" + outputMIME + "]"}
+	if mime != outputMIME && (mime == "image/bmp" || !resized) {
+		out.Text += fmt.Sprintf("\n[Image converted from %s to %s.]", mime, outputMIME)
+	}
+	if resized {
+		out.Text += fmt.Sprintf("\n[Image: original %dx%d, displayed at %dx%d. Multiply coordinates by %.2f to map to original image.]", original.X, original.Y, img.Width, img.Height, float64(original.X)/float64(img.Width))
+	}
 	if a.textOnly() {
-		return chat.ToolOutput{}, errors.New("current model does not support images")
+		out.Details, _ = json.Marshal(map[string]string{"imageUnsupportedByModel": a.session.Model})
 	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return chat.ToolOutput{}, errors.New("cannot resolve image path")
-	}
-	resolved, err := filepath.EvalSymlinks(absPath)
-	if err != nil {
-		return chat.ToolOutput{}, errors.New("image file does not exist or cannot be resolved")
-	}
-	if hasDeniedSegment(resolved) {
-		return chat.ToolOutput{}, errors.New("this path is not available to read-only tools")
-	}
-	img, err := images.Read(resolved, a.imageMaxEdge(), a.imageMaxBytes())
-	if err != nil {
-		return chat.ToolOutput{}, err
-	}
-	summary := fmt.Sprintf("Image: %s (%dx%d, %s, %.1f KiB)", img.Name, img.Width, img.Height, img.Format, float64(len(img.Data))/1024)
-	return chat.ToolOutput{Text: summary, Images: []chat.Image{img}}, nil
+	out.Images = []chat.Image{img}
+	return out, nil
 }
 
 func workspaceToolHandler(ctx context.Context, call chat.ToolCall) (string, error) {
@@ -548,14 +601,27 @@ func workspaceRoot() (string, error) {
 }
 
 // resolveToolPath normalizes a user/model path (optional '@', './', '~', or an
-// absolute path), resolves symlinks, and rejects denied path segments. Paths
+// absolute path) and resolves symlinks. Paths
 // outside the workspace are allowed only when allowOutside is set; a relative
 // path that lexically stays in the workspace but resolves outside via symlink
 // is still rejected.
 func resolveToolPath(root, raw string, allowRoot, allowOutside bool) (absPath, displayPath string, err error) {
-	p := strings.TrimSpace(raw)
+	p := strings.TrimSpace(normalizePiPathSpaces(raw))
 	p = strings.TrimPrefix(p, "@")
 	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "file://") {
+		uri, parseErr := url.Parse(p)
+		if parseErr != nil || uri.Scheme != "file" || (uri.Host != "" && uri.Host != "localhost") {
+			return "", "", errors.New("invalid file URL")
+		}
+		p = filepath.FromSlash(uri.Path)
+		if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '\\' && p[2] == ':' {
+			p = p[1:]
+		}
+	}
+	if p == "~" {
+		p = "~/"
+	}
 	p = expandPath(p)
 	if p == "" || p == "." || p == "./" {
 		if !allowRoot {
@@ -578,13 +644,10 @@ func resolveToolPath(root, raw string, allowRoot, allowOutside bool) (absPath, d
 		if !allowOutside && (cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator))) {
 			return "", "", errors.New("path must stay inside the workspace")
 		}
-		if hasDeniedSegment(cleanRel) {
-			return "", "", errors.New("this path is not available to read-only tools")
-		}
 		candidate = filepath.Join(root, cleanRel)
 	}
 
-	resolved, err := filepath.EvalSymlinks(candidate)
+	resolved, err := resolvePiPathVariant(candidate)
 	if err != nil {
 		return "", "", errors.New("path does not exist or cannot be resolved")
 	}
@@ -603,28 +666,42 @@ func resolveToolPath(root, raw string, allowRoot, allowOutside bool) (absPath, d
 			}
 			return resolved, ".", nil
 		}
-		if hasDeniedSegment(rel) {
-			return "", "", errors.New("this path is not available to read-only tools")
-		}
 		return resolved, filepath.ToSlash(rel), nil
 	}
 	if pathInside(root, candidate) {
 		return "", "", errors.New("path resolves outside the workspace")
 	}
-	if deniedExternalPath(resolved) || hasDeniedSegment(resolved) {
-		return "", "", errors.New("this path is not available to read-only tools")
-	}
 	return resolved, filepath.ToSlash(resolved), nil
 }
 
-func deniedExternalPath(path string) bool {
-	clean := filepath.Clean(path)
-	for _, root := range []string{"/proc", "/sys", "/dev"} {
-		if clean == root || strings.HasPrefix(clean, root+string(filepath.Separator)) {
-			return true
-		}
+func resolvePiPathVariant(candidate string) (string, error) {
+	variants := []string{
+		candidate,
+		strings.NewReplacer(" AM.", " AM.", " PM.", " PM.", " am.", " am.", " pm.", " pm.").Replace(candidate),
+		norm.NFD.String(candidate),
+		strings.ReplaceAll(candidate, "'", "’"),
+		strings.ReplaceAll(norm.NFD.String(candidate), "'", "’"),
 	}
-	return false
+	var lastErr error
+	for _, variant := range variants {
+		resolved, err := filepath.EvalSymlinks(variant)
+		if err == nil {
+			return resolved, nil
+		}
+		lastErr = err
+	}
+	return "", lastErr
+}
+
+func normalizePiPathSpaces(path string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\u00a0', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u205f', '\u3000':
+			return ' '
+		default:
+			return r
+		}
+	}, path)
 }
 
 func pathInside(root, path string) bool {
@@ -632,18 +709,9 @@ func pathInside(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func hasDeniedSegment(relPath string) bool {
-	for _, segment := range strings.Split(filepath.ToSlash(relPath), "/") {
-		if segment != "" && segment != "." && deniedWorkspacePath(segment) {
-			return true
-		}
-	}
-	return false
-}
-
 type lsArgs struct {
-	Path  string `json:"path,omitempty"`
-	Limit int    `json:"limit,omitempty"`
+	Path  string   `json:"path,omitempty"`
+	Limit *float64 `json:"limit,omitempty"`
 }
 
 func runLsTool(ctx context.Context, rawArgs string, limits toolLimits) (string, error) {
@@ -651,21 +719,12 @@ func runLsTool(ctx context.Context, rawArgs string, limits toolLimits) (string, 
 	if err := decodeToolArgs(rawArgs, &args); err != nil {
 		return "", errors.New("ls expects optional path and limit arguments")
 	}
-	if args.Limit < 0 {
-		return "", errors.New("limit must be positive")
-	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = limits.lsDefault
-	}
-	if limit > limits.lsMax {
-		limit = limits.lsMax
-	}
+	limit := piToolLimit(args.Limit, limits.lsDefault)
 	root, err := workspaceRoot()
 	if err != nil {
 		return "", err
 	}
-	absDir, relDir, err := resolveToolPath(root, args.Path, true, limits.allowOutside)
+	absDir, _, err := resolveToolPath(root, args.Path, true, limits.allowOutside)
 	if err != nil {
 		return "", err
 	}
@@ -690,59 +749,87 @@ func runLsTool(ctx context.Context, rawArgs string, limits toolLimits) (string, 
 			return "", err
 		}
 		name := entry.Name()
-		if deniedWorkspacePath(name) {
-			continue
-		}
-		isDir := entry.IsDir()
+		entryPath := filepath.Join(absDir, name)
+		statPath := entryPath
 		if entry.Type()&os.ModeSymlink != 0 {
-			target, err := filepath.EvalSymlinks(filepath.Join(absDir, name))
+			target, err := filepath.EvalSymlinks(entryPath)
 			if err != nil || !allowedToolTarget(root, target, limits.allowOutside) {
 				continue
 			}
-			if st, err := os.Stat(target); err == nil {
-				isDir = st.IsDir()
-			}
+			statPath = target
 		}
+		st, err := os.Stat(statPath)
+		if err != nil {
+			continue
+		}
+		isDir := st.IsDir()
 		visible = append(visible, item{name: name, isDir: isDir})
 	}
+	collator := collate.New(language.Und, collate.IgnoreCase)
 	sort.Slice(visible, func(i, j int) bool {
-		li, lj := strings.ToLower(visible[i].name), strings.ToLower(visible[j].name)
-		if li != lj {
-			return li < lj
+		if order := collator.CompareString(visible[i].name, visible[j].name); order != 0 {
+			return order < 0
 		}
 		return visible[i].name < visible[j].name
 	})
 	if len(visible) == 0 {
-		return fmt.Sprintf("Directory: %s\n(empty)\n", relDir), nil
+		return "(empty directory)", nil
 	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "Directory: %s\n", relDir)
-	shown := 0
-	for _, it := range visible {
-		if shown >= limit {
+	var notices []string
+	if len(visible) > limit {
+		visible = visible[:limit]
+		notices = append(notices, fmt.Sprintf("%d entries limit reached. Use limit=%d for more", limit, limit*2))
+	}
+	rows := make([]string, 0, len(visible))
+	for _, entry := range visible {
+		name := entry.name
+		if entry.isDir {
+			name += "/"
+		}
+		rows = append(rows, name)
+	}
+	return formatPiToolLines(rows, notices, limits.lsChars), nil
+}
+
+func piToolLimit(limit *float64, fallback int) int {
+	if limit == nil {
+		return fallback
+	}
+	// Leave room for the continuation hint's doubled limit.
+	return int(min(max(1, *limit), float64(math.MaxInt/2-1)))
+}
+
+func formatPiToolLines(rows, notices []string, maxBytes int) string {
+	return formatPiToolLinesWithFinalNotice(rows, notices, maxBytes, "")
+}
+
+func formatPiToolLinesWithFinalNotice(rows, notices []string, maxBytes int, finalNotice string) string {
+	size := 0
+	for i, row := range rows {
+		size += len(row)
+		if i > 0 {
+			size++
+		}
+		if size > maxBytes {
+			rows = rows[:i]
+			notices = append(notices, piByteSize(maxBytes)+" limit reached")
 			break
 		}
-		line := it.name
-		if it.isDir {
-			line += "/"
-		}
-		line += "\n"
-		if out.Len()+len(line) > limits.lsChars {
-			break
-		}
-		out.WriteString(line)
-		shown++
 	}
-	if shown < len(visible) {
-		fmt.Fprintf(&out, "[showing %d of %d entries; narrow with path or find]\n", shown, len(visible))
+	if finalNotice != "" {
+		notices = append(notices, finalNotice)
 	}
-	return out.String(), nil
+	output := strings.Join(rows, "\n")
+	if len(notices) > 0 {
+		output += "\n\n[" + strings.Join(notices, ". ") + "]"
+	}
+	return output
 }
 
 type findArgs struct {
-	Pattern string `json:"pattern"`
-	Path    string `json:"path,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
+	Pattern string   `json:"pattern"`
+	Path    string   `json:"path,omitempty"`
+	Limit   *float64 `json:"limit,omitempty"`
 }
 
 func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string, error) {
@@ -753,20 +840,7 @@ func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	if strings.TrimSpace(args.Pattern) == "" {
 		return "", errors.New("find requires a non-empty pattern")
 	}
-	if args.Limit < 0 {
-		return "", errors.New("limit must be positive")
-	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = limits.findDefault
-	}
-	if limit > limits.findMax {
-		limit = limits.findMax
-	}
-	matchGlob, err := compileGlob(args.Pattern)
-	if err != nil {
-		return "", errors.New("invalid glob pattern")
-	}
+	limit := piToolLimit(args.Limit, limits.findDefault)
 	root, err := workspaceRoot()
 	if err != nil {
 		return "", err
@@ -785,8 +859,19 @@ func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		relBase = "."
 	}
 
-	if out, ok := findWithRipgrep(ctx, anchor, absDir, matchGlob, limit, limits.findChars); ok {
+	if out, ok := findWithFD(ctx, anchor, absDir, args.Pattern, limit, limits.findChars, limits.allowOutside); ok {
 		return out, nil
+	}
+	matchGlob, err := compileFindGlob(args.Pattern)
+	if err != nil {
+		return "", errors.New("invalid glob pattern")
+	}
+
+	if filepath.IsAbs(args.Pattern) {
+		absoluteMatch := matchGlob
+		matchGlob = func(relative string) bool {
+			return absoluteMatch(filepath.ToSlash(filepath.Join(absDir, filepath.FromSlash(relative))))
+		}
 	}
 
 	matcher := loadParentGitignores(anchor, absDir)
@@ -805,19 +890,12 @@ func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 			matcher.loadDir(absDir, relBase)
 			return nil
 		}
-		name := d.Name()
-		if deniedWorkspacePath(name) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		relFromRoot, err := filepath.Rel(anchor, path)
 		if err != nil {
 			return nil
 		}
 		relRootSlash := filepath.ToSlash(relFromRoot)
-		if matcher.ignored(relRootSlash, d.IsDir()) {
+		if d.Name() == ".git" || matcher.ignored(relRootSlash, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -825,7 +903,6 @@ func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		}
 		if d.IsDir() {
 			matcher.loadDir(path, relRootSlash)
-			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			if !symlinkAllowed(anchor, path, limits.allowOutside) {
@@ -837,9 +914,12 @@ func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 			return nil
 		}
 		relBaseSlash := filepath.ToSlash(relFromBase)
-		if matchGlob(relBaseSlash) || matchGlob(relRootSlash) {
-			matches = append(matches, relRootSlash)
-			if len(matches) >= limit {
+		if matchGlob(relBaseSlash) {
+			if d.IsDir() {
+				relBaseSlash += "/"
+			}
+			matches = append(matches, relBaseSlash)
+			if len(matches) > limit {
 				truncated = true
 				return errStop
 			}
@@ -850,35 +930,101 @@ func runFindTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		return "", walkErr
 	}
 	if len(matches) == 0 {
-		return "No files found matching pattern.\n", nil
+		return "No files found matching pattern", nil
 	}
 	sort.Strings(matches)
-	var out strings.Builder
-	shown := 0
-	for _, m := range matches {
-		line := m + "\n"
-		if out.Len()+len(line) > limits.findChars {
-			truncated = true
-			break
-		}
-		out.WriteString(line)
-		shown++
+	if len(matches) > limit {
+		matches = matches[:limit]
+		truncated = true
 	}
+	shown := matches
+	var notices []string
 	if truncated {
-		fmt.Fprintf(&out, "[truncated at %d results; narrow pattern or path]\n", shown)
+		shown = matches[:min(len(matches), limit)]
+		notices = append(notices, fmt.Sprintf("%d results limit reached. Use limit=%d for more, or refine pattern", limit, limit*2))
 	}
-	return out.String(), nil
+	return formatPiToolLines(shown, notices, limits.findChars), nil
 }
 
 type grepArgs struct {
-	Pattern         string `json:"pattern"`
-	Path            string `json:"path,omitempty"`
-	Glob            string `json:"glob,omitempty"`
-	IgnoreCase      bool   `json:"ignore_case,omitempty"`
-	IgnoreCaseCamel bool   `json:"ignoreCase,omitempty"`
-	Literal         bool   `json:"literal,omitempty"`
-	Limit           int    `json:"limit,omitempty"`
+	Pattern         string   `json:"pattern"`
+	Path            string   `json:"path,omitempty"`
+	Glob            string   `json:"glob,omitempty"`
+	IgnoreCase      bool     `json:"ignore_case,omitempty"`
+	IgnoreCaseCamel bool     `json:"ignoreCase,omitempty"`
+	Literal         bool     `json:"literal,omitempty"`
+	Context         float64  `json:"context,omitempty"`
+	Limit           *float64 `json:"limit,omitempty"`
 }
+
+// compilePiRegex translates the common Rust-regex shorthand classes to Unicode
+// properties. Go's regexp package otherwise interprets \d and \w as ASCII,
+// while Pi's ripgrep uses Unicode classes by default.
+func compilePiRegex(pattern string) (*regexp.Regexp, error) {
+	var translated strings.Builder
+	translated.Grow(len(pattern))
+	inClass, escaped := false, false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		if escaped {
+			escaped = false
+			if !inClass {
+				switch c {
+				case 'd':
+					translated.WriteString(`\p{Nd}`)
+					continue
+				case 'D':
+					translated.WriteString(`\P{Nd}`)
+					continue
+				case 'w':
+					translated.WriteString(`[\pL\pM\pN\p{Pc}\x{200C}\x{200D}]`)
+					continue
+				case 'W':
+					translated.WriteString(`[^\pL\pM\pN\p{Pc}\x{200C}\x{200D}]`)
+					continue
+				case 's':
+					translated.WriteString(`[\p{Z}\t-\r\x{85}]`)
+					continue
+				case 'S':
+					translated.WriteString(`[^\p{Z}\t-\r\x{85}]`)
+					continue
+				}
+			} else {
+				switch c {
+				case 'd':
+					translated.WriteString(`\p{Nd}`)
+					continue
+				case 'D':
+					translated.WriteString(`\P{Nd}`)
+					continue
+				case 'w':
+					translated.WriteString(`\pL\pM\pN\p{Pc}\x{200C}\x{200D}`)
+					continue
+				}
+			}
+			translated.WriteByte('\\')
+			translated.WriteByte(c)
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '[' {
+			inClass = true
+		} else if c == ']' {
+			inClass = false
+		}
+		translated.WriteByte(c)
+	}
+	if escaped {
+		translated.WriteByte('\\')
+	}
+	return regexp.Compile(translated.String())
+}
+
+// Keep fallback context memory bounded for unusually large requests.
+func grepContextLines(value float64) int { return int(min(max(value, 0), 1000)) }
 
 func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string, error) {
 	var args grepArgs
@@ -888,34 +1034,7 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	if args.Pattern == "" {
 		return "", errors.New("grep requires a non-empty pattern")
 	}
-	if args.Limit < 0 {
-		return "", errors.New("limit must be positive")
-	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = limits.grepDefault
-	}
-	if limit > limits.grepMax {
-		limit = limits.grepMax
-	}
-	expr := args.Pattern
-	if args.Literal {
-		expr = regexp.QuoteMeta(expr)
-	}
-	if args.IgnoreCase || args.IgnoreCaseCamel {
-		expr = "(?i)" + expr
-	}
-	re, err := regexp.Compile(expr)
-	if err != nil {
-		return "", fmt.Errorf("invalid search pattern: %v", err)
-	}
-	var matchGlob func(string) bool
-	if strings.TrimSpace(args.Glob) != "" {
-		matchGlob, err = compileGlob(args.Glob)
-		if err != nil {
-			return "", errors.New("invalid glob filter")
-		}
-	}
+	limit := piToolLimit(args.Limit, limits.grepDefault)
 	root, err := workspaceRoot()
 	if err != nil {
 		return "", err
@@ -939,13 +1058,37 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		}
 	}
 
-	if out, ok := grepWithRipgrep(ctx, anchor, absTarget, relTarget, info.IsDir(), args, limit, limits.grepChars, limits.grepLineChars); ok {
-		return out, nil
+	if out, ran, err := grepWithRipgrep(ctx, absTarget, info.IsDir(), args, limit, limits.grepChars, limits.grepLineChars); ran {
+		return out, err
+	}
+	expr := args.Pattern
+	if args.Literal {
+		expr = regexp.QuoteMeta(expr)
+	}
+	if args.IgnoreCase || args.IgnoreCaseCamel {
+		expr = "(?i)" + expr
+	}
+	re, err := compilePiRegex(expr)
+	if err != nil {
+		return "", fmt.Errorf("invalid search pattern: %v", err)
+	}
+	var matchGlob func(string) bool
+	if strings.TrimSpace(args.Glob) != "" {
+		glob := strings.TrimSpace(args.Glob)
+		negative := strings.HasPrefix(glob, "!")
+		matchGlob, err = compileGlob(strings.TrimPrefix(glob, "!"))
+		if err != nil {
+			return "", errors.New("invalid glob filter")
+		}
+		if negative {
+			positiveMatch := matchGlob
+			matchGlob = func(path string) bool { return !positiveMatch(path) }
+		}
 	}
 
-	var out strings.Builder
-	matchCount := 0
-	truncated := false
+	var rows []string
+	matchCount, outputBytes := 0, 0
+	matchLimitReached, linesTruncated := false, false
 	errStop := errors.New("stop grep")
 
 	searchFile := func(filePath, relRootSlash string) error {
@@ -963,12 +1106,35 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		defer f.Close()
 
 		reader := bufio.NewReaderSize(f, 32*1024)
-		peek, _ := reader.Peek(min(8192, int(st.Size())))
+		peek, _ := reader.Peek(int(min(8192, st.Size())))
 		if bytes.IndexByte(peek, 0) >= 0 {
 			return nil
 		}
 
 		lineNum := 0
+		contextLimit := grepContextLines(args.Context)
+		type contextLine struct {
+			number int
+			text   string
+		}
+		recent := make([]contextLine, 0, contextLimit+1)
+		lastOutputLine := 0
+		trailingContext := 0
+		emit := func(item contextLine, matched bool) {
+			separator := "-"
+			if matched {
+				separator = ":"
+			}
+			short := truncateGrepLine(item.text, limits.grepLineChars)
+			linesTruncated = linesTruncated || short != item.text
+			if outputBytes-1 <= limits.grepChars {
+				row := fmt.Sprintf("%s%s%d%s %s", relRootSlash, separator, item.number, separator, short)
+				rows = append(rows, row)
+				outputBytes += len(row) + 1
+			}
+			lastOutputLine = item.number
+		}
+
 		for {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
@@ -976,18 +1142,39 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 			line, readErr := reader.ReadString('\n')
 			if len(line) > 0 {
 				lineNum++
-				cleanLine := strings.TrimRight(line, "\r\n")
-				if re.MatchString(cleanLine) {
-					formatted := fmt.Sprintf("%s:%d:%s\n", relRootSlash, lineNum, truncateRunes(cleanLine, limits.grepLineChars))
-					if out.Len()+len(formatted) > limits.grepChars {
-						truncated = true
+				cleanLine := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+				item := contextLine{number: lineNum, text: cleanLine}
+				matched := re.MatchString(cleanLine)
+				if matched && matchCount == limit {
+					matchLimitReached = true
+					if trailingContext == 0 {
 						return errStop
 					}
-					out.WriteString(formatted)
+					// Further matches inside the last allowed match's window are context.
+					matched = false
+				}
+				if matched {
+					if contextLimit > 0 {
+						for _, previous := range recent {
+							if previous.number > lastOutputLine && previous.number >= lineNum-contextLimit {
+								emit(previous, false)
+							}
+						}
+					}
+					emit(item, true)
 					matchCount++
-					if matchCount >= limit {
-						truncated = true
+					trailingContext = contextLimit
+				} else if trailingContext > 0 {
+					emit(item, false)
+					trailingContext--
+					if trailingContext == 0 && matchLimitReached {
 						return errStop
+					}
+				}
+				if contextLimit > 0 {
+					recent = append(recent, item)
+					if len(recent) > contextLimit {
+						recent = recent[1:]
 					}
 				}
 			}
@@ -999,7 +1186,7 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	}
 
 	if !info.IsDir() {
-		if err := searchFile(absTarget, relTarget); err != nil && !errors.Is(err, errStop) {
+		if err := searchFile(absTarget, filepath.Base(absTarget)); err != nil && !errors.Is(err, errStop) {
 			return "", err
 		}
 	} else {
@@ -1015,19 +1202,12 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 				matcher.loadDir(absTarget, ignoreBase)
 				return nil
 			}
-			name := d.Name()
-			if deniedWorkspacePath(name) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
 			relFromRoot, err := filepath.Rel(anchor, path)
 			if err != nil {
 				return nil
 			}
 			relRootSlash := filepath.ToSlash(relFromRoot)
-			if matcher.ignored(relRootSlash, d.IsDir()) {
+			if d.Name() == ".git" || matcher.ignored(relRootSlash, d.IsDir()) {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -1048,11 +1228,15 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 					return nil
 				}
 				relBaseSlash := filepath.ToSlash(relFromBase)
-				if !matchGlob(relBaseSlash) && !matchGlob(relRootSlash) {
+				if !matchGlob(relBaseSlash) {
 					return nil
 				}
 			}
-			return searchFile(path, relRootSlash)
+			relFromBase, err := filepath.Rel(absTarget, path)
+			if err != nil {
+				return nil
+			}
+			return searchFile(path, filepath.ToSlash(relFromBase))
 		})
 		if walkErr != nil && !errors.Is(walkErr, errStop) {
 			return "", walkErr
@@ -1060,18 +1244,54 @@ func runGrepTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	}
 
 	if matchCount == 0 {
-		return "No matches found.\n", nil
+		return "No matches found", nil
 	}
-	if truncated {
-		fmt.Fprintf(&out, "[truncated at %d matches; narrow path, glob, or pattern]\n", matchCount)
+	var notices []string
+	if matchLimitReached {
+		notices = append(notices, fmt.Sprintf("%d matches limit reached. Use limit=%d for more, or refine pattern", limit, limit*2))
 	}
-	return out.String(), nil
+	return formatGrepRows(rows, notices, limits.grepChars, limits.grepLineChars, linesTruncated), nil
+}
+
+func truncateGrepLine(line string, maxUnits int) string {
+	units := 0
+	for i, r := range line {
+		units++
+		if r > 0xffff {
+			units++
+		}
+		if units > maxUnits {
+			return line[:i] + "... [truncated]"
+		}
+	}
+	return line
+}
+
+func formatGrepRows(rows, notices []string, maxBytes, maxLineChars int, linesTruncated bool) string {
+	byteCount := 0
+	shown := rows[:0]
+	for _, row := range rows {
+		extra := len(row)
+		if len(shown) > 0 {
+			extra++
+		}
+		if byteCount+extra > maxBytes {
+			notices = append(notices, piByteSize(maxBytes)+" limit reached")
+			break
+		}
+		shown = append(shown, row)
+		byteCount += extra
+	}
+	if linesTruncated {
+		notices = append(notices, fmt.Sprintf("Some lines truncated to %d chars. Use read tool to see full lines", maxLineChars))
+	}
+	return formatPiToolLines(shown, notices, maxBytes)
 }
 
 type readArgs struct {
-	Path   string `json:"path"`
-	Offset int    `json:"offset,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	Path   string   `json:"path"`
+	Offset *float64 `json:"offset,omitempty"`
+	Limit  *float64 `json:"limit,omitempty"`
 }
 
 func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string, error) {
@@ -1082,23 +1302,11 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	if strings.TrimSpace(args.Path) == "" {
 		return "", errors.New("read requires a path")
 	}
-	if args.Offset < 0 || args.Limit < 0 {
-		return "", errors.New("offset and limit must be positive")
-	}
-	if args.Offset == 0 {
-		args.Offset = 1
-	}
-	if args.Limit == 0 {
-		args.Limit = limits.readDefault
-	}
-	if args.Limit > limits.readMax {
-		args.Limit = limits.readMax
-	}
 	root, err := workspaceRoot()
 	if err != nil {
 		return "", err
 	}
-	absPath, relSlash, err := resolveToolPath(root, args.Path, true, limits.allowOutside)
+	absPath, _, err := resolveToolPath(root, args.Path, true, limits.allowOutside)
 	if err != nil {
 		return "", err
 	}
@@ -1106,13 +1314,8 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 	if err != nil {
 		return "", errors.New("cannot open file")
 	}
-	if info.IsDir() {
-		raw, _ := json.Marshal(lsArgs{Path: relSlash})
-		listing, err := runLsTool(ctx, string(raw), limits)
-		if err != nil {
-			return "", err
-		}
-		return "read target is a directory; showing entries instead. Prefer ls for directories.\n" + listing, nil
+	if !info.Mode().IsRegular() {
+		return "", errors.New("read only reads regular files")
 	}
 	file, err := os.Open(absPath)
 	if err != nil {
@@ -1124,99 +1327,118 @@ func runReadTool(ctx context.Context, rawArgs string, limits toolLimits) (string
 		return "", errors.New("read only reads regular files")
 	}
 
-	reader := bufio.NewReaderSize(io.LimitReader(file, readMaxScanBytes+1), 32*1024)
-	peekLen := 8192
-	if info.Size() < int64(peekLen) {
-		peekLen = int(info.Size())
+	// Bound the read to the original size for ordinary files, even if they grow.
+	var source io.Reader = file
+	if info.Size() > 0 {
+		source = io.LimitReader(file, info.Size())
 	}
-	if peekLen > 0 {
-		peek, _ := reader.Peek(peekLen)
-		if bytes.IndexByte(peek, 0) >= 0 || !validUTF8Prefix(peek) {
-			return "", errors.New("read only returns UTF-8 text files")
-		}
+	reader := bufio.NewReader(textunicode.UTF8.NewDecoder().Reader(source))
+	start := float64(0)
+	if args.Offset != nil {
+		start = max(0, *args.Offset-1)
 	}
-
-	var body strings.Builder
-	var scannedBytes int64
-	lineNum := 0
-	shownStart := 0
-	shownEnd := 0
-	charTruncated := false
-	hasMore := false
-	totalLines := 0
-	countTotal := info.Size() <= readCountMaxSize
-
+	startLine := int(min(start, float64(math.MaxInt/2)))
+	var rows []string
+	var line strings.Builder
+	lineBytes, outputBytes, lines := 0, 0, 0
+	lineHasBytes := false
+	emptyAfterRows := -1
+	firstLineBytes := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		rawLine, readErr := reader.ReadString('\n')
-		scannedBytes += int64(len(rawLine))
-		if scannedBytes > readMaxScanBytes {
-			return "", errors.New("reached maximum scan size before requested offset")
+		chunk, err := reader.ReadSlice('\n')
+		if bytes.IndexByte(chunk, 0) >= 0 {
+			return "", errors.New("read only returns text files")
 		}
-		if len(rawLine) > 0 {
-			lineNum++
-			if !utf8.ValidString(rawLine) || strings.IndexByte(rawLine, 0) >= 0 {
-				return "", errors.New("read only returns UTF-8 text files")
-			}
-			if lineNum >= args.Offset && !charTruncated && (shownEnd == 0 || lineNum < args.Offset+args.Limit) {
-				text := strings.TrimRight(rawLine, "\r\n")
-				formatted := fmt.Sprintf("%5d  %s\n", lineNum, text)
-				if body.Len() > 0 && body.Len()+len(formatted) > limits.readChars {
-					charTruncated = true
-					hasMore = true
-				} else {
-					if body.Len()+len(formatted) > limits.readChars {
-						formatted = fmt.Sprintf("%5d  %s\n", lineNum, truncateRunes(text, limits.readChars-32))
-						charTruncated = true
-					}
-					if shownStart == 0 {
-						shownStart = lineNum
-					}
-					shownEnd = lineNum
-					body.WriteString(formatted)
-				}
-			} else if lineNum >= args.Offset {
-				hasMore = true
-				if !countTotal {
-					break
-				}
+		chunk = bytes.TrimSuffix(chunk, []byte("\n"))
+		lineHasBytes = lineHasBytes || len(chunk) > 0
+		storeLine := lines >= startLine && len(rows) < limits.readDefault && firstLineBytes == 0 && outputBytes <= limits.readChars
+		if storeLine {
+			lineBytes += len(chunk)
+			if lineBytes <= limits.readChars {
+				line.Write(chunk)
 			}
 		}
-		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
-				return "", errors.New("cannot read file")
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		if !lineHasBytes && lines == startLine+len(rows) {
+			emptyAfterRows = lines
+		}
+		if storeLine {
+			separator := 0
+			if len(rows) > 0 {
+				separator = 1
 			}
+			if outputBytes+separator+lineBytes <= limits.readChars {
+				rows = append(rows, line.String())
+				outputBytes += separator + lineBytes
+			} else if len(rows) == 0 {
+				firstLineBytes = lineBytes
+			} else {
+				// Keep counting lines without storing any text after the first overflow.
+				outputBytes = limits.readChars + 1
+			}
+		}
+		line.Reset()
+		lineHasBytes = false
+		lineBytes = 0
+		lines++
+		if errors.Is(err, io.EOF) {
 			break
 		}
 	}
-	if countTotal {
-		totalLines = lineNum
+	if start >= float64(lines) {
+		return "", fmt.Errorf("Offset %g is beyond end of file (%d lines total)", *args.Offset, lines)
 	}
+	end := lines
+	if args.Limit != nil {
+		endIndex := math.Trunc(min(float64(lines), start+*args.Limit))
+		if endIndex < 0 {
+			endIndex = max(0, float64(lines)+endIndex)
+		}
+		end = max(startLine, int(endIndex))
+	}
+	selected := end - startLine
+	if selected > 0 && firstLineBytes > 0 {
+		// Hoshi's default harness can only read whole lines through this tool.
+		return fmt.Sprintf("[Line %d is %s, exceeds %s limit. Use offset=%d to continue with the next line.]", startLine+1, piByteSize(firstLineBytes), piByteSize(limits.readChars), startLine+2), nil
+	}
+	rows = rows[:min(selected, len(rows))]
+	output := strings.Join(rows, "\n")
+	shownEnd := startLine + len(rows)
+	// The selected text can end in a newline even when the file continues.
+	if shownEnd == end-1 && emptyAfterRows == shownEnd && len(output) < limits.readChars && len(rows) > 0 {
+		output += "\n"
+		shownEnd++
+	}
+	if shownEnd < end {
+		cap := ""
+		if len(rows) < limits.readDefault {
+			cap = " (" + piByteSize(limits.readChars) + " limit)"
+		}
+		return fmt.Sprintf("%s\n\n[Showing lines %d-%d of %d%s. Use offset=%d to continue.]", output, startLine+1, shownEnd, lines, cap, shownEnd+1), nil
+	}
+	if end < lines {
+		return fmt.Sprintf("%s\n\n[%d more lines in file. Use offset=%d to continue.]", output, lines-end, end+1), nil
+	}
+	return output, nil
+}
 
-	if lineNum == 0 {
-		return fmt.Sprintf("File: %s (empty)\n", relSlash), nil
+func piByteSize(bytes int) string {
+	switch {
+	case bytes < 1024:
+		return fmt.Sprintf("%dB", bytes)
+	case bytes < 1024*1024:
+		return fmt.Sprintf("%.1fKB", float64(bytes)/1024)
+	default:
+		return fmt.Sprintf("%.1fMB", float64(bytes)/(1024*1024))
 	}
-	if shownStart == 0 {
-		return "", fmt.Errorf("offset %d is past the end of the file (%d lines)", args.Offset, lineNum)
-	}
-
-	var out strings.Builder
-	if countTotal {
-		fmt.Fprintf(&out, "File: %s (lines %d-%d of %d)\n", relSlash, shownStart, shownEnd, totalLines)
-	} else {
-		fmt.Fprintf(&out, "File: %s (lines %d-%d, %.1f MiB)\n", relSlash, shownStart, shownEnd, float64(info.Size())/(1<<20))
-	}
-	out.WriteString(body.String())
-	if charTruncated && hasMore {
-		fmt.Fprintf(&out, "[output truncated; call read with offset=%d to continue]\n", shownEnd+1)
-	} else if charTruncated {
-		out.WriteString("[line truncated to fit output limit]\n")
-	} else if hasMore {
-		fmt.Fprintf(&out, "[more lines available; call read with offset=%d to continue]\n", shownEnd+1)
-	}
-	return out.String(), nil
 }
 
 func loadParentGitignores(root, absTarget string) *gitignoreMatcher {
@@ -1244,16 +1466,12 @@ func loadParentGitignores(root, absTarget string) *gitignoreMatcher {
 
 func allowedToolTarget(root, target string, allowOutside bool) bool {
 	if pathInside(root, target) {
-		rel, err := filepath.Rel(root, target)
-		if err != nil {
-			return false
-		}
-		return !hasDeniedSegment(rel)
+		return true
 	}
 	if !allowOutside {
 		return false
 	}
-	return !deniedExternalPath(target) && !hasDeniedSegment(target)
+	return true
 }
 
 func symlinkAllowed(anchor, path string, allowOutside bool) bool {
@@ -1262,17 +1480,6 @@ func symlinkAllowed(anchor, path string, allowOutside bool) bool {
 		return false
 	}
 	return allowedToolTarget(anchor, target, allowOutside)
-}
-
-// validUTF8Prefix validates a byte slice that may have been cut mid-rune at the end.
-func validUTF8Prefix(b []byte) bool {
-	// Trim up to 3 trailing incomplete UTF-8 continuation bytes.
-	trim := 0
-	for len(b) > 0 && trim < 3 && !utf8.Valid(b) {
-		b = b[:len(b)-1]
-		trim++
-	}
-	return utf8.Valid(b)
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -1284,6 +1491,15 @@ func truncateRunes(s string, maxRunes int) string {
 	}
 	runes := []rune(s)
 	return string(runes[:maxRunes]) + "…"
+}
+
+func hasDeniedSegment(relPath string) bool {
+	for _, segment := range strings.Split(filepath.ToSlash(relPath), "/") {
+		if segment != "" && segment != "." && deniedWorkspacePath(segment) {
+			return true
+		}
+	}
+	return false
 }
 
 func deniedWorkspacePath(name string) bool {

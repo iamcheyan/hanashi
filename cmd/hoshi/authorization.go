@@ -30,11 +30,11 @@ func (a *app) authorizeFullTool(ctx context.Context, call chat.ToolCall) error {
 		if err != nil {
 			return err
 		}
-		command = strings.TrimSpace(command)
-		if len(command) > 1200 {
-			command = command[:1200] + "… [truncated]"
+		risk := assessShellCommand(command)
+		if risk.Safe {
+			return nil
 		}
-		return a.confirmFullTool("shell", command)
+		return a.confirmFullTool("shell", command, risk.Reason)
 	case "write", "edit":
 		obj, err := fullToolObject(call.Arguments)
 		if err != nil {
@@ -65,7 +65,7 @@ func (a *app) authorizeFullTool(ctx context.Context, call chat.ToolCall) error {
 			return err
 		}
 		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return a.confirmFullTool(call.Name, path)
+			return a.confirmFullTool(call.Name, path, "write outside the workspace")
 		}
 	}
 	return ctx.Err()
@@ -95,7 +95,7 @@ func resolveAuthorizationPath(path string) (string, error) {
 	}
 }
 
-func (a *app) confirmFullTool(tool, target string) error {
+func (a *app) confirmFullTool(tool, target, reason string) error {
 	if !a.interactive || a.editor == nil {
 		return fmt.Errorf("%s requires per-operation authorization in full harness; no interactive approval UI is available", tool)
 	}
@@ -104,10 +104,28 @@ func (a *app) confirmFullTool(tool, target string) error {
 		a.busyBrowserPause(true)
 		defer a.busyBrowserPause(false)
 	}
-	action := a.tr("允许这一次", "Allow this operation once", "この操作を一度だけ許可")
-	label := a.tr("完整工具权限审批", "Full harness approval", "Full harness の許可") + "\n" + tool + " · " + target
-	if !a.confirm(label, action) {
+	prompt := a.tr("允许一次？[y] 允许 · [N/Enter/Esc] 取消", "Allow once? [y] allow · [N/Enter/Esc] cancel", "一度だけ許可？[y] 許可 · [N/Enter/Esc] キャンセル")
+	allowed, err := a.editor.Confirm(a.fullApprovalLabel(tool, target, reason), prompt)
+	if err != nil {
+		return err
+	}
+	if !allowed {
 		return fmt.Errorf("%s was not authorized", tool)
 	}
 	return nil
+}
+
+// fullApprovalLabel lays approval details out as checked lines above the action
+// list: one for the approval heading, one naming the tool and its target.
+func (a *app) fullApprovalLabel(tool, target, reason string) string {
+	lines := []string{"✓ " + a.tr("完整工具权限审批", "Full harness approval", "Full harness の許可")}
+	detail := "✓ " + tool
+	if target = strings.TrimSpace(target); target != "" {
+		detail += " · " + target
+	}
+	lines = append(lines, detail)
+	if reason = strings.TrimSpace(reason); reason != "" {
+		lines = append(lines, "  "+reason)
+	}
+	return strings.Join(lines, "\n")
 }

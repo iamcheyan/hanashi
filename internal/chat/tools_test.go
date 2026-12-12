@@ -287,12 +287,16 @@ func TestRunToolLoopExecutesParallelToolCalls(t *testing.T) {
 func TestRunToolLoopReturnsCompletedToolsWhenInterrupted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	secondStarted := make(chan struct{})
 	tools := []ToolDefinition{{Name: "read", Parameters: map[string]any{"type": "object"}}}
 	result := runToolLoop(ctx, Request{
 		Tools: tools,
 		ToolHandler: func(_ context.Context, call ToolCall) (string, error) {
 			if call.ID == "c1" {
+				<-secondStarted
 				cancel()
+			} else {
+				close(secondStarted)
 			}
 			return "result:" + call.ID, nil
 		},

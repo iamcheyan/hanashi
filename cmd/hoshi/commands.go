@@ -18,6 +18,7 @@ import (
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"golang.org/x/term"
 )
 
@@ -47,7 +48,11 @@ func (a *app) slashCommands() []slashCommand {
 		{"/session", a.tr("显示会话信息与统计", "Show session info and stats", "会話情報と統計を表示"), nil},
 		{"/new", a.tr("新建会话", "Start a new session", "新しい会話を開始"), nil},
 		{"/compact", a.tr("压缩上下文摘要", "Compact history into a summary", "文脈を要約圧縮"), nil},
+		{"/tree", a.tr("切换会话分支", "Navigate session branches", "会話の分岐を移動"), nil},
+		{"/fork", a.tr("从一条用户消息创建会话分支", "Fork at a user message", "ユーザーメッセージから分岐"), nil},
+		{"/clone", a.tr("克隆当前会话分支", "Clone the active branch", "現在の分岐を複製"), nil},
 		{"/resume", a.tr("恢复历史会话", "Resume a different session", "過去の会話を再開"), nil},
+		{"/queue", a.tr("查看或管理任务队列", "View or manage queued prompts", "キューの確認・管理"), []string{"restore", "drop", "clear"}},
 		{"/style", a.tr("回答风格", "Response style", "回答スタイル") + " [" + styleState + "]", []string{"brief", "normal", "detailed"}},
 		{"/index", a.tr("工作区检索", "Workspace search", "ワークスペース検索") + " [" + indexState + "]", []string{"enable", "disable", "status", "build", "clear"}},
 		{"/plugins", a.tr("安装、启用或停用插件", "Install, enable or disable plugins", "プラグインの導入・有効化・無効化"), nil},
@@ -63,6 +68,7 @@ func (a *app) slashCommands() []slashCommand {
 		{"/rename", a.tr("重命名会话", "Rename a session", "会話の名前を変更"), nil},
 		{"/delete", a.tr("删除会话", "Delete a session", "会話を削除"), nil},
 		{"/lang", a.tr("切换语言", "Change language", "言語を変更") + " [" + a.lang + "]", []string{"zh", "en", "ja"}},
+		{"/theme", a.tr("切换配色主题", "Change color theme", "カラーテーマを変更") + " [" + a.cfg.Theme + "]", theme.Names()},
 		{"/help", a.tr("查看命令与快捷键", "Show commands and shortcuts", "コマンドと操作を表示"), nil},
 		{"/quit", a.tr("退出 Hoshi", "Quit Hoshi", "Hoshi を終了"), nil},
 	}
@@ -179,10 +185,14 @@ func (a *app) restoreSession(s store.Session) {
 
 func (a *app) openSession(s store.Session) {
 	a.restoreSession(s)
+	if a.chatWindow != nil {
+		a.chatWindow.Reset()
+	}
 	if f, ok := a.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		fmt.Fprint(a.out, "\x1b[2J\x1b[H")
 	}
 	a.showRestoredSession()
+	a.repaintFrame()
 }
 
 func (a *app) showRestoredSession() {
@@ -232,6 +242,20 @@ func (a *app) commandOptions(command string, args []string) ([]string, bool) {
 			"readonly · " + a.tr("只读工具（默认）", "Read-only tools (default)", "読み取り専用（既定）"),
 			"full · " + a.tr("完整工具权限", "Full tool access", "すべてのツール権限"),
 		}, slices.Index(modes, a.harnessMode()))
+		if err != nil || idx < 0 || idx >= len(modes) {
+			return nil, false
+		}
+		return []string{modes[idx]}, true
+	case "/web":
+		modes := []string{"on", "off"}
+		current := 1
+		if a.cfg.WebEnabled {
+			current = 0
+		}
+		idx, err := a.editor.Select(a.tr("本地网页聊天服务", "Local web chat service", "ローカル Web チャット")+" · "+a.onOff(a.cfg.WebEnabled)+" · "+webServiceDetails(a.cfg.WebAddr), []string{
+			"on · " + a.tr("开启", "Start", "開始"),
+			"off · " + a.tr("关闭", "Stop", "停止"),
+		}, current)
 		if err != nil || idx < 0 || idx >= len(modes) {
 			return nil, false
 		}
@@ -438,6 +462,19 @@ func (a *app) editMessage(initial string) {
 }
 
 func (a *app) compactContext() {
+	if a.session.Pi != nil {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer cancel()
+		changed, err := a.compactPiContext(ctx)
+		if err != nil {
+			a.problem(err)
+		} else if changed {
+			a.line(a.tr("已压缩上下文。", "Context compacted.", "文脈を圧縮しました。"))
+		} else {
+			a.line(a.tr("当前上下文较短，无需压缩。", "Current context is already short; nothing to compact.", "現在の文脈は短いため圧縮は不要です。"))
+		}
+		return
+	}
 	var history []chat.Pair
 	start := min(max(a.session.ContextStart, 0), len(a.session.Turns))
 	for _, t := range a.session.Turns[start:] {
@@ -455,6 +492,7 @@ func (a *app) compactContext() {
 	}
 	compactPrompt := "Summarize our conversation so far into concise bullet points. Preserve key facts, file paths, decisions, and open questions. Output only the summary."
 	req := chat.Request{Model: a.session.Model, Text: compactPrompt, History: history, Thinking: a.cfg.Thinking}
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	preview := replyPreview{out: a.out, size: a.replySize, color: a.color, immediate: a.replySize != nil}
@@ -599,7 +637,7 @@ func (a *app) writeTurns(out io.Writer, start int, showPrompt bool, status func(
 		status(fmt.Sprintf("#%d · %s · %s · %s", start+i+1, turn.Timestamp, turn.Model, turn.Status))
 		if showPrompt {
 			if a.color {
-				fmt.Fprint(out, "\x1b[1;35m"+terminal.PromptPrefix+"\x1b[0m")
+				fmt.Fprint(out, "\x1b["+theme.Current().Accent+"m"+terminal.PromptPrefix+"\x1b[0m")
 			} else {
 				fmt.Fprint(out, terminal.PromptPrefix)
 			}
@@ -644,7 +682,7 @@ func (a *app) sessionInfo() {
 }
 
 func (a *app) settingsMenu() {
-	commands := []string{"/model", "/thinking", "/harness", "/style", "/plugins", "/web", "/lang", "/config"}
+	commands := []string{"/model", "/thinking", "/harness", "/style", "/plugins", "/web", "/lang", "/theme", "/config"}
 	if pluginIsInstalled("xerj") {
 		commands = slices.Insert(commands, 4, "/xerj")
 	}

@@ -73,3 +73,27 @@ func ProviderForEndpoint(endpoint string) (Provider, bool) {
 	}
 	return fallback, fallback.Name != ""
 }
+
+// PiProviderEndpoint resolves a Pi provider ID to Hoshi's OpenAI-compatible
+// transport endpoint, even when the corresponding API key is not configured.
+func PiProviderEndpoint(name string) (string, bool) {
+	id := strings.ToLower(strings.TrimSpace(name))
+	aliases := map[string]string{
+		"anthropic": "anthropic", "openai": "openai", "google": "gemini", "gemini": "gemini",
+		"deepseek": "deepseek", "openrouter": "openrouter", "groq": "groq", "mistral": "mistral",
+		"xai": "xai", "moonshotai": "moonshot", "moonshotai-cn": "moonshot", "moonshot": "moonshot",
+		"together": "together", "fireworks": "fireworks", "cerebras": "cerebras", "nvidia": "nvidia",
+		"siliconflow": "siliconflow", "alibaba": "dashscope", "zai": "z.ai",
+	}
+	name = aliases[id]
+	if name == "" {
+		return "", false
+	}
+	for _, provider := range providers {
+		if strings.EqualFold(provider.Name, name) {
+			configured, ok := configuredProvider(provider)
+			return configured.Endpoint, ok
+		}
+	}
+	return "", false
+}

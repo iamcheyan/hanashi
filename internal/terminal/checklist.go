@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"golang.org/x/term"
 )
 
@@ -35,9 +36,10 @@ func (e *Editor) Checklist(title string, options []string, selected []bool) ([]b
 	if err != nil || width < 8 || height < 5 {
 		width, height = 80, 24
 	}
+	e.PositionComposer()
 	available := height
 	if e.anchor.active {
-		available = max(1, available-e.anchor.lines-e.anchor.topLines)
+		available = max(1, available-e.anchor.lines-e.anchor.topLines-e.anchor.composer)
 	}
 	visible := min(len(options), min(10, max(1, available-3)))
 	cursor, start, rendered := 0, 0, 0
@@ -74,7 +76,7 @@ func (e *Editor) Checklist(title string, options []string, selected []bool) ([]b
 				text := ansi.Truncate(singleLine(options[i]), max(1, width-9), "…")
 				line := prefix + mark + " " + text
 				if e.Color && i == cursor {
-					line = "\x1b[36m" + line + "\x1b[39m"
+					line = "\x1b[" + theme.Current().Info + "m" + line + "\x1b[39m"
 				}
 				fmt.Fprintf(&b, "\r\x1b[2K%s\r\n", line)
 				lines++

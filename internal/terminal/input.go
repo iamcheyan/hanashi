@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -23,13 +25,22 @@ const (
 	keyDelete
 	keyPageUp
 	keyPageDown
+	keyWheelUp
+	keyWheelDown
+	keyMousePress
+	keyMouseDrag
+	keyMouseRelease
 	keyNewline
+	keyFollowUp
+	keyDequeue
+	keyBrowse
 	keyWordLeft
 	keyWordRight
 	keyDeleteWordRight
 	keyPasteTooLarge
 	keyPaste
 	keyIgnore
+	keyBackspace = key(8)
 )
 
 type inputEvent struct {
@@ -70,7 +81,7 @@ func (in *input) next() (key, string, error) {
 }
 
 func (in *input) nextRaw() (key, string, error) {
-	r, _, err := in.r.ReadRune()
+	r, _, err := in.readRune()
 	if err != nil {
 		return 0, "", err
 	}
@@ -94,7 +105,7 @@ func (in *input) escape() (key, string, error) {
 		in.alt = true
 		return 0x1b, "", nil
 	}
-	c, err := in.r.ReadByte()
+	c, err := in.readByte()
 	if errors.Is(err, io.EOF) {
 		return 0x1b, "", nil
 	}
@@ -103,7 +114,9 @@ func (in *input) escape() (key, string, error) {
 	}
 	switch c {
 	case '\r', '\n':
-		return keyNewline, "", nil
+		return keyFollowUp, "", nil
+	case 'v':
+		return keyBrowse, "", nil
 	case 'b':
 		return keyWordLeft, "", nil
 	case 'f':
@@ -117,7 +130,7 @@ func (in *input) escape() (key, string, error) {
 	}
 	var params strings.Builder
 	for params.Len() < 32 && in.ready(150) {
-		b, err := in.r.ReadByte()
+		b, err := in.readByte()
 		if err != nil {
 			return 0, "", err
 		}
@@ -133,6 +146,9 @@ func (in *input) escape() (key, string, error) {
 		switch b {
 		case 'A':
 			k = keyUp
+			if params.String() == "1;3" {
+				k = keyDequeue
+			}
 		case 'B':
 			k = keyDown
 		case 'C':
@@ -149,9 +165,32 @@ func (in *input) escape() (key, string, error) {
 			k = keyHome
 		case 'F':
 			k = keyEnd
+		case 'M', 'm':
+			fields := strings.Split(strings.TrimPrefix(params.String(), "<"), ";")
+			if len(fields) == 3 && strings.HasPrefix(params.String(), "<") {
+				button, e1 := strconv.Atoi(fields[0])
+				x, e2 := strconv.Atoi(fields[1])
+				y, e3 := strconv.Atoi(fields[2])
+				if e1 == nil && e2 == nil && e3 == nil && x > 0 && y > 0 {
+					switch {
+					case b == 'M' && button&64 != 0 && button&1 == 0:
+						return keyWheelUp, "", nil
+					case b == 'M' && button&64 != 0 && button&1 != 0:
+						return keyWheelDown, "", nil
+					case button&3 == 0 && b == 'm':
+						return keyMouseRelease, fields[1] + ";" + fields[2], nil
+					case button&3 == 0 && button&32 != 0:
+						return keyMouseDrag, fields[1] + ";" + fields[2], nil
+					case button&3 == 0 && b == 'M':
+						return keyMousePress, fields[1] + ";" + fields[2], nil
+					}
+				}
+			}
 		case 'u':
-			if params.String() == "13;2" || params.String() == "13;3" { // CSI-u Shift/Alt+Enter
+			if params.String() == "13;2" {
 				k = keyNewline
+			} else if params.String() == "13;3" {
+				k = keyFollowUp
 			}
 		case '~':
 			switch params.String() {
@@ -193,7 +232,7 @@ func (in *input) bracketedPaste() (key, string, error) {
 	matched := 0
 	tooLarge := false
 	for {
-		b, err := in.r.ReadByte()
+		b, err := in.readByte()
 		if err != nil {
 			return 0, "", err
 		}
@@ -220,6 +259,26 @@ func (in *input) bracketedPaste() (key, string, error) {
 		matched = 0
 		if b == end[0] {
 			matched = 1
+		}
+	}
+}
+
+// Terminal resize and job-control signals can interrupt a blocking read even
+// though the editor should keep running. Retry EINTR at the input boundary.
+func (in *input) readRune() (rune, int, error) {
+	for {
+		r, size, err := in.r.ReadRune()
+		if !errors.Is(err, syscall.EINTR) {
+			return r, size, err
+		}
+	}
+}
+
+func (in *input) readByte() (byte, error) {
+	for {
+		b, err := in.r.ReadByte()
+		if !errors.Is(err, syscall.EINTR) {
+			return b, err
 		}
 	}
 }

@@ -3,10 +3,13 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 // Image is a prepared inline attachment. Only Data and Format go on the wire.
@@ -54,6 +57,7 @@ type Pair struct{ User, Assistant string }
 
 type ToolDefinition struct {
 	Name, Description string
+	Sequential        bool
 	Parameters        map[string]any
 }
 
@@ -62,25 +66,46 @@ type ToolCall struct {
 }
 
 type ToolOutput struct {
-	Text   string
-	Images []Image
+	Text    string
+	Images  []Image
+	Details json.RawMessage
+	Preview string // Terminal display only.
 }
 
 type ToolHandler func(context.Context, ToolCall) (string, error)
 type ToolRichHandler func(context.Context, ToolCall) (ToolOutput, error)
 
+type Prompt struct {
+	Text   string
+	Images []Image
+}
+
 type ToolTurn struct {
-	Text         string
-	Calls        []ToolCall
-	Results      map[string]string
-	ResultImages map[string][]Image
+	AssistantBlocks []pimsg.Content
+	ResultErrors    map[string]bool
+	Text            string
+	Calls           []ToolCall
+	Results         map[string]string
+	ResultImages    map[string][]Image
+	Following       []Prompt
 }
 
 type Request struct {
+	BlockImages         bool
+	ImageUnsupported    bool
 	Model, Text, System string
 	History             []Pair
-	Images              []Image
-	Tools               []ToolDefinition
+	Context             []pimsg.Message
+	Provider, API       string
+	OnMessage           func(pimsg.Message) error
+	// ProjectContext returns committed messages, including the current prompt.
+	ProjectContext  func() []pimsg.Message
+	PrepareNextTurn func(context.Context) error
+	BeforeSettle    func(context.Context) error
+	RecoverContext  func(context.Context, Result, int) (bool, error)
+	OnContextRetry  func() error
+	Images          []Image
+	Tools           []ToolDefinition
 	// ToolFallbackSystem is used only when an endpoint explicitly rejects tool calling.
 	ToolFallbackSystem string
 	ToolChoice         string
@@ -88,6 +113,14 @@ type Request struct {
 	SerialTools     bool
 	ToolHandler     ToolHandler
 	ToolRichHandler ToolRichHandler
+	Steering        func() []Prompt
+	FollowUp        func() []Prompt
+	OnPrompts       func(Result, []Prompt)
+	Retry           *RetryPolicy
+	// PreserveStream skips retry if text from an attempt has already been sent to an append-only output.
+	PreserveStream  bool
+	OnRetry         func(attempt, limit int, delay time.Duration) error
+	InitialSteering []Prompt
 	OnToolCall      func(ToolCall)
 	OnToolResult    func(ToolCall, time.Duration, ToolOutput, error)
 	ToolTurns       []ToolTurn
@@ -101,12 +134,14 @@ func (r Request) hasToolHandler() bool {
 
 // Result retains text and any valid usage even if the request fails.
 type Result struct {
-	Text       string
-	Usage      *Usage
-	StopReason string
-	Err        error
-	ToolCalls  []ToolCall
-	ToolTurns  []ToolTurn
+	AssistantBlocks []pimsg.Content
+	Text            string
+	Usage           *Usage
+	StopReason      string
+	Err             error
+	ToolCalls       []ToolCall
+	ToolTurns       []ToolTurn
+	Messages        []pimsg.Message
 }
 
 // Backend sends a request synchronously, calling onText (if non-nil) for each
@@ -144,7 +179,7 @@ func validateCurrent(req Request) error {
 	if req.MaxOutput < 0 {
 		return errLimits
 	}
-	if !hasText(req.Text) && len(req.Images) == 0 {
+	if !hasText(req.Text) && len(req.Images) == 0 && len(req.Context) == 0 {
 		return errEmpty
 	}
 	for _, img := range req.Images {

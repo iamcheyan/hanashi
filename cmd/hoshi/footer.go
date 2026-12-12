@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
@@ -38,15 +40,33 @@ func (a *app) workspaceLabel() string {
 	return oneLine(path)
 }
 
+func (a *app) modelContextWindow() int {
+	return configuredContextWindow(a.cfg, a.effectiveModel())
+}
+
+func configuredContextWindow(cfg store.Settings, id string) int {
+	window := cfg.ModelInfo(id).ContextWindow
+	if window == 0 && cfg.Provider == "bedrock" {
+		if model, ok := chat.BedrockPrice(id); ok {
+			return model.Context
+		}
+	}
+	return window
+}
+
 func (a *app) footerView() terminal.Footer {
-	window := a.cfg.ModelInfo(a.effectiveModel()).ContextWindow
+	window := a.modelContextWindow()
 	thinking := oneLine(string(a.cfg.Thinking))
 	if a.cfg.Style == "chat-only" {
 		thinking = ""
 	}
-	if window == 0 && a.cfg.Provider == "bedrock" {
-		if model, ok := chat.BedrockPrice(a.effectiveModel()); ok {
-			window = model.Context
+	statusRight := ""
+	if a.chatWindow != nil {
+		statusRight = a.chatWindow.BrowseStatus()
+	}
+	if statusRight == "" {
+		if n := len(a.queuedMessages()); n > 0 {
+			statusRight = fmt.Sprintf(a.tr("队列 %d", "queued %d", "キュー %d"), n)
 		}
 	}
 	view := terminal.Footer{
@@ -58,6 +78,7 @@ func (a *app) footerView() terminal.Footer {
 		Color:         a.color,
 		ToolsOff:      !a.toolsEnabled(),
 		Style:         a.cfg.Style,
+		StatusRight:   statusRight,
 	}
 	if view.Thinking == "" {
 		view.Thinking = string(chat.ThinkingAuto)

@@ -26,8 +26,10 @@ type exportTurn struct {
 }
 
 func (s Store) ExportHTML(session Session, path string) error {
-	if err := validateSession(&session); err != nil {
-		return err
+	if session.Pi == nil {
+		if err := validateSession(&session); err != nil {
+			return err
+		}
 	}
 	dir, err := openDirectory(filepath.Dir(path), false)
 	if err != nil {
@@ -44,7 +46,9 @@ func (s Store) ExportHTML(session Session, path string) error {
 		// Goldmark's safe renderer escapes raw HTML and blocks unsafe URL schemes.
 		turns[i] = exportTurn{Turn: turn, Number: i + 1, Answer: template.HTML(answer.String()), Images: make([]template.URL, len(turn.Attachments))}
 	}
-	s.exportImages(session.ID, turns)
+	if session.Pi == nil {
+		s.exportImages(session.ID, turns)
+	}
 	var out bytes.Buffer
 	payload := struct {
 		Session

@@ -4,18 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
@@ -261,8 +265,18 @@ func TestWebChatReportsUnavailablePage(t *testing.T) {
 	handler := (&Server{PagePath: filepath.Join(t.TempDir(), "missing.html")}).Handler()
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
-	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "install and enable the web-chat plugin") {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "Web chat page is unavailable") {
 		t.Fatalf("missing page response: status=%d body=%q", response.Code, response.Body.String())
+	}
+}
+
+// The chat page is bundled, so a default build serves it without any plugin.
+func TestWebChatServesEmbeddedPageByDefault(t *testing.T) {
+	handler := (&Server{}).Handler()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "<html") {
+		t.Fatalf("embedded page response: status=%d body=%q", response.Code, response.Body.String()[:min(80, response.Body.Len())])
 	}
 }
 
@@ -311,5 +325,80 @@ func TestWebChatStreamsGeneratedTextAndRendersMarkdown(t *testing.T) {
 	}
 	if len(loaded.Turns) != 1 || !strings.Contains(renderMarkdown(loaded.Turns[0].Assistant), "<strong>first</strong>") {
 		t.Fatalf("markdown was not retained/renderable: %+v", loaded.Turns)
+	}
+}
+
+func TestPiWebContextOverflowRecovery(t *testing.T) {
+	for _, overflowAgain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("second-overflow-%t", overflowAgain), func(t *testing.T) {
+			const old = "old context marker"
+			var calls atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				payload := string(body)
+				if n := calls.Add(1); n == 1 || n == 3 && overflowAgain {
+					if n == 1 && !strings.Contains(payload, old) {
+						t.Error("initial request lost old context")
+					}
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, "{\"error\":{\"code\":\"context_length_exceeded\"}}")
+					return
+				} else if n == 2 {
+					if !strings.Contains(payload, "context summarization assistant") || !strings.Contains(payload, old) {
+						t.Error("missing summary request or old context")
+					}
+					fmt.Fprint(w, "{\"choices\":[{\"message\":{\"content\":\"checkpoint marker\"},\"finish_reason\":\"stop\"}]}")
+					return
+				} else if n != 3 || strings.Contains(payload, old) || !strings.Contains(payload, "checkpoint marker") || strings.Count(payload, "new prompt") != 1 {
+					t.Error("retry did not use the compacted projection and exactly one user prompt")
+				}
+				fmt.Fprint(w, "{\"choices\":[{\"message\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}")
+			}))
+			defer provider.Close()
+			history := store.Store{Root: t.TempDir(), PiDir: t.TempDir(), Enabled: true}
+			session := history.New("Test", "fixture")
+			for _, message := range []pimsg.Message{
+				chat.PiUserMessage(chat.Prompt{Text: old}),
+				{Role: pimsg.RoleAssistant, Content: chat.PiUserMessage(chat.Prompt{Text: "old answer"}).Content, StopReason: pimsg.StopStop},
+				chat.PiUserMessage(chat.Prompt{Text: strings.Repeat("x", 80000)}),
+				{Role: pimsg.RoleAssistant, Content: chat.PiUserMessage(chat.Prompt{Text: "recent answer"}).Content, StopReason: pimsg.StopStop},
+			} {
+				if _, err := session.Pi.AppendMessage(message); err != nil {
+					t.Fatal(err)
+				}
+			}
+			backend := chat.NewOpenAI(provider.URL+"/v1/chat/completions", false)
+			handler := (&Server{History: history, Backend: backend, Provider: "openai", API: "openai-completions", Model: "fixture"}).Handler()
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			if err := form.WriteField("message", "new prompt"); err != nil {
+				t.Fatal(err)
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/"+session.ID+"/messages", &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			output := rec.Body.String()
+			if rec.Code != http.StatusOK || calls.Load() != 3 || !strings.Contains(output, "event: retry") || strings.Contains(output, "event: error") != overflowAgain || strings.Contains(output, "event: done") == overflowAgain {
+				t.Fatalf("status = %d, requests = %d, output = %s", rec.Code, calls.Load(), output)
+			}
+			loaded, err := history.Load(session.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts := map[string]int{}
+			for _, entry := range loaded.Pi.ActiveBranch() {
+				counts[entry.Type]++
+			}
+			if counts["compaction"] != 1 || counts["context_edit"] != 1 {
+				t.Fatalf("unexpected persisted entries: %v", counts)
+			}
+		})
 	}
 }

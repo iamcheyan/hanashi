@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 func (b *OpenAI) authenticate(req *http.Request) {
@@ -29,6 +33,10 @@ type anthropicCacheControl struct {
 }
 
 type anthropicBlock struct {
+	Thinking     *string                `json:"thinking,omitempty"`
+	Signature    string                 `json:"signature,omitempty"`
+	Data         string                 `json:"data,omitempty"`
+	IsError      bool                   `json:"is_error,omitempty"`
 	Type         string                 `json:"type"`
 	Text         string                 `json:"text,omitempty"`
 	Source       *anthropicSource       `json:"source,omitempty"`
@@ -45,6 +53,11 @@ type anthropicSource struct {
 	Data      string `json:"data"`
 }
 
+type anthropicResponseBlock struct {
+	Type, ID, Name, Text, Thinking, Signature, Data string
+	Input                                           json.RawMessage
+}
+
 type anthropicTool struct {
 	Name         string                 `json:"name"`
 	Description  string                 `json:"description,omitempty"`
@@ -58,6 +71,11 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	if err := validateSend(req); err != nil {
 		return fail(err)
 	}
+	var replayErr error
+	req, replayErr = withPiContext(req, true)
+	if replayErr != nil {
+		return fail(replayErr)
+	}
 	payload := struct {
 		Model      string          `json:"model"`
 		System     string          `json:"system,omitempty"`
@@ -70,26 +88,50 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	for _, turn := range req.History {
 		payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: turn.User}, oaMessage{Role: "assistant", Content: turn.Assistant})
 	}
-	var blocks []anthropicBlock
-	for _, image := range req.Images {
-		blocks = append(blocks, anthropicBlock{Type: "image", Source: &anthropicSource{Type: "base64", MediaType: "image/" + image.Format, Data: base64.StdEncoding.EncodeToString(image.Data)}})
+	appendPrompt := func(prompt Prompt) {
+		var blocks []anthropicBlock
+		for _, image := range prompt.Images {
+			blocks = append(blocks, anthropicBlock{Type: "image", Source: &anthropicSource{Type: "base64", MediaType: "image/" + image.Format, Data: base64.StdEncoding.EncodeToString(image.Data)}})
+		}
+		if hasText(prompt.Text) {
+			blocks = append(blocks, anthropicBlock{Type: "text", Text: prompt.Text})
+		}
+		payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: blocks})
 	}
-	if hasText(req.Text) {
-		blocks = append(blocks, anthropicBlock{Type: "text", Text: req.Text})
+	appendPrompt(Prompt{Text: req.Text, Images: req.Images})
+	for _, prompt := range req.InitialSteering {
+		appendPrompt(prompt)
 	}
-	payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: blocks})
+
 	for i, turn := range req.ToolTurns {
 		var assistantBlocks []anthropicBlock
-		if hasText(turn.Text) {
-			assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "text", Text: turn.Text})
-		}
-		for _, call := range turn.Calls {
-			assistantBlocks = append(assistantBlocks, anthropicBlock{
-				Type:  "tool_use",
-				ID:    call.ID,
-				Name:  call.Name,
-				Input: parseToolInputMap(call.Arguments),
-			})
+		if len(turn.AssistantBlocks) > 0 {
+			for _, block := range turn.AssistantBlocks {
+				switch block.Type {
+				case pimsg.BlockText:
+					if hasText(block.Text) {
+						assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "text", Text: block.Text})
+					}
+				case pimsg.BlockThinking:
+					switch {
+					case block.Redacted:
+						assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "redacted_thinking", Data: block.ThinkingSignature})
+					case strings.TrimSpace(block.ThinkingSignature) != "":
+						assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "thinking", Thinking: &block.Thinking, Signature: block.ThinkingSignature})
+					case hasText(block.Thinking):
+						assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "text", Text: block.Thinking})
+					}
+				case pimsg.BlockToolCall:
+					assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "tool_use", ID: block.ID, Name: block.Name, Input: parseToolInputMap(string(block.Arguments))})
+				}
+			}
+		} else {
+			if hasText(turn.Text) {
+				assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "text", Text: turn.Text})
+			}
+			for _, call := range turn.Calls {
+				assistantBlocks = append(assistantBlocks, anthropicBlock{Type: "tool_use", ID: call.ID, Name: call.Name, Input: parseToolInputMap(call.Arguments)})
+			}
 		}
 		payload.Messages = append(payload.Messages, oaMessage{Role: "assistant", Content: assistantBlocks})
 		var resultBlocks []anthropicBlock
@@ -115,13 +157,19 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 			resultBlocks = append(resultBlocks, anthropicBlock{
 				Type:      "tool_result",
 				ToolUseID: call.ID,
+				IsError:   turn.ResultErrors[call.ID],
 				Content:   content,
 			})
 		}
 		if i == len(req.ToolTurns)-1 && len(resultBlocks) > 0 {
 			resultBlocks[len(resultBlocks)-1].CacheControl = &anthropicCacheControl{Type: "ephemeral"}
 		}
-		payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: resultBlocks})
+		if len(resultBlocks) > 0 {
+			payload.Messages = append(payload.Messages, oaMessage{Role: "user", Content: resultBlocks})
+		}
+		for _, prompt := range turn.Following {
+			appendPrompt(prompt)
+		}
 	}
 	for _, tool := range req.Tools {
 		payload.Tools = append(payload.Tools, anthropicTool{
@@ -161,31 +209,45 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fail(fmt.Errorf("Anthropic request failed (HTTP %d)", response.StatusCode))
+		return fail(providerHTTPError("Anthropic", response.StatusCode, readOpenAIRejection(response.Body)))
 	}
 	var reason string
+	blocks := make(map[int]pimsg.Content)
+	record := func(index int, block anthropicResponseBlock, arguments string) {
+		switch block.Type {
+		case "text":
+			blocks[index] = pimsg.Content{Type: pimsg.BlockText, Text: block.Text}
+			reply.append(block.Text, onText)
+		case "tool_use":
+			blocks[index] = pimsg.Content{Type: pimsg.BlockToolCall, Name: block.Name}
+			reply.appendToolCall(index, block.ID, block.Name, arguments)
+		case "thinking":
+			blocks[index] = pimsg.Content{Type: pimsg.BlockThinking, Thinking: block.Thinking, ThinkingSignature: block.Signature}
+		case "redacted_thinking":
+			blocks[index] = pimsg.Content{Type: pimsg.BlockThinking, Redacted: true, ThinkingSignature: block.Data}
+		}
+	}
+	finalize := func(stop string, err error) Result {
+		result := reply.result(ctx, stop, err)
+		for _, index := range slices.Sorted(maps.Keys(blocks)) {
+			result.AssistantBlocks = append(result.AssistantBlocks, blocks[index])
+		}
+		return result
+	}
 	done := errors.New("Anthropic message complete")
 	consume := func(raw []byte) error {
 		var event struct {
-			Type         string `json:"type"`
-			Index        int    `json:"index"`
-			ContentBlock *struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"content_block"`
-			Content []struct {
-				Type  string          `json:"type"`
-				Text  string          `json:"text"`
-				ID    string          `json:"id"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
-			} `json:"content"`
-			StopReason string `json:"stop_reason"`
-			Delta      struct {
+			Type         string                  `json:"type"`
+			Index        int                     `json:"index"`
+			ContentBlock *anthropicResponseBlock `json:"content_block"`
+			Content      []anthropicResponseBlock
+			StopReason   string `json:"stop_reason"`
+			Delta        struct {
 				Type        string `json:"type"`
 				Text        string `json:"text"`
 				PartialJSON string `json:"partial_json"`
+				Thinking    string
+				Signature   string
 				StopReason  string `json:"stop_reason"`
 			} `json:"delta"`
 			Usage struct {
@@ -216,27 +278,33 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 			reply.usage.CacheReadTokens = max(0, event.Usage.CacheRead)
 			reply.usage.CacheWriteTokens = max(0, event.Usage.CacheWrite)
 			for i, block := range event.Content {
-				switch block.Type {
-				case "text":
-					reply.append(block.Text, onText)
-				case "tool_use":
-					reply.appendToolCall(i, block.ID, block.Name, string(block.Input))
-				}
+				record(i, block, string(block.Input))
 			}
 		case "message_start":
 			reply.usage.InputTokens, reply.usage.OutputTokens = event.Message.Usage.Input, event.Message.Usage.Output
 			reply.usage.CacheReadTokens = max(0, event.Message.Usage.CacheRead)
 			reply.usage.CacheWriteTokens = max(0, event.Message.Usage.CacheWrite)
 		case "content_block_start":
-			if event.ContentBlock != nil && event.ContentBlock.Type == "tool_use" {
-				reply.appendToolCall(event.Index, event.ContentBlock.ID, event.ContentBlock.Name, "")
+			if event.ContentBlock != nil {
+				record(event.Index, *event.ContentBlock, "")
 			}
 		case "content_block_delta":
+			block := blocks[event.Index]
 			switch event.Delta.Type {
 			case "text_delta":
+				block.Type = pimsg.BlockText
+				block.Text += event.Delta.Text
+				blocks[event.Index] = block
 				reply.append(event.Delta.Text, onText)
 			case "input_json_delta":
 				reply.appendToolCall(event.Index, "", "", event.Delta.PartialJSON)
+			case "thinking_delta":
+				block.Type = pimsg.BlockThinking
+				block.Thinking += event.Delta.Thinking
+				blocks[event.Index] = block
+			case "signature_delta":
+				block.ThinkingSignature += event.Delta.Signature
+				blocks[event.Index] = block
 			}
 		case "message_delta":
 			reason = event.Delta.StopReason
@@ -264,23 +332,23 @@ func (b *OpenAI) sendAnthropic(ctx context.Context, req Request, onText func(str
 		}
 	}
 	if err != nil {
-		return fail(err)
+		return finalize("error", err)
 	}
 	switch reason {
 	case "end_turn", "stop_sequence":
 		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.hasToolHandler() {
-			return reply.result(ctx, "tool_use", nil)
+			return finalize("tool_use", nil)
 		}
-		return reply.result(ctx, "end_turn", nil)
+		return finalize("end_turn", nil)
 	case "max_tokens":
-		return reply.result(ctx, "max_tokens", nil)
+		return finalize("max_tokens", nil)
 	case "tool_use":
 		if len(reply.toolOrder) > 0 && len(req.Tools) > 0 && req.hasToolHandler() {
-			return reply.result(ctx, "tool_use", nil)
+			return finalize("tool_use", nil)
 		}
-		return reply.result(ctx, "tool_use", errToolUse)
+		return finalize("tool_use", errToolUse)
 	default:
-		return fail(errOAIncomplete)
+		return finalize("error", errOAIncomplete)
 	}
 }
 

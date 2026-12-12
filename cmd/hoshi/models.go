@@ -171,12 +171,44 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			}
 			labels = append(labels, label)
 		}
+		searchEnabled := local && ollamaSearchPluginEnabled()
+		if searchEnabled {
+			labels = append(labels, a.tr("搜索 Ollama 模型库…", "Search Ollama Library…", "Ollama ライブラリを検索…"))
+		}
 		labels = append(labels, a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力"), a.tr("返回", "Back", "戻る"))
 		idx, err := pick(a.tr("模型（↑↓ + Enter，Esc 取消）", "Models (↑↓ + Enter, Esc cancels)", "モデル（↑↓ + Enter、Esc で取消）"), labels)
-		if err != nil || idx < 0 || idx > len(choices) {
+		aliasIndex := len(choices) + boolInt(searchEnabled)
+		if err != nil || idx < 0 || idx > aliasIndex+1 {
 			return "", false
 		}
-		if idx == len(choices) {
+		if idx == aliasIndex+1 {
+			return "", false
+		}
+		var c modelChoice
+		if searchEnabled && idx == len(choices) {
+			query, ok := a.promptText(a.tr("搜索 Ollama 模型", "Search Ollama models", "Ollama モデルを検索"))
+			if !ok || strings.TrimSpace(query) == "" {
+				continue
+			}
+			results, searchErr := searchOllamaModels(ctx, query)
+			if searchErr != nil {
+				a.problem(searchErr)
+				continue
+			}
+			if len(results) == 0 {
+				a.line(a.tr("没有找到匹配模型。", "No matching models found.", "一致するモデルがありません。"))
+				continue
+			}
+			resultLabels := make([]string, 0, len(results))
+			for _, result := range results {
+				resultLabels = append(resultLabels, result.Model+" · "+result.Summary)
+			}
+			selected, selectErr := pick(a.tr("Ollama 模型库", "Ollama Library", "Ollama ライブラリ"), resultLabels)
+			if selectErr != nil || selected < 0 || selected >= len(results) {
+				continue
+			}
+			c = modelChoice{id: results[selected].Model, label: "Ollama Library"}
+		} else if idx == aliasIndex {
 			id, ok := a.promptText(a.tr("输入模型 ID 或别名", "Enter a model ID or alias", "モデル ID または別名を入力"))
 			if !ok || id == "" {
 				return "", false
@@ -188,7 +220,9 @@ func (a *app) modelMenu(ctx context.Context, pick modelPicker) (string, bool) {
 			}
 			return id, true
 		}
-		c := choices[idx]
+		if !(searchEnabled && idx == len(choices)) {
+			c = choices[idx]
+		}
 		if c.endpoint != "" {
 			if err := a.useOpenAIEndpoint(c.endpoint, c.id); err != nil {
 				a.problem(err)

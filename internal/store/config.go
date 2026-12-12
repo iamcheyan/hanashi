@@ -16,31 +16,38 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 // Options holds command-line overrides. MaxOutputSet distinguishes an explicit zero from an omitted option.
 type Options struct {
-	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language, Style, Harness string
-	MaxInput, MaxOutput                                                              int
-	NoHistory, NoSaveImages, NoTools, NoReadOutside, MaxOutputSet                    bool
-	Thinking, ResponseTimeout                                                        string
-	SaveImages, Stream, Tools                                                        *bool
+	ConfigPath, Provider, Endpoint, Region, Profile, Model, Language, Style, Harness, Theme string
+	MaxInput, MaxOutput                                                                     int
+	NoHistory, NoSaveImages, NoTools, NoReadOutside, MaxOutputSet                           bool
+	Thinking, ResponseTimeout                                                               string
+	SaveImages, Stream, Tools, Fullscreen                                                   *bool
 }
 
 type Settings struct {
-	Provider, Endpoint, Region, Profile, Model, Language, Style, Harness, System, StateDir, ConversationDir string
-	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                                  int
-	Stream, History, SaveImages, Tools, ReadOutside                                                         bool
-	VimMode                                                                                                 bool
-	WebEnabled, WebPiSessions                                                                               bool
-	WebAddr                                                                                                 string
-	ProviderConfigured                                                                                      bool
-	NPUModelDir, NPUPython                                                                                  string
-	Models                                                                                                  map[string]ModelInfo
-	Thinking                                                                                                chat.Thinking
-	ResponseTimeout                                                                                         time.Duration
-	Index                                                                                                   IndexSettings
-	Search                                                                                                  SearchSettings
+	SteeringMode, FollowUpMode                                                                                     string
+	Provider, Endpoint, Region, Profile, Model, Language, Style, Harness, Theme, System, StateDir, ConversationDir string
+	MaxInput, MaxOutput, MaxEdge, MaxBytes                                                                         int
+	Stream, History, SaveImages, Tools, ReadOutside                                                                bool
+	VimMode, Fullscreen                                                                                            bool
+	WebEnabled, WebPiSessions                                                                                      bool
+	WebAddr                                                                                                        string
+	ProviderConfigured                                                                                             bool
+	PiProvider                                                                                                     string
+	NPUModelDir, NPUPython                                                                                         string
+	Models                                                                                                         map[string]ModelInfo
+	PiDefaultTools                                                                                                 []string
+	PiDefaultToolsSet, PiModelConfigured                                                                           bool
+	PiSessionDir                                                                                                   *string
+	PiRun                                                                                                          PiRunSettings
+	Thinking                                                                                                       chat.Thinking
+	ResponseTimeout                                                                                                time.Duration
+	Index                                                                                                          IndexSettings
+	Search                                                                                                         SearchSettings
 }
 
 // SearchSettings configures optional web search. It is used only while
@@ -216,56 +223,197 @@ func readConfig(path string) (map[string]any, error) {
 	return raw, err
 }
 
-// Load reads legacy TOML settings and applies nonzero/nonempty options.
+// Load reads Pi-format settings first and falls back to Hoshi's legacy TOML.
 func Load(o Options) (Settings, error) {
-	var s Settings
-	path := o.ConfigPath
-	if path == "" {
-		dir, err := xdgDir("XDG_CONFIG_HOME", ".config")
-		if err != nil {
-			return s, err
-		}
-		path = preferExisting(filepath.Join(dir, "config.toml"), filepath.Join(filepath.Dir(dir), "hanashi", "config.toml"))
-	} else if path == "~" || strings.HasPrefix(path, "~/") {
+	var empty Settings
+	cwd, err := os.Getwd()
+	if err != nil {
+		return empty, errors.New("cannot determine current directory")
+	}
+	configPath := o.ConfigPath
+	if strings.HasPrefix(configPath, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return s, err
+			return empty, err
 		}
-		path = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
+		configPath = filepath.Join(home, configPath[2:])
 	}
-	raw, err := readConfig(path)
+	piPaths := []string{piUserSettingsPath()}
+	legacyPath := ""
+	if configPath == "" {
+		dir, err := xdgDir("XDG_CONFIG_HOME", ".config")
+		if err != nil {
+			return empty, err
+		}
+		piPaths = append(piPaths, filepath.Join(dir, "settings.json"))
+		legacyPath = preferExisting(filepath.Join(dir, "config.toml"), filepath.Join(filepath.Dir(dir), "hanashi", "config.toml"))
+	} else if strings.EqualFold(filepath.Ext(configPath), ".json") {
+		piPaths = append(piPaths, configPath)
+		if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
+			return empty, errors.New("specified configuration file was not found")
+		}
+	} else {
+		legacyPath = configPath
+	}
+	global, project, err := piSettingsLayers(cwd, piPaths...)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if o.ConfigPath != "" {
-				return s, errors.New("specified configuration file was not found")
-			}
-		} else {
-			return s, errors.New("cannot read configuration file; check permissions and TOML syntax")
+		return empty, err
+	}
+	shared, err := parsePiSettings(global, project)
+	if err != nil {
+		return empty, err
+	}
+	raw := make(map[string]any)
+	if legacyPath != "" {
+		config, err := readConfig(legacyPath)
+		if errors.Is(err, os.ErrNotExist) && o.ConfigPath != "" {
+			return empty, errors.New("specified configuration file was not found")
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return empty, errors.New("cannot read configuration file; check permissions and TOML syntax")
+		}
+		if config != nil {
+			raw = config
 		}
 	}
-	if raw == nil {
-		raw = make(map[string]any)
+	var legacyOverride map[string]any
+	if configPath != "" && legacyPath != "" {
+		legacyOverride = cloneConfigMap(raw)
 	}
+	if err := applyPiSettings(raw, shared, o); err != nil {
+		return empty, err
+	}
+	mergeSettingsOverride(raw, legacyOverride)
+	mergeHoshiJSON(raw, shared.Hoshi)
 	probe := o
 	if o.Provider == "" {
-		// The saved provider is needed before provider-specific overrides
-		// can be validated. Validate them in the final parse instead.
-		probe.Endpoint = ""
-		probe.ResponseTimeout = ""
+		probe.Endpoint, probe.ResponseTimeout = "", ""
 	}
 	baseline, err := parseConfig(raw, probe)
 	if err != nil {
-		return Settings{}, err
+		return empty, err
 	}
-	if !baseline.History {
-		return parseConfig(raw, o)
+	if baseline.History {
+		prefs, err := (Store{Root: baseline.StateDir, Enabled: true}).RuntimePreferences()
+		if err != nil {
+			return empty, err
+		}
+		applyRuntimePreferences(raw, prefs)
 	}
-	prefs, err := (Store{Root: baseline.StateDir, Enabled: true}).RuntimePreferences()
-	if err != nil {
-		return Settings{}, err
+	configured, err := parseConfig(raw, o)
+	configured.PiDefaultTools = append([]string(nil), shared.DefaultTools...)
+	configured.PiDefaultToolsSet = shared.DefaultToolsSet
+	configured.PiModelConfigured = shared.DefaultModel != "" && (o.Provider == "" || strings.EqualFold(o.Provider, shared.DefaultProvider))
+	configured.PiProvider = shared.DefaultProvider
+	if o.Provider != "" {
+		configured.PiProvider = o.Provider
 	}
-	applyRuntimePreferences(raw, prefs)
-	return parseConfig(raw, o)
+	configured.PiSessionDir = shared.SessionDir
+	configured.PiRun = shared.PiRunSettings
+	return configured, err
+}
+
+func cloneConfigMap(source map[string]any) map[string]any {
+	copy := make(map[string]any, len(source))
+	for key, value := range source {
+		if nested, ok := value.(map[string]any); ok {
+			copy[key] = cloneConfigMap(nested)
+		} else {
+			copy[key] = value
+		}
+	}
+	return copy
+}
+
+func mergeSettingsOverride(destination, overrides map[string]any) {
+	for key, value := range overrides {
+		if nested, ok := value.(map[string]any); ok {
+			current, _ := destination[key].(map[string]any)
+			if current == nil {
+				current = make(map[string]any)
+				destination[key] = current
+			}
+			mergeSettingsOverride(current, nested)
+		} else {
+			destination[key] = value
+		}
+	}
+}
+
+func applyPiSettings(raw map[string]any, settings piSettings, options Options) error {
+	set := func(section, key string, value any) {
+		table, _ := raw[section].(map[string]any)
+		if table == nil {
+			table = make(map[string]any)
+			raw[section] = table
+		}
+		table[key] = value
+	}
+	provider := strings.TrimSpace(settings.DefaultProvider)
+	if provider != "" && options.Provider == "" {
+		switch strings.ToLower(provider) {
+		case "amazon-bedrock", "bedrock":
+			set("chat", "provider", "bedrock")
+		case "npu":
+			set("chat", "provider", "npu")
+		default:
+			endpoint, ok := chat.PiProviderEndpoint(provider)
+			if !ok {
+				return errors.New("defaultProvider in settings.json is unsupported by Hoshi; select a supported provider")
+			}
+			set("chat", "provider", "openai")
+			openai, _ := settings.Hoshi["openai"].(map[string]any)
+			if _, hasEndpoint := openai["endpoint"]; !hasEndpoint {
+				set("openai", "endpoint", endpoint)
+			}
+		}
+	}
+	if settings.DefaultModel != "" && (options.Provider == "" || strings.EqualFold(options.Provider, settings.DefaultProvider)) {
+		conversation, _ := raw["chat"].(map[string]any)
+		switch prefer(options.Provider, conversation["provider"]) {
+		case nil, "bedrock", "amazon-bedrock":
+			set("aws", "model_id", settings.DefaultModel)
+		case chat.NPUProvider:
+		default:
+			set("openai", "model_id", settings.DefaultModel)
+		}
+	}
+	model := settings.DefaultModel
+	if options.Model != "" {
+		model = options.Model
+	}
+	level := settings.DefaultThinkingLevel
+	if override := settings.ModelThinkingLevels[provider+"/"+model]; override != "" {
+		level = override
+	}
+	if level == "off" {
+		set("chat", "thinking", "off")
+	} else if level != "" {
+		if strings.EqualFold(provider, "anthropic") {
+			set("chat", "thinking", "auto")
+		} else {
+			set("chat", "thinking", "on")
+		}
+	}
+	if settings.SteeringMode != "" {
+		set("chat", "steering_mode", settings.SteeringMode)
+	} else if settings.QueueMode != "" {
+		set("chat", "steering_mode", settings.QueueMode)
+	}
+	if settings.FollowUpMode != "" {
+		set("chat", "follow_up_mode", settings.FollowUpMode)
+	}
+	if _, ok := theme.Lookup(settings.Theme); ok {
+		set("ui", "theme", settings.Theme)
+	}
+	switch settings.TUIMode {
+	case "regular", "fullscreen":
+		set("ui", "fullscreen", settings.TUIMode == "fullscreen")
+	}
+	if settings.DefaultToolsSet && len(settings.DefaultTools) == 0 {
+		set("chat", "tools", false)
+	}
+	return nil
 }
 
 // configReader keeps the first schema error and uses only known field labels in errors.
@@ -369,7 +517,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	aws := table("aws", "region", "profile", "model_id")
 	npu := table("npu", "model_dir", "python")
 	openai := table("openai", "endpoint", "model_id", "stream", "response_timeout")
-	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style", "harness")
+	conversation := table("chat", "provider", "max_input_tokens", "max_output_tokens", "system_prompt", "thinking", "tools", "read_outside", "eco", "style", "harness", "steering_mode", "follow_up_mode")
 	index := table("index", "enabled", "endpoint", "model", "api_key_env", "top_k", "max_chars", "max_files", "max_file_bytes")
 	search := table("search", "enabled", "provider", "endpoint", "api_key_env", "max_results", "timeout")
 	s.Thinking = chat.Thinking(r.text(prefer(o.Thinking, fallback(conversation, "thinking", "off")), "chat.thinking", true))
@@ -378,7 +526,7 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	history := table("history", "enabled", "save_images")
 	images := table("images", "max_edge", "max_bytes")
-	ui := table("ui", "language", "vim_mode")
+	ui := table("ui", "language", "vim_mode", "theme", "fullscreen")
 	web := table("web", "enabled", "address", "pi_sessions")
 	s.Models = make(map[string]ModelInfo)
 	seen := make(map[string]bool)
@@ -421,6 +569,14 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.Language = r.text(fallback(ui, "language", "zh"), "ui.language", true)
 	s.VimMode = r.boolean(fallback(ui, "vim_mode", false), "ui.vim_mode")
+	s.Fullscreen = r.boolean(fallback(ui, "fullscreen", true), "ui.fullscreen")
+	if o.Fullscreen != nil {
+		s.Fullscreen = *o.Fullscreen
+	}
+	s.Theme = strings.ToLower(r.text(prefer(o.Theme, fallback(ui, "theme", theme.Default().Name)), "ui.theme", true))
+	if _, ok := theme.Lookup(s.Theme); !ok {
+		r.reject("ui.theme", "expected one of: "+strings.Join(theme.Names(), ", "))
+	}
 	s.WebEnabled = r.boolean(fallback(web, "enabled", false), "web.enabled")
 	s.WebAddr = r.text(fallback(web, "address", "127.0.0.1:8765"), "web.address", true)
 	s.WebPiSessions = r.boolean(fallback(web, "pi_sessions", false), "web.pi_sessions")
@@ -451,8 +607,8 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if o.Stream != nil {
 		s.Stream = *o.Stream
 	}
-	if o.ResponseTimeout != "" && s.Provider != "openai" {
-		r.reject("--response-timeout", "requires provider openai")
+	if o.ResponseTimeout != "" && (s.Provider == "bedrock" || s.Provider == chat.NPUProvider) {
+		r.reject("--response-timeout", "requires an OpenAI-compatible provider")
 	}
 	timeout := r.text(prefer(o.ResponseTimeout, fallback(openai, "response_timeout", chat.DefaultOpenAIReadTimeout.String())), "openai.response_timeout", true)
 	s.ResponseTimeout, err = time.ParseDuration(timeout)
@@ -501,6 +657,13 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	}
 	s.MaxOutput = r.integer(configuredOutput, 0, 2147483647, "max_output_tokens")
 	s.System = r.text(fallback(conversation, "system_prompt", ""), "system_prompt", false)
+	s.SteeringMode = r.text(fallback(conversation, "steering_mode", "one-at-a-time"), "chat.steering_mode", true)
+	s.FollowUpMode = r.text(fallback(conversation, "follow_up_mode", "one-at-a-time"), "chat.follow_up_mode", true)
+	for _, mode := range []string{s.SteeringMode, s.FollowUpMode} {
+		if mode != "all" && mode != "one-at-a-time" {
+			r.reject("chat queue mode", "expected all or one-at-a-time")
+		}
+	}
 	s.Harness = r.text(prefer(o.Harness, fallback(conversation, "harness", HarnessReadOnly)), "chat.harness", true)
 	if !ValidHarness(s.Harness) {
 		r.reject("chat.harness", "expected chat, readonly, or full")
@@ -520,8 +683,8 @@ func parseConfig(raw map[string]any, o Options) (Settings, error) {
 	if !ValidStyle(s.Style) {
 		r.reject("chat.style", "expected brief, normal, detailed, or chat-only")
 	}
-	s.MaxEdge = r.integer(fallback(images, "max_edge", int64(1568)), 64, 8000, "images.max_edge")
-	s.MaxBytes = r.integer(fallback(images, "max_bytes", int64(1500000)), 1024, 3750000, "images.max_bytes")
+	s.MaxEdge = r.integer(fallback(images, "max_edge", int64(2000)), 64, 8000, "images.max_edge")
+	s.MaxBytes = r.integer(fallback(images, "max_bytes", int64(3538943)), 1024, 3750000, "images.max_bytes")
 	if rawEndpoint := r.text(fallback(index, "endpoint", ""), "index.endpoint", false); rawEndpoint != "" {
 		s.Index.Endpoint, err = canonicalEmbeddingEndpoint(rawEndpoint)
 		if err != nil {

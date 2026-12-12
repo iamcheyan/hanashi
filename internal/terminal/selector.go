@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"golang.org/x/term"
 )
 
@@ -18,6 +19,15 @@ type Choice struct {
 	Label  string
 	Search string
 	Sort   string
+	Right  string
+}
+
+// WithRightHint marks a final label segment for right-aligned display.
+func WithRightHint(label, hint string) string {
+	if hint == "" {
+		return label
+	}
+	return label + "\x00" + hint
 }
 
 // Select presents a keyboard-driven list using the same input buffer as Read.
@@ -47,7 +57,10 @@ func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, 
 	searchText := make([]string, len(items))
 	for i, item := range items {
 		options[i] = item.Label
-		searchText[i] = item.Label
+		if item.Right != "" {
+			options[i] += "\x00" + item.Right
+		}
+		searchText[i] = strings.ReplaceAll(options[i], "\x00", " ")
 		if item.Search != "" {
 			searchText[i] += " " + item.Search
 		}
@@ -79,11 +92,13 @@ func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, 
 	if err != nil || width < 8 || height < 5 {
 		width, height = 80, 24
 	}
+	e.PositionComposer()
 	availHeight := height
 	if e.anchor.active {
-		availHeight = max(1, availHeight-e.anchor.lines-e.anchor.topLines)
+		availHeight = max(1, availHeight-e.anchor.lines-e.anchor.topLines-e.anchor.composer)
 	}
-	maxVisible := min(len(options), min(10, max(1, availHeight-3)))
+	titleRows := max(1, strings.Count(title, "\n")+1)
+	maxVisible := min(len(options), min(10, max(1, availHeight-2-titleRows)))
 
 	query := ""
 	filter := filterOptionIndices
@@ -126,24 +141,42 @@ func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, 
 	}
 	start := 0
 	renderedLines := 0
+	panelRows := []string{}
+	panelTop, panelLeft, panelWidth, panelHeight := 0, 1, min(width-2, 72), 0
+	if panelWidth < 24 {
+		panelWidth = max(1, width-2)
+	}
+	composerTop := height
+	if e.anchor.active {
+		composerTop = e.anchor.height - e.anchor.lines - e.anchor.composer + 1
+	}
+	maxPanelHeight := max(4, composerTop-2)
+	panelHeight = min(maxVisible+2, maxPanelHeight)
+	maxVisible = max(1, panelHeight-2)
+	panelTop = max(1, composerTop-panelHeight)
+	if !e.anchor.active {
+		panelTop = max(1, (height-panelHeight)/2)
+	}
 
 	clearMenu := func() {
 		if renderedLines <= 0 {
 			return
 		}
 		var b strings.Builder
-		for i := 0; i < renderedLines; i++ {
-			b.WriteString("\x1b[1A\r\x1b[2K")
+		for i := range panelRows {
+			fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[2K", panelTop+i, panelLeft)
 		}
+		b.WriteString("\x1b7\x1b8")
 		_, _ = io.WriteString(out, b.String())
 		renderedLines = 0
+		panelRows = nil
+		if e.RestoreFrame != nil {
+			e.RestoreFrame()
+		}
 	}
 
+	pal := theme.Current()
 	draw := func() error {
-		var frame strings.Builder
-		if renderedLines > 0 {
-			fmt.Fprintf(&frame, "\x1b[%dA", renderedLines)
-		}
 		header := title
 		if sortable {
 			header += "  [" + []string{"recent", "name ↑", "name ↓"}[sortMode] + "] Ctrl+S"
@@ -153,68 +186,72 @@ func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, 
 		} else if len(options) > maxVisible {
 			header = fmt.Sprintf("%s  (%d/%d)", header, selected+1, len(options))
 		}
-		header = truncatePlain(singleLine(header), max(1, width-2))
-		if e.Color {
-			fmt.Fprintf(&frame, "\r\x1b[2K\x1b[90m%s\x1b[39m\r\n", header)
-		} else {
-			fmt.Fprintf(&frame, "\r\x1b[2K%s\r\n", header)
+		header = truncatePlain(singleLine(strings.ReplaceAll(header, "\n", " · ")), panelWidth-4)
+		visible := max(1, panelHeight-2)
+		if selected >= len(filtered) {
+			selected = max(0, len(filtered)-1)
 		}
-		lines := 1
-
-		rowMaxWidth := max(4, width-5)
-		if len(filtered) == 0 {
-			msg := truncatePlain("(no matches)", rowMaxWidth)
-			if e.Color {
-				fmt.Fprintf(&frame, "\r\x1b[2K   \x1b[90m%s\x1b[39m\r\n", msg)
-			} else {
-				fmt.Fprintf(&frame, "\r\x1b[2K   %s\r\n", msg)
-			}
-			lines++
-		} else {
-			if selected >= len(filtered) {
-				selected = len(filtered) - 1
-			}
-			if selected < 0 {
-				selected = 0
-			}
-			visible := min(len(filtered), maxVisible)
+		if len(filtered) > 0 {
 			start = min(max(start, selected-visible+1), selected)
 			if start+visible > len(filtered) {
 				start = max(0, len(filtered)-visible)
 			}
-			for i := start; i < start+visible; i++ {
-				raw := singleLine(options[filtered[i]])
-				text := ansi.Truncate(raw, rowMaxWidth, "…")
-				if i == selected {
-					if e.Color {
-						fmt.Fprintf(&frame, "\r\x1b[2K\x1b[36m → %s\x1b[39m\r\n", text)
-					} else {
-						fmt.Fprintf(&frame, "\r\x1b[2K → %s\r\n", text)
-					}
-				} else {
-					if e.Color {
-						if head, tail, ok := splitOptionLabel(text); ok {
-							fmt.Fprintf(&frame, "\r\x1b[2K   %s\x1b[90m%s\x1b[39m\r\n", head, tail)
-						} else {
-							fmt.Fprintf(&frame, "\r\x1b[2K   %s\r\n", text)
-						}
-					} else {
-						fmt.Fprintf(&frame, "\r\x1b[2K   %s\r\n", text)
-					}
+		}
+		rows := make([]string, panelHeight)
+		fg, bg := pal.MenuFG, pal.MenuBG
+		if fg == "" {
+			fg = "37"
+		}
+		if bg == "" {
+			bg = "48;2;24;24;24"
+		}
+		base := "\x1b[" + fg + ";" + bg + "m"
+		rows[0] = base + "┌" + truncatePlain(header, panelWidth-2) + strings.Repeat("─", max(0, panelWidth-2-visibleWidth(header))) + "┐\x1b[0m"
+		thumbStart, thumbSize := -1, 0
+		if len(filtered) > visible {
+			thumbSize = max(1, visible*visible/len(filtered))
+			thumbStart = (visible - thumbSize) * start / max(1, len(filtered)-visible)
+		}
+		for r := 0; r < visible; r++ {
+			text := ""
+			idx := start + r
+			if idx < len(filtered) {
+				// The entire selected row is already styled below; keep its content
+				// plain so sanitizing it cannot expose fragments of SGR sequences.
+				text = formatChoiceRow(options[filtered[idx]], panelWidth-2, false, idx == selected)
+			} else if len(filtered) == 0 && r == 0 {
+				text = "(no matches)"
+			}
+			text = ansi.Truncate(singleLine(text), panelWidth-4, "…")
+			style := base
+			if idx == selected && idx < len(filtered) {
+				sfg, sbg := pal.MenuSelectedFG, pal.MenuSelectedBG
+				if sfg == "" {
+					sfg = "30"
 				}
-				lines++
+				if sbg == "" {
+					sbg = "47"
+				}
+				style = "\x1b[" + sfg + ";" + sbg + "m"
+			}
+			border := "│"
+			if thumbStart >= 0 && r >= thumbStart && r < thumbStart+thumbSize {
+				border = "▐"
+			}
+			rows[r+1] = style + "│ " + text + strings.Repeat(" ", max(0, panelWidth-3-visibleWidth(text))) + border + "\x1b[0m"
+		}
+		rows[panelHeight-1] = base + "└" + strings.Repeat("─", panelWidth-2) + "┘\x1b[0m"
+		var frame strings.Builder
+		frame.WriteString("\x1b7")
+		for i, row := range rows {
+			if i >= len(panelRows) || panelRows[i] != row {
+				fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2K%s", panelTop+i, panelLeft, row)
 			}
 		}
-		// Erase any leftover rows when filtering shrinks the list.
-		extra := renderedLines - lines
-		for i := 0; i < extra; i++ {
-			frame.WriteString("\r\x1b[2K\r\n")
-		}
-		if extra > 0 {
-			fmt.Fprintf(&frame, "\x1b[%dA", extra)
-		}
-		renderedLines = lines
+		frame.WriteString("\x1b[0m\x1b8")
 		_, err := io.WriteString(out, frame.String())
+		panelRows = rows
+		renderedLines = len(rows)
 		return err
 	}
 
@@ -312,6 +349,24 @@ func (e *Editor) selectItems(title string, items []Choice, wrap, sortable bool, 
 			}
 		}
 	}
+}
+
+func formatChoiceRow(raw string, width int, color, selected bool) string {
+	const prefix = 3 // " → " or "   "
+	left, hint, _ := strings.Cut(raw, "\x00")
+	budget := max(1, width-5-prefix)
+	hint = ansi.Truncate(hint, max(0, budget/2), "…")
+	text := ansi.Truncate(singleLine(left), max(1, budget-visibleWidth(hint)-1), "…")
+	if hint != "" {
+		text += strings.Repeat(" ", max(1, budget-visibleWidth(text)-visibleWidth(hint))) + hint
+	}
+	if selected {
+		if color {
+			return "\x1b[" + theme.Current().Info + "m → " + text + "\x1b[39m"
+		}
+		return " → " + text
+	}
+	return "   " + text
 }
 
 func splitOptionLabel(text string) (head, tail string, ok bool) {

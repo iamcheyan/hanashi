@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 func withKeys(t *testing.T, keys string) (*Editor, *bytes.Buffer) {
@@ -55,6 +56,47 @@ func TestBrowserPolicyDoesNotChangeNoninteractiveEditing(t *testing.T) {
 	}
 }
 
+func TestMouseWheelScrollsTranscriptWhileCommandSuggestionsAreOpen(t *testing.T) {
+	ed, _ := withKeys(t, "/\x1b[<64;12;8M")
+	ed.Suggest = func(query string) []Completion {
+		if query == "/" {
+			return []Completion{{Label: "/help", Value: "/help"}, {Label: "/history", Value: "/history"}}
+		}
+		return nil
+	}
+	var scrolled int
+	ed.OnScrollLines = func(lines int) { scrolled += lines }
+	_, _ = ed.Read(nil, nil, nil) // EOF follows the wheel event.
+	if scrolled != 3 {
+		t.Fatalf("mouse wheel was consumed by completion menu: scroll=%d", scrolled)
+	}
+}
+
+func TestPlaceholderUsesMutedThemeColor(t *testing.T) {
+	theme.SetTheme(theme.Blue())
+	t.Cleanup(func() { theme.Set("default") })
+	_, out := withKeys(t, "")
+	s := screen{out: out, fd: -1, color: true, placeholder: "Ask a question"}
+	if err := s.redraw(prompt, nil, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\x1b["+theme.Current().Muted+"mAsk a question") {
+		t.Fatalf("placeholder should use the theme's muted color: %q", out.String())
+	}
+}
+
+func TestPlaceholderUsesCompactPromptWithoutPrintingCursorGlyph(t *testing.T) {
+	_, out := withKeys(t, "")
+	s := screen{out: out, fd: -1, placeholder: "Ask a question or describe a task"}
+	if err := s.redraw(prompt, nil, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.Contains(got, PromptPrefix) || !strings.Contains(got, s.placeholder) || strings.Contains(got, "│") {
+		t.Fatalf("prompt/placeholder output = %q", got)
+	}
+}
+
 func TestMultilineEditAndBracketedPaste(t *testing.T) {
 	ed, out := withKeys(t, "日本\x1b[D語\x1b[F\x1b\r二\x1b[200~\r\n三\r四\x07\x03\x1b[201~\r")
 	parts, err := ed.Read(nil, func() (chat.Image, error) {
@@ -62,7 +104,7 @@ func TestMultilineEditAndBracketedPaste(t *testing.T) {
 		return chat.Image{}, nil
 	}, nil)
 	requireParts(t, parts, err, Part{Text: "日語本\n二\n三\n四"})
-	if !strings.Contains(out.String(), "❯ ") || strings.Contains(out.String(), "You") {
+	if !strings.Contains(out.String(), PromptPrefix) || strings.Contains(out.String(), "You") {
 		t.Fatalf("unexpected prompt: %q", out.String())
 	}
 }

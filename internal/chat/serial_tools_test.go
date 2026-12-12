@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/iamcheyan/hoshi/internal/pimsg"
 )
 
 func TestSerialToolsPreserveOrderAndErrorOutput(t *testing.T) {
@@ -31,5 +34,36 @@ func TestSerialToolsPreserveOrderAndErrorOutput(t *testing.T) {
 	})
 	if result.Err != nil || !reflect.DeepEqual(order, []string{"write", "read"}) {
 		t.Fatalf("order=%v result=%+v", order, result)
+	}
+}
+
+func TestSequentialToolSerializesEntireBatch(t *testing.T) {
+	var events []string
+	var responses int
+	result := runToolLoop(context.Background(), Request{
+		Tools:      []ToolDefinition{{Name: "read"}, {Name: "write", Sequential: true}},
+		OnToolCall: func(call ToolCall) { events = append(events, "start:"+call.Name) },
+		OnToolResult: func(call ToolCall, _ time.Duration, _ ToolOutput, _ error) {
+			events = append(events, "end:"+call.Name)
+		},
+		OnMessage: func(message pimsg.Message) error {
+			if message.Role == pimsg.RoleToolResult {
+				events = append(events, "persist:"+message.ToolName)
+			}
+			return nil
+		},
+		ToolHandler: func(_ context.Context, call ToolCall) (string, error) {
+			return call.Name, nil
+		},
+	}, nil, func(context.Context, Request, func(string)) Result {
+		responses++
+		if responses == 1 {
+			return Result{StopReason: "tool_use", ToolCalls: []ToolCall{{ID: "r", Name: "read"}, {ID: "w", Name: "write"}}}
+		}
+		return Result{StopReason: "stop", Text: "done"}
+	})
+	want := []string{"start:read", "end:read", "persist:read", "start:write", "end:write", "persist:write"}
+	if result.Err != nil || !reflect.DeepEqual(events, want) {
+		t.Fatalf("events=%v result=%+v", events, result)
 	}
 }

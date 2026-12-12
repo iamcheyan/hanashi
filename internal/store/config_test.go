@@ -8,6 +8,159 @@ import (
 	"time"
 )
 
+func TestLoadPiSettingsJSONAndHoshiExtension(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	settings := "{\"defaultProvider\":\"anthropic\",\"defaultModel\":\"claude-sonnet-4-6\",\"defaultThinkingLevel\":\"high\",\"steeringMode\":\"all\",\"followUpMode\":\"one-at-a-time\",\"compaction\":{\"reserveTokens\":4096},\"extraPiSetting\":true,\"hoshi\":{\"chat\":{\"maxInputTokens\":8192,\"harness\":\"readonly\"},\"ui\":{\"language\":\"en\"}}}"
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(settings), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Provider != "openai" || got.PiProvider != "anthropic" || got.Model != "claude-sonnet-4-6" || got.Endpoint != "https://api.anthropic.com/v1/chat/completions" {
+		t.Fatalf("Pi provider/model settings = %q (%q)/%q %q", got.Provider, got.PiProvider, got.Model, got.Endpoint)
+	}
+	if got.Thinking != "auto" || got.SteeringMode != "all" || got.FollowUpMode != "one-at-a-time" {
+		t.Fatalf("Pi interaction settings = thinking %q, queues %q/%q", got.Thinking, got.SteeringMode, got.FollowUpMode)
+	}
+	if got.MaxInput != 8192 || got.Language != "en" || got.PiRun.Compaction.ReserveTokens == nil || *got.PiRun.Compaction.ReserveTokens != 4096 {
+		t.Fatalf("Hoshi namespace or Pi run settings not loaded: %+v", got)
+	}
+	if got.PiDefaultToolsSet || len(got.PiDefaultTools) != 0 {
+		t.Fatalf("Pi default tools = %#v, set=%v", got.PiDefaultTools, got.PiDefaultToolsSet)
+	}
+	if got.Harness != HarnessReadOnly {
+		t.Fatalf("Pi defaultTools must not upgrade Hoshi's default harness: %q", got.Harness)
+	}
+}
+
+func TestPiSettingsAcceptToolNamesProvidedByPiExtensions(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	settings := `{"defaultTools":["read","bash","my-extension-tool"]}`
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(settings), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(Options{})
+	if err != nil {
+		t.Fatalf("Pi extension tool name should not make a shared settings file unloadable: %v", err)
+	}
+	if got.Harness != HarnessReadOnly || strings.Join(got.PiDefaultTools, ",") != "read,bash,my-extension-tool" {
+		t.Fatalf("extension tool selection was not preserved: %#v", got.PiDefaultTools)
+	}
+}
+
+func TestCopiedPiSettingsRetainLegacyHoshiAccessPolicy(t *testing.T) {
+	agentDir := t.TempDir()
+	configDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("XDG_CONFIG_HOME", configDir)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hoshiDir := filepath.Join(configDir, "hoshi")
+	if err := os.Mkdir(hoshiDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hoshiDir, "config.toml"), []byte("[chat]\nread_outside = false\ntools = false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings := []byte("\uFEFF{\"defaultModel\":\"project-model\",\"defaultTools\":[\"read\",\"bash\",\"edit\",\"write\"]}")
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Harness != HarnessReadOnly || got.ReadOutside || got.Tools || got.Model != "project-model" {
+		t.Fatalf("shared settings changed Hoshi's access policy: harness=%s readOutside=%v tools=%v model=%s", got.Harness, got.ReadOutside, got.Tools, got.Model)
+	}
+}
+
+func TestPiSettingsProjectOverridesUserAndCLI(t *testing.T) {
+	original, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	if err := os.Chdir(cwd); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(original) })
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte("{\"defaultProvider\":\"openai\",\"defaultModel\":\"gpt-4.1-mini\",\"defaultTools\":[\"read\",\"bash\",\"edit\",\"write\"]}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	projectDir := filepath.Join(cwd, ".pi")
+	if err := os.Mkdir(projectDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "settings.json"), []byte("{\"defaultModel\":\"project-model\",\"defaultTools\":[\"-bash\",\"+grep\"]}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(Options{Model: "cli-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Model != "cli-model" || strings.Join(got.PiDefaultTools, ",") != "read,edit,write,grep" {
+		t.Fatalf("project and CLI precedence = model %q tools %#v", got.Model, got.PiDefaultTools)
+	}
+}
+
+func TestPiSettingsExampleLoadsAsSharedConfiguration(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	settings, err := Load(Options{ConfigPath: filepath.Join("..", "..", "settings.example.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.PiProvider != "openai" || settings.Model != "gpt-4.1-mini" || settings.Endpoint != "https://api.openai.com/v1/chat/completions" ||
+		settings.PiRun.Compaction.ReserveTokens == nil || settings.PiRun.Retry.MaxRetries == nil {
+		t.Fatalf("example Pi settings did not load: %+v", settings)
+	}
+}
+
+func TestProjectHoshiExtensionDeepMergesWithUserConfiguration(t *testing.T) {
+	original, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	if err := os.Chdir(cwd); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(original) })
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte("{\"hoshi\":{\"chat\":{\"systemPrompt\":\"global\",\"maxInputTokens\":4096},\"ui\":{\"language\":\"en\"}}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	projectDir := filepath.Join(cwd, ".pi")
+	if err := os.Mkdir(projectDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "settings.json"), []byte("{\"hoshi\":{\"chat\":{\"maxInputTokens\":8192},\"ui\":{\"theme\":\"blue\"}}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := Load(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.MaxInput != 8192 || settings.System != "global" || settings.Language != "en" || settings.Theme != "blue" {
+		t.Fatalf("project extension did not deep-merge: max=%d system=%q language=%q theme=%q", settings.MaxInput, settings.System, settings.Language, settings.Theme)
+	}
+}
+
 func TestSavedRuntimeChoicesOverrideDefaultsButNotFlags(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -153,7 +306,7 @@ language = "ja"
 	}
 	if got.Provider != "openai" || got.Endpoint != "https://example.com/v1/chat/completions" || got.Stream ||
 		got.Region != "us-west-2" || got.Profile != "work" || got.Model != "example/model:latest" || got.Language != "ja" ||
-		got.System != "hello" || got.MaxInput != 314 || got.MaxOutput != 200 || got.MaxEdge != 1568 || got.MaxBytes != 1500000 ||
+		got.System != "hello" || got.MaxInput != 314 || got.MaxOutput != 200 || got.MaxEdge != 2000 || got.MaxBytes != 3538943 ||
 		!got.History || !got.SaveImages || got.StateDir != filepath.Join(state, "hoshi") ||
 		got.ConversationDir != filepath.Join(state, "hoshi-openai-23269077e6e4e6e463ef9118") {
 		t.Fatalf("settings: %+v", got)
@@ -229,6 +382,7 @@ func TestLoadKeepsExistingPreferencesAndEndpointHistory(t *testing.T) {
 }
 
 func TestLoadKeepsExistingLegacyDirectories(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	state := t.TempDir()
 	config := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)

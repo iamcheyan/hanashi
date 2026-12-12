@@ -21,9 +21,11 @@ func decode(data []byte, format string) (image.Image, error) {
 			return nil, err
 		}
 		img, err = png.Decode(bytes.NewReader(data))
-	} else {
+	} else if format == "jpeg" {
 		exif = jpegEXIF(data)
 		img, err = jpeg.Decode(bytes.NewReader(data))
+	} else {
+		img, _, err = image.Decode(bytes.NewReader(data))
 	}
 	if err != nil {
 		return nil, errInvalidImage

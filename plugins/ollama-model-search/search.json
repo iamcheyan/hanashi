@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "search_url": "https://ollama.com/search?q={query}",
+  "model_url": "https://ollama.com/library/{model}",
+  "max_results": 20
+}

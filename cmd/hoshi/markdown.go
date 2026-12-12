@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 const (
@@ -31,6 +32,7 @@ type replyPreview struct {
 	rows      int
 	color     bool
 	immediate bool
+	paint     func([]string)
 }
 
 // showSpinner updates a single status line until the first response chunk
@@ -73,11 +75,12 @@ func (p *replyPreview) showSpinnerStyle(label string, xerj bool) func() {
 			if text == "" {
 				return
 			}
+			pal := theme.Current()
 			switch {
 			case p.color && (xerj || p.immediate):
-				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[35m%s\x1b[0m\x1b[90m%s\x1b[39m", glyph, strings.TrimPrefix(text, glyph))
+				fmt.Fprintf(p.out, "\r\x1b[2K\x1b["+pal.ToolAccent+"m%s\x1b[0m\x1b["+pal.Muted+"m%s\x1b[39m", glyph, strings.TrimPrefix(text, glyph))
 			case p.color:
-				fmt.Fprintf(p.out, "\r\x1b[2K\x1b[90m%s\x1b[39m", text)
+				fmt.Fprintf(p.out, "\r\x1b[2K\x1b["+pal.Muted+"m%s\x1b[39m", text)
 			default:
 				fmt.Fprint(p.out, clearPreview, text)
 			}
@@ -118,7 +121,18 @@ func (p *replyPreview) feed(chunk string) {
 		width, height = p.size()
 	}
 	source := tailPreviewText(p.text.String(), width, height)
+	if p.paint != nil {
+		source = p.text.String()
+	}
 	rows := previewRows(p.render(source), width, height)
+	if p.paint != nil {
+		rows = previewRows(p.render(source), width, max(height, len(source)+1))
+	}
+	if p.paint != nil {
+		p.paint(rows)
+		p.rows, p.last = len(rows), now
+		return
+	}
 	// Never repaint multiple terminal rows while streaming. User scrolling,
 	// resize, spinner or tool output can invalidate the cached cursor origin;
 	// a multi-row diff then leaks partial/duplicate preview into scrollback.
@@ -160,6 +174,13 @@ func (p *replyPreview) feed(chunk string) {
 }
 
 func (p *replyPreview) clear() {
+	if p.paint != nil {
+		if p.rows > 0 {
+			p.paint(nil)
+		}
+		p.rows = 0
+		return
+	}
 	var frame strings.Builder
 	for row := p.rows; row > 0; row-- {
 		frame.WriteString(clearPreview)

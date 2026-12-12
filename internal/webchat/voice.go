@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
@@ -117,20 +116,31 @@ func (s *Server) voiceTurn(w http.ResponseWriter, r *http.Request) {
 	if session.Model == "" {
 		session.Model = s.Model
 	}
-	var history []chat.Pair
-	for _, turn := range session.Turns {
-		if turn.Status == "complete" && strings.TrimSpace(turn.User) != "" && strings.TrimSpace(turn.Assistant) != "" {
-			history = append(history, chat.Pair{User: turn.User, Assistant: turn.Assistant})
-		}
+	if session.Pi != nil && !store.IsHoshiPiSession(session.Pi) {
+		writeError(w, 403, "Pi sessions are read-only")
+		return
 	}
-	backend := s.Backend
-	if s.LocalModelBackend != nil {
-		if _, found := s.localModels.Load(session.Model); found {
-			backend = s.LocalModelBackend
+	backend, request, piConversation := s.conversationRequest(session, transcript, nil)
+	if piConversation != nil {
+		if _, err := piConversation.CompactIfNeeded(ctx, request); err != nil {
+			writeError(w, http.StatusBadGateway, "Could not prepare session context")
+			return
 		}
 	}
 	var answer strings.Builder
-	result := backend.Send(ctx, chat.Request{Model: session.Model, Text: transcript, System: s.System, History: history, Thinking: s.Thinking, MaxOutput: s.MaxOutput}, func(chunk string) { answer.WriteString(chunk) })
+	persistRetry := request.OnRetry
+	request.OnRetry = func(attempt, limit int, delay time.Duration) error {
+		answer.Reset()
+		if persistRetry != nil {
+			return persistRetry(attempt, limit, delay)
+		}
+		return nil
+	}
+	request.OnContextRetry = func() error {
+		answer.Reset()
+		return nil
+	}
+	result := backend.Send(ctx, request, func(chunk string) { answer.WriteString(chunk) })
 	if result.Err != nil {
 		writeError(w, http.StatusBadGateway, "本地对话模型请求失败")
 		return
@@ -150,9 +160,11 @@ func (s *Server) voiceTurn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	turn := store.Turn{Model: session.Model, User: transcript, Assistant: result.Text, Usage: result.Usage, Status: "complete"}
-	if err := s.History.SaveTurn(&session, turn, nil); err != nil {
-		writeError(w, http.StatusInternalServerError, "语音对话保存失败")
-		return
+	if session.Pi == nil {
+		if err := s.History.SaveTurn(&session, turn, nil); err != nil {
+			writeError(w, http.StatusInternalServerError, "语音对话保存失败")
+			return
+		}
 	}
 	speech, mediaType, err := s.TTS.Speak(ctx, result.Text)
 	if err != nil {

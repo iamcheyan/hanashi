@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 	"github.com/rivo/uniseg"
+	"golang.org/x/term"
 )
 
 // BrowserPolicy describes navigation bindings supplied by a browser plugin manifest.
@@ -36,9 +38,22 @@ func ParseBrowserPolicy(data []byte) (BrowserPolicy, error) {
 	return p, nil
 }
 
+// DefaultBrowserPolicy is the built-in read-only navigation used when the
+// optional vim-browser plugin supplies no bindings. It keeps explicit browsing
+// (Esc while browsing is enabled, or opening a session from /resume) working
+// without requiring the plugin, while plugins can still override every key.
+func DefaultBrowserPolicy() BrowserPolicy {
+	return BrowserPolicy{Bindings: map[string]string{
+		"q": "quit", "i": "quit", "I": "quit", "a": "quit", "A": "quit", "o": "quit", "O": "quit",
+		"k": "up", "j": "down", "K": "page-up", "J": "page-down", "v": "visual", "y": "copy",
+		"g": "top", "G": "bottom", "h": "left", "l": "right",
+		"0": "home", "$": "end", "e": "export",
+	}}
+}
+
 func validBrowserAction(action string) bool {
 	switch action {
-	case "quit", "up", "down", "page-up", "page-down", "top", "bottom", "left", "right", "home", "end", "export":
+	case "quit", "browse", "up", "down", "page-up", "page-down", "top", "bottom", "left", "right", "home", "end", "export", "visual", "copy":
 		return true
 	}
 	return false
@@ -48,12 +63,25 @@ type transcriptView struct {
 	rows                        []string
 	row, column, preferred, top int
 	policy                      BrowserPolicy
+	visual                      bool
+	visualLine                  bool
+	visualStart                 int
+	visualColumn                int
+	mouseRow, mouseColumn       int
+	viewportDetached            bool
+}
+
+// Wheel scrolling moves the viewport alone, leaving the reading cursor and any
+// visual selection anchored to their original document rows.
+func (v *transcriptView) scrollViewport(lines, visible int) {
+	v.top = max(0, min(v.top+lines, len(v.rows)-visible))
+	v.viewportDetached = true
 }
 
 func (v *transcriptView) move(k key, text string, page int) bool {
 	action := ""
 	switch k {
-	case 0x1b, 3:
+	case 0x1b, 3, '\r', '\n', keyNewline:
 		action = "quit"
 	case keyUp:
 		action = "up"
@@ -72,11 +100,16 @@ func (v *transcriptView) move(k key, text string, page int) bool {
 	case keyEnd:
 		action = "end"
 	case keyText:
-		action = v.policy.Bindings[text]
+		switch text {
+		case "i", "I", "a", "A", "o", "O":
+			action = "quit"
+		default:
+			action = v.policy.Bindings[text]
+		}
 	}
 	step := 0
 	switch action {
-	case "quit", "export":
+	case "quit", "export", "browse", "copy":
 		return false
 	case "up":
 		step = -1
@@ -126,14 +159,28 @@ func (v *transcriptView) move(k key, text string, page int) bool {
 }
 
 // BrowseTranscript opens the read-only conversation browser outside an input prompt.
-func (e *Editor) BrowseTranscript(transcript func(int) string) error {
+func (e *Editor) BrowseTranscript(transcript func(int) string) (err error) {
 	if e.in == nil || transcript == nil || e.BrowserPolicy == nil {
 		return errors.New("conversation browser unavailable")
 	}
+	fd := int(e.in.Fd())
+	if !term.IsTerminal(fd) {
+		return errors.New("conversation browser requires an interactive terminal")
+	}
+	// Standalone callers (notably /resume after its selector exits) arrive in
+	// cooked mode. The input editor already owns raw mode when it opens the
+	// browser through Esc, but a selected Hoshi/Pi session does not.
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, term.Restore(fd, state)) }()
+	e.input.fd = fd
+	e.input.alt = false
 	previous, export := e.Transcript, e.TranscriptExport
 	e.Transcript, e.TranscriptExport = transcript, nil
 	defer func() { e.Transcript, e.TranscriptExport = previous, export }()
-	return e.browseTranscript(int(e.in.Fd()))
+	return e.browseTranscript(fd)
 }
 
 var errBusyBrowserPaused = errors.New("busy conversation browser paused for a prompt")
@@ -146,23 +193,54 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 	if e.BrowserPolicy == nil || e.Transcript == nil {
 		return errors.New("conversation browser unavailable")
 	}
+	var viewState *transcriptView
 	defer func() {
+		if viewState != nil && e.TranscriptPosition != nil {
+			e.TranscriptPosition(viewState.top)
+		}
 		e.input.alt = false
-		_, restore := io.WriteString(e.out, "\x1b[?1049l")
+		e.SetReadingMode(false, "")
+		if e.OnBrowseMode != nil {
+			e.OnBrowseMode(false)
+		}
+		var restore error
+		if !e.InAltScreen {
+			_, restore = io.WriteString(e.out, "\x1b[?1049l\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+		} else if e.RestoreFrame != nil {
+			e.RestoreFrame()
+		}
 		if e.anchor.active {
 			// DECSTBM can be shared by the main and alternate buffers.
-			_, margin := fmt.Fprintf(e.out, "\x1b7\x1b[%d;%dr\x1b8", e.anchor.topLines+1, e.anchor.height-e.anchor.lines)
+			_, margin := fmt.Fprintf(e.out, "\x1b7\x1b[%d;%dr\x1b8", e.anchor.topLines+1, e.anchor.height-e.anchor.lines-e.anchor.composer)
 			restore = errors.Join(restore, margin)
 		}
+		_, cursorStyle := io.WriteString(e.out, "\x1b[5 q")
 		_, show := io.WriteString(e.out, "\x1b[?25h")
+		restore = errors.Join(restore, cursorStyle)
 		err = errors.Join(err, restore, show)
 	}()
 	// Hide before switching screens so the initial cursor position cannot flash.
-	if _, err = io.WriteString(e.out, "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"); err != nil {
+	enter := "\x1b[?25l\x1b[?1049h\x1b[?25l\x1b[r"
+	if e.InAltScreen {
+		enter = "\x1b[?25l\x1b[H\x1b[2J\x1b[r"
+	} else {
+		// The application may be in ordinary scrollback mode, where mouse
+		// reporting was never enabled. The reader owns it only for this screen.
+		enter += "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+	}
+	if _, err = io.WriteString(e.out, enter); err != nil {
 		return err
 	}
+	e.SetReadingMode(true, e.ReadingPlaceholder)
+	_, _ = io.WriteString(e.out, "\x1b[2 q")
+	if e.OnBrowseMode != nil {
+		e.OnBrowseMode(true)
+	}
 	v := transcriptView{row: -1, policy: *e.BrowserPolicy}
+	viewState = &v
 	var width int
+	var previous []string
+redraw:
 	for {
 		w, height := terminalSize(fd)
 		var footer []string
@@ -179,21 +257,31 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 			width = w
 			v.rows = transcriptRows(e.Transcript(width), width)
 			if v.row < 0 {
-				v.row = len(v.rows) - 1
+				entry := len(v.rows) - 1
+				if e.TranscriptEntryRow != nil {
+					entry = e.TranscriptEntryRow(width, visible)
+				}
+				v.row = min(max(0, entry), len(v.rows)-1)
+				v.top = max(0, v.row-visible+1)
 			}
 			v.row = min(v.row, len(v.rows)-1)
 			v.move(keyIgnore, "", 1)
 		}
 		v.top = max(0, min(v.top, len(v.rows)-visible))
-		v.top = max(v.row-visible+1, min(v.top, v.row))
+		if !v.viewportDetached {
+			v.top = max(v.row-visible+1, min(v.top, v.row))
+		}
 		var frame strings.Builder
-		frame.WriteString("\x1b[?25l\x1b[H\x1b[2J")
+		frame.WriteString("\x1b[?25l")
+		lines := make([]string, height)
 		for i, row := range v.rows[v.top:min(v.top+visible, len(v.rows))] {
-			if v.top+i == v.row {
-				fmt.Fprintf(&frame, "\x1b[%d;1H%s", topRows+i+1, highlightTranscriptRow(row, width))
-			} else {
-				fmt.Fprintf(&frame, "\x1b[%d;1H%s", topRows+i+1, row)
+			absolute := v.top + i
+			if e.mouseSelecting {
+				row = highlightSelection(row, absolute, e.mouseStartRow, e.mouseStartCol, v.mouseRow, v.mouseColumn)
+			} else if v.visual {
+				row = highlightSelection(row, absolute, v.visualStart, v.visualColumn, v.row, v.column)
 			}
+			lines[topRows+i] = row
 		}
 		if promptRow > 1 && width > 1 {
 			help := ""
@@ -201,37 +289,56 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 				help = truncatePlain(singleLine(e.TranscriptHelp()), width-2)
 			}
 			if e.Color {
-				help = "\x1b[1;35m✦ \x1b[0;36m" + help + "\x1b[0m"
+				pal := theme.Current()
+				help = "\x1b[" + pal.Prompt + "m‹ \x1b[39m\x1b[" + pal.Info + "m" + help + "\x1b[0m"
 			} else {
-				help = "✦ " + help
+				help = "‹ " + help
 			}
-			fmt.Fprintf(&frame, "\x1b[%d;1H%s", promptRow, help)
+			lines[promptRow-1] = help
 		}
 		for i, line := range footer {
-			fmt.Fprintf(&frame, "\x1b[%d;1H%s", promptRow+i+1, line)
+			lines[promptRow+i] = line
 		}
+		for i, line := range lines {
+			if len(previous) != len(lines) || previous[i] != line {
+				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", i+1, line)
+			}
+		}
+		previous = lines
 		if e.top != nil {
 			appendTopOverlay(&frame, e.top(w), w, height)
 		}
-		// Keep the navigation position in the view, away from the hardware cursor.
-		frame.WriteString("\x1b[?25l")
+		if v.row >= v.top && v.row < v.top+visible {
+			fmt.Fprintf(&frame, "\x1b[%d;%dH\x1b[2 q\x1b[?25h", topRows+v.row-v.top+1, v.column+1)
+		} else {
+			frame.WriteString("\x1b[?25l")
+		}
 		if _, err = io.WriteString(e.out, frame.String()); err != nil {
 			return err
 		}
-		if pause != nil {
-			select {
-			case paused := <-pause:
-				if paused {
-					return errBusyBrowserPaused
+		// Refresh a resized viewport before interpreting mouse coordinates.
+		// Waiting directly for a key can otherwise leave the old-sized frame
+		// on screen until the first click, making that click target stale rows.
+		if fd >= 0 {
+			for e.input.r.Buffered() == 0 {
+				select {
+				case paused := <-pause:
+					if paused {
+						return errBusyBrowserPaused
+					}
+				default:
 				}
-			default:
-			}
-			ready, waitErr := waitTerminalInput(fd, 75*time.Millisecond)
-			if waitErr != nil {
-				return waitErr
-			}
-			if !ready {
-				continue
+				ready, waitErr := waitTerminalInput(fd, 75*time.Millisecond)
+				if waitErr != nil {
+					return waitErr
+				}
+				newWidth, newHeight := terminalSize(fd)
+				if newWidth != w || newHeight != height {
+					continue redraw
+				}
+				if ready {
+					break
+				}
 			}
 		}
 		k, text, readErr := e.input.nextRaw()
@@ -239,6 +346,41 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 			return readErr
 		}
 		page := max(1, visible-1)
+		if k == keyMousePress || k == keyMouseDrag || k == keyMouseRelease {
+			col, row, ok := mousePosition(text)
+			if !ok {
+				continue
+			}
+			if k == keyMousePress {
+				e.mouseSelecting = row >= topRows && row < topRows+visible && v.top+row-topRows < len(v.rows)
+				if e.mouseSelecting {
+					v.row = v.top + row - topRows
+					v.preferred = col
+					v.move(keyIgnore, "", 1)
+					v.viewportDetached = false
+					e.mouseStartRow, e.mouseStartCol = v.row, v.column
+					v.mouseRow, v.mouseColumn = v.row, v.column
+				}
+			} else if e.mouseSelecting {
+				row = max(0, min(row-topRows, visible-1)) + v.top
+				v.mouseRow, v.mouseColumn = min(row, len(v.rows)-1), col
+				if k == keyMouseRelease {
+					e.mouseSelecting = false
+					if row != e.mouseStartRow || col != e.mouseStartCol {
+						e.copySelection(selectedText(v.rows, e.mouseStartRow, e.mouseStartCol, v.mouseRow, col))
+					}
+				}
+			}
+			continue
+		}
+		if k == keyWheelUp || k == keyWheelDown {
+			lines := -3
+			if k == keyWheelDown {
+				lines = 3
+			}
+			v.scrollViewport(lines, visible)
+			continue
+		}
 		if k == keyText && v.policy.Bindings[text] == "export" && e.TranscriptExport != nil {
 			path, exportErr := e.TranscriptExport()
 			if exportErr != nil {
@@ -249,18 +391,69 @@ func (e *Editor) browseTranscriptUntil(fd int, pause <-chan bool) (err error) {
 			}
 			continue
 		}
+		if k == keyText && (text == "v" || text == "V") {
+			if v.viewportDetached && !v.visual {
+				v.row = min(max(v.row, v.top), min(len(v.rows)-1, v.top+visible-1))
+				v.viewportDetached = false
+			}
+			if v.visual && (text == "v" && !v.visualLine || text == "V" && v.visualLine) {
+				v.visual = false
+				v.visualLine = false
+				_, _ = io.WriteString(e.out, "\x1b[5 q")
+				continue
+			}
+			v.visual = true
+			v.visualLine = text == "V"
+			v.visualStart = v.row
+			v.visualColumn = v.column
+			_, _ = io.WriteString(e.out, "\x1b[2 q")
+			continue
+		}
+		if k == keyText && text == "y" && v.visual {
+			selected := selectedText(v.rows, v.visualStart, v.visualColumn, v.row, v.column)
+			if v.visualLine {
+				start, end := min(v.visualStart, v.row), max(v.visualStart, v.row)
+				var lines strings.Builder
+				for i := start; i <= end && i < len(v.rows); i++ {
+					lines.WriteString(ansi.Strip(v.rows[i]))
+					lines.WriteByte('\n')
+				}
+				selected = lines.String()
+			}
+			e.copySelection(selected)
+			v.visual = false
+			v.visualLine = false
+			_, _ = io.WriteString(e.out, "\x1b[5 q")
+			continue
+		}
+		// Keyboard navigation resumes from the visible portion of the document.
+		if v.viewportDetached && (k == keyUp || k == keyDown || k == keyPageUp || k == keyPageDown || k == keyLeft || k == keyRight || k == keyHome || k == keyEnd || k == keyText && (v.policy.Bindings[text] == "up" || v.policy.Bindings[text] == "down" || v.policy.Bindings[text] == "page-up" || v.policy.Bindings[text] == "page-down" || v.policy.Bindings[text] == "top" || v.policy.Bindings[text] == "bottom" || v.policy.Bindings[text] == "left" || v.policy.Bindings[text] == "right" || v.policy.Bindings[text] == "home" || v.policy.Bindings[text] == "end")) {
+			v.row = min(max(v.row, v.top), min(len(v.rows)-1, v.top+visible-1))
+			v.viewportDetached = false
+		}
 		if !v.move(k, text, page) {
+			_, _ = io.WriteString(e.out, "\x1b[5 q")
+			// Persist the same viewport that would have been painted after this
+			// key. In particular, Esc/a can arrive immediately after j/k, before
+			// the next draw iteration has clamped the viewport around the cursor.
+			v.top = max(0, min(v.top, len(v.rows)-visible))
+			if !v.viewportDetached {
+				v.top = max(v.row-visible+1, min(v.top, v.row))
+			}
+			v.top = max(0, v.top)
 			return nil
 		}
 	}
 }
 
-const transcriptHighlight = "\x1b[48;2;48;64;52m"
+// transcriptHighlightSeq is the reader's focus-row background sequence.
+func transcriptHighlightSeq() string { return "\x1b[" + theme.Current().FocusBG + "m" }
 
 func highlightTranscriptRow(row string, width int) string {
-	row = strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m"+transcriptHighlight)
+	highlight := transcriptHighlightSeq()
+	row = strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m"+highlight)
 	padding := max(0, width-ansi.StringWidth(row))
-	return transcriptHighlight + row + strings.Repeat(" ", padding) + "\x1b[0m"
+	return highlight + row + strings.Repeat(" ", padding) + "\x1b[0m"
 }
 
 var transcriptStyle = regexp.MustCompile("\x1b\\[[0-9;]*m")

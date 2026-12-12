@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	pisession "github.com/iamcheyan/hoshi/internal/session"
 	"golang.org/x/text/cases"
 )
 
@@ -24,13 +25,22 @@ import (
 // for UI preferences). Each writer needs its own in-memory Session.
 type Store struct {
 	Root                string
+	PiDir               string
 	Enabled, SaveImages bool
 }
 
 type Session struct {
+	Pi              *pisession.Manager
+	ExternalPi      bool
+	InitError       error
 	ID, Name, Model string
-	ContextStart    int
-	Turns           []Turn
+	// Cwd is the project directory the session belongs to.
+	Cwd string
+	// Updated is display metadata from the persisted state or an external
+	// read-only session. It is never used as an authorization or storage key.
+	Updated      string
+	ContextStart int
+	Turns        []Turn
 }
 
 type Turn struct {
@@ -84,7 +94,15 @@ func (s Store) New(name, model string) Session {
 	if name == "" {
 		name = defaultName
 	}
-	return Session{ID: hex.EncodeToString(id[:]), Name: name, Model: model}
+	result := Session{ID: hex.EncodeToString(id[:]), Name: name, Model: model}
+	if s.PiDir != "" {
+		manager, err := s.piManager("")
+		result.InitError = err
+		if err == nil {
+			result.Pi, result.ID, result.Cwd = manager, manager.ID(), manager.CWD()
+		}
+	}
+	return result
 }
 
 func validID(s string) bool { return len(s) == 32 && prefixRE.MatchString(s) }
@@ -174,6 +192,9 @@ func withSession(root *os.File, id string, create, write bool, action func(*os.F
 
 // State persists the name, model and context start, without dropping any turns.
 func (s Store) State(session *Session) error {
+	if s.PiDir != "" {
+		return s.piState(session)
+	}
 	if err := validateSession(session); err != nil {
 		return err
 	}
@@ -191,6 +212,9 @@ func (s Store) State(session *Session) error {
 			return err
 		}
 		state.Name, state.Model, state.ContextStart = session.Name, session.Model, &session.ContextStart
+		if session.Cwd != "" {
+			state.Cwd = session.Cwd
+		}
 		return writeState(dir, state)
 	})
 }
@@ -236,6 +260,9 @@ func prepareTurn(session *Session, turn Turn, images []chat.Image, saveImages bo
 // Images supply metadata if turn.Attachments is empty; otherwise the supplied
 // metadata is retained. Image bytes are written only when SaveImages is set.
 func (s Store) SaveTurn(session *Session, turn Turn, images []chat.Image) error {
+	if s.PiDir != "" {
+		return errors.New("Pi sessions require individual message events")
+	}
 	if err := validateSession(session); err != nil {
 		return err
 	}
@@ -267,6 +294,9 @@ func (s Store) SaveTurn(session *Session, turn Turn, images []chat.Image) error 
 		}
 		if state.Created == "" && len(records) > 0 {
 			state.Created = records[0].Timestamp
+		}
+		if session.Cwd != "" {
+			state.Cwd = session.Cwd
 		}
 		if n := len(records); n > 0 && sameTurn(records[n-1], turn) {
 			turn = records[n-1]
@@ -349,7 +379,7 @@ func loadSession(root *os.File, id string) (Session, diskState, error) {
 		if state.Updated == "" {
 			state.Updated = state.Created
 		}
-		sess = Session{ID: id, Name: state.Name, Model: state.Model, ContextStart: *state.ContextStart, Turns: turns}
+		sess = Session{ID: id, Name: state.Name, Model: state.Model, Cwd: state.Cwd, Updated: state.Updated, ContextStart: *state.ContextStart, Turns: turns}
 		return nil
 	})
 	return sess, state, err
@@ -357,6 +387,9 @@ func loadSession(root *os.File, id string) (Session, diskState, error) {
 
 // Load finds a session by full ID or unambiguous lowercase hex prefix.
 func (s Store) Load(prefix string) (Session, error) {
+	if s.PiDir != "" {
+		return s.piLoad(prefix)
+	}
 	if !prefixRE.MatchString(prefix) {
 		return Session{}, errors.New("invalid session ID or prefix")
 	}
@@ -385,6 +418,9 @@ func (s Store) ListTranscripts(query string) ([]Session, error) {
 }
 
 func (s Store) list(query string, includeTurns bool) ([]Session, error) {
+	if s.PiDir != "" {
+		return s.piList(query, includeTurns)
+	}
 	root, err := s.openRoot(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -416,6 +452,7 @@ func (s Store) list(query string, includeTurns bool) ([]Session, error) {
 		if !includeTurns {
 			sess.Turns = nil
 		}
+		sess.Updated = state.Updated
 		found = append(found, item{sess, state.Updated})
 	}
 	sort.Slice(found, func(i, j int) bool {
@@ -450,6 +487,16 @@ func sessionMatches(s Session, match func(string) bool) bool {
 
 // Delete removes a session, never following links within it.
 func (s Store) Delete(prefix string) error {
+	if s.PiDir != "" {
+		conversation, err := s.piLoad(prefix)
+		if err != nil {
+			return err
+		}
+		if !IsHoshiPiSession(conversation.Pi) {
+			return errors.New("session is read-only")
+		}
+		return os.Remove(conversation.Pi.Path())
+	}
 	if !prefixRE.MatchString(prefix) {
 		return errors.New("invalid session ID or prefix")
 	}

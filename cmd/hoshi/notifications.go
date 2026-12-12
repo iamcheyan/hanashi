@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 type taskNotification struct {
@@ -65,7 +66,7 @@ func (a *app) notificationLines(width int) []string {
 	for i, line := range lines {
 		line = ansi.Truncate(oneLine(ansi.Strip(line)), max(0, width-1), "…")
 		if a.color {
-			line = "\x1b[36m" + line + "\x1b[0m"
+			line = "\x1b[" + theme.Current().Info + "m" + line + "\x1b[0m"
 		}
 		lines[i] = line
 	}

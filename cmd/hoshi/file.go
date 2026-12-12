@@ -14,6 +14,7 @@ import (
 
 	"github.com/iamcheyan/hoshi/internal/chat"
 	"github.com/iamcheyan/hoshi/internal/images"
+	"github.com/iamcheyan/hoshi/internal/store"
 	"github.com/iamcheyan/hoshi/internal/terminal"
 )
 
@@ -26,12 +27,11 @@ func (a *app) readFile(name string) (terminal.Part, error) {
 	if !info.Mode().IsRegular() {
 		return part, errors.New("select a regular file")
 	}
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".jpg", ".jpeg", ".png":
+	if images.ImageMIME(name) != "" {
 		if a.textOnly() {
 			return part, a.imageBlocked()
 		}
-		img, err := images.Read(name, a.imageMaxEdge(), a.imageMaxBytes())
+		img, err := images.ReadWithOptions(name, a.imageResizeOptions())
 		if err != nil {
 			return part, err
 		}
@@ -62,7 +62,7 @@ func (a *app) readFile(name string) (terminal.Part, error) {
 func (a *app) imageMaxEdge() int {
 	edge := a.cfg.MaxEdge
 	if edge <= 0 {
-		edge = 1568
+		edge = 2000
 	}
 	return edge
 }
@@ -70,9 +70,31 @@ func (a *app) imageMaxEdge() int {
 func (a *app) imageMaxBytes() int {
 	limit := a.cfg.MaxBytes
 	if limit <= 0 {
-		limit = 1500000
+		limit = 3538943
 	}
 	return limit
+}
+
+func (a *app) imageResizeOptions() images.ResizeOptions {
+	edge := a.imageMaxEdge()
+	options := images.ResizeOptions{MaxWidth: edge, MaxHeight: edge, MaxBytes: a.imageMaxBytes(), JPEGQuality: 80}
+	profile, ok := store.LoadPiImageResizeProfile(a.cfg.Provider, a.session.Model)
+	if !ok {
+		return options
+	}
+	if profile.MaxWidth != nil {
+		options.MaxWidth = min(edge, *profile.MaxWidth)
+	}
+	if profile.MaxHeight != nil {
+		options.MaxHeight = min(edge, *profile.MaxHeight)
+	}
+	if profile.MaxBytes != nil {
+		options.MaxBase64Bytes = *profile.MaxBytes
+	}
+	if profile.JPEGQuality != nil {
+		options.JPEGQuality = *profile.JPEGQuality
+	}
+	return options
 }
 
 // isSlashCommand distinguishes interactive slash commands (/model, /exit, /q)

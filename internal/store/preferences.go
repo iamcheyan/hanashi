@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/iamcheyan/hoshi/internal/chat"
+	"github.com/iamcheyan/hoshi/internal/theme"
 )
 
 const preferencesName = "runtime-preferences.json"
@@ -36,6 +37,7 @@ type RuntimePreferences struct {
 	VimMode             *bool  `json:"vim_mode,omitempty"`
 	Style               string `json:"style,omitempty"`
 	Harness             string `json:"harness,omitempty"`
+	Theme               string `json:"theme,omitempty"`
 	MaxEdge             int    `json:"max_edge,omitempty"`
 	MaxBytes            int    `json:"max_bytes,omitempty"`
 	WebEnabled          *bool  `json:"web_enabled,omitempty"`
@@ -169,6 +171,11 @@ func validatePreferences(p RuntimePreferences) error {
 	}
 	if p.Style != "" && !ValidStyle(p.Style) {
 		return errors.New("invalid style mode")
+	}
+	if p.Theme != "" {
+		if _, ok := theme.Lookup(p.Theme); !ok {
+			return errors.New("invalid theme")
+		}
 	}
 	if p.ResponseTimeout != "" {
 		d, err := time.ParseDuration(p.ResponseTimeout)

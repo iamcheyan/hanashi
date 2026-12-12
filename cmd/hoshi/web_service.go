@@ -24,17 +24,14 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 	if err != nil || !strings.EqualFold(host, "localhost") && (net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback()) {
 		return nil, nil, errors.New("web chat must bind to localhost or a loopback IP address")
 	}
-	pluginPath, err := pluginManager().PackagePath("web-chat")
-	if err != nil {
-		return nil, nil, fmt.Errorf("web chat plugin is not installed and enabled; install it with `hoshi plugins install web-chat`, then enable it with `hoshi plugins enable web-chat`: %w", err)
-	}
 	localModel := chat.NewOpenAIWithReadTimeout("http://localhost:11434/v1/chat/completions", cfg.Stream, cfg.ResponseTimeout)
 	voice := webchat.NewLocalVoice()
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	piRoot := piProjectRoot(home, cwd)
 	prefs := store.Store{Root: cfg.StateDir, Enabled: history.Enabled}
-	server := &http.Server{Addr: addr, Handler: (&webchat.Server{PagePath: filepath.Join(pluginPath, "page.html"), ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session { return listPiSessions(piRoot) }, LoadPiSession: func(id string) (store.Session, error) { return loadPiSession(piRoot, id) }, UpdatePiSessions: func(enabled bool) error {
+	provider := piProviderForSettings(cfg)
+	server := &http.Server{Addr: addr, Handler: (&webchat.Server{Provider: provider, API: piProviderAPI(provider), PiRunSettings: cfg.PiRun, ASR: voice, TTS: voice, History: history, Backend: backend, LocalModelBackend: localModel, ListLocalModels: localModel.ListModels, ListPiSessions: func() []store.Session { return listPiSessions(piRoot) }, LoadPiSession: func(id string) (store.Session, error) { return loadPiSession(piRoot, id) }, UpdatePiSessions: func(enabled bool) error {
 		return prefs.UpdateRuntimePreferences(func(p *store.RuntimePreferences) error { p.WebPiSessions = &enabled; return nil })
 	}, PiSessionsSetting: func() (bool, error) {
 		p, err := prefs.RuntimePreferences()
@@ -45,7 +42,7 @@ func startWebService(cfg store.Settings, history store.Store, backend chat.Backe
 			return *p.WebPiSessions, nil
 		}
 		return cfg.WebPiSessions, nil
-	}, PiSessionsEnabled: cfg.WebPiSessions, WebAddress: addr, WebEnabled: cfg.WebEnabled, Model: model, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	}, PiSessionsEnabled: cfg.WebPiSessions, WebAddress: addr, WebEnabled: cfg.WebEnabled, Model: model, ModelContextWindow: func(id string) int { return configuredContextWindow(cfg, id) }, Language: lang, System: appendSystemInstruction(cfg.System, styleInstruction(cfg.Style)), Thinking: cfg.Thinking, MaxOutput: cfg.MaxOutput, MaxEdge: cfg.MaxEdge, MaxBytes: cfg.MaxBytes}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, err
