@@ -74,6 +74,7 @@ type ToolOutput struct {
 
 type ToolHandler func(context.Context, ToolCall) (string, error)
 type ToolRichHandler func(context.Context, ToolCall) (ToolOutput, error)
+type ToolRichHandlerWithUpdates func(context.Context, ToolCall, func(ToolOutput)) (ToolOutput, error)
 
 type Prompt struct {
 	Text   string
@@ -110,26 +111,28 @@ type Request struct {
 	ToolFallbackSystem string
 	ToolChoice         string
 	// SerialTools preserves the model's call order when tools can mutate state.
-	SerialTools     bool
-	ToolHandler     ToolHandler
-	ToolRichHandler ToolRichHandler
-	Steering        func() []Prompt
-	FollowUp        func() []Prompt
-	OnPrompts       func(Result, []Prompt)
-	Retry           *RetryPolicy
+	SerialTools                bool
+	ToolHandler                ToolHandler
+	ToolRichHandler            ToolRichHandler
+	ToolRichHandlerWithUpdates ToolRichHandlerWithUpdates
+	Steering                   func() []Prompt
+	FollowUp                   func() []Prompt
+	OnPrompts                  func(Result, []Prompt)
+	Retry                      *RetryPolicy
 	// PreserveStream skips retry if text from an attempt has already been sent to an append-only output.
 	PreserveStream  bool
 	OnRetry         func(attempt, limit int, delay time.Duration) error
 	InitialSteering []Prompt
 	OnToolCall      func(ToolCall)
 	OnToolResult    func(ToolCall, time.Duration, ToolOutput, error)
+	OnToolUpdate    func(ToolCall, ToolOutput)
 	ToolTurns       []ToolTurn
 	MaxOutput       int
 	Thinking        Thinking
 }
 
 func (r Request) hasToolHandler() bool {
-	return r.ToolHandler != nil || r.ToolRichHandler != nil
+	return r.ToolHandler != nil || r.ToolRichHandler != nil || r.ToolRichHandlerWithUpdates != nil
 }
 
 // Result retains text and any valid usage even if the request fails.

@@ -210,6 +210,13 @@ func runToolLoop(ctx context.Context, req Request, onText func(string), sendOnce
 			ResultImages: make(map[string][]Image),
 		}
 		execTool := func(c ToolCall) (ToolOutput, error) {
+			if req.ToolRichHandlerWithUpdates != nil {
+				return req.ToolRichHandlerWithUpdates(ctx, c, func(out ToolOutput) {
+					if req.OnToolUpdate != nil {
+						req.OnToolUpdate(c, out)
+					}
+				})
+			}
 			if req.ToolRichHandler != nil {
 				return req.ToolRichHandler(ctx, c)
 			}

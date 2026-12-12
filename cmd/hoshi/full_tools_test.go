@@ -21,6 +21,34 @@ func callFullTool(ctx context.Context, name string, args any) (string, error) {
 	return out.Text, err
 }
 
+func TestShellToolReportsLiveOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell command")
+	}
+	args, err := json.Marshal(map[string]string{"command": "printf 'first\\n'; sleep 0.3; printf 'last\\n'"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := make(chan string, 8)
+	result, err := runShellToolWithUpdates(context.Background(), string(args), func(text string) {
+		select {
+		case updates <- text:
+		default:
+		}
+	})
+	if err != nil || !strings.Contains(result, "last") {
+		t.Fatalf("shell result=%q err=%v", result, err)
+	}
+	select {
+	case got := <-updates:
+		if !strings.Contains(got, "first") {
+			t.Fatalf("live update does not contain initial output: %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no shell output update arrived before the command completed")
+	}
+}
+
 func TestFullWriteCreatesParentsOverwritesAndAllowsOutside(t *testing.T) {
 	chdirTempWorkspace(t)
 	outside := filepath.Join(t.TempDir(), "sub", "file.txt")

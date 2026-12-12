@@ -50,6 +50,6 @@ func (a *app) showHarness() {
 	mode := a.harnessMode()
 	a.line("Harness: " + mode)
 	if mode == store.HarnessFull {
-		a.line(a.tr("full：工作区内写入直接执行；工作区外写入需确认。只读命令直接执行，删除、修改、联网或无法判定的 shell 命令需确认；确认不是沙箱。", "full: writes inside the workspace run directly; writes outside require approval. Read-only commands run directly; destructive, remote, or unrecognized shell commands require approval. Approval is not a sandbox.", "full：ワークスペース内への書き込みは直接実行、外は確認します。読み取り専用コマンドは直接実行、破壊的・遠隔・判定不能な shell は確認します。確認はサンドボックスではありません。"))
+		a.line(a.tr("full：shell 命令按 Pi 的方式直接执行；工作区内写入直接执行，工作区外写入需逐次确认。确认不是沙箱。", "full: shell commands run directly like Pi; writes inside the workspace run directly, and writes outside require per-operation approval. Approval is not a sandbox.", "full：shell コマンドは Pi と同様に直接実行し、ワークスペース内の書き込みも直接実行します。外部への書き込みは都度確認します。確認はサンドボックスではありません。"))
 	}
 }

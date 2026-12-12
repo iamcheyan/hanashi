@@ -11,8 +11,8 @@ import (
 	"github.com/iamcheyan/hoshi/internal/store"
 )
 
-// authorizeFullTool prompts once per sensitive tool invocation. No persistent
-// grant is recorded; if there is no interactive UI, the operation is denied.
+// authorizeFullTool preserves Hoshi's per-write path boundary. Shell commands
+// run like Pi's built-in bash tool without per-command approval prompts.
 func (a *app) authorizeFullTool(ctx context.Context, call chat.ToolCall) error {
 	if a.cfg.Harness != store.HarnessFull {
 		return nil
@@ -21,20 +21,6 @@ func (a *app) authorizeFullTool(ctx context.Context, call chat.ToolCall) error {
 		return err
 	}
 	switch call.Name {
-	case "shell":
-		obj, err := fullToolObject(call.Arguments)
-		if err != nil {
-			return err
-		}
-		command, err := fullToolString(obj, "command")
-		if err != nil {
-			return err
-		}
-		risk := assessShellCommand(command)
-		if risk.Safe {
-			return nil
-		}
-		return a.confirmFullTool("shell", command, risk.Reason)
 	case "write", "edit":
 		obj, err := fullToolObject(call.Arguments)
 		if err != nil {

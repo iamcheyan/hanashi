@@ -55,6 +55,10 @@ func fullToolHandler(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, 
 }
 
 func fullToolHandlerWithApproval(ctx context.Context, call chat.ToolCall, approve func(context.Context, chat.ToolCall) error) (chat.ToolOutput, error) {
+	return fullToolHandlerWithProgress(ctx, call, approve, nil)
+}
+
+func fullToolHandlerWithProgress(ctx context.Context, call chat.ToolCall, approve func(context.Context, chat.ToolCall) error, update func(chat.ToolOutput)) (chat.ToolOutput, error) {
 	if approve != nil {
 		if err := approve(ctx, call); err != nil {
 			return chat.ToolOutput{}, err
@@ -69,7 +73,11 @@ func fullToolHandlerWithApproval(ctx context.Context, call chat.ToolCall, approv
 	case "edit":
 		return runEditTool(ctx, call.Arguments)
 	case "shell":
-		text, err := runShellTool(ctx, call.Arguments)
+		text, err := runShellToolWithUpdates(ctx, call.Arguments, func(text string) {
+			if update != nil {
+				update(chat.ToolOutput{Text: text})
+			}
+		})
 		return chat.ToolOutput{Text: text}, err
 	default:
 		return chat.ToolOutput{}, fmt.Errorf("unsupported full tool: %s", call.Name)
@@ -527,12 +535,15 @@ func applyPiEditsToOriginal(content string, offsets []int, replacements []editRe
 // shellCapture retains bounded memory while spooling complete output to disk.
 // exec serializes writes because stdout and stderr share this writer.
 type shellCapture struct {
+	mu        sync.Mutex
 	file      *os.File
 	tail      []byte
 	truncated bool
 }
 
 func (c *shellCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if _, err := c.file.Write(p); err != nil {
 		return 0, err
 	}
@@ -563,7 +574,17 @@ func (c *shellCapture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func (c *shellCapture) snapshot() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.ToValidUTF8(string(c.tail), "�")
+}
+
 func runShellTool(ctx context.Context, raw string) (string, error) {
+	return runShellToolWithUpdates(ctx, raw, nil)
+}
+
+func runShellToolWithUpdates(ctx context.Context, raw string, update func(string)) (string, error) {
 	obj, err := fullToolObject(raw)
 	if err != nil {
 		return "", err
@@ -619,9 +640,32 @@ func runShellTool(ctx context.Context, raw string) (string, error) {
 		}
 	}()
 	cmd.Stdout, cmd.Stderr = capture, capture
+	stopUpdates := make(chan struct{})
+	updatesDone := make(chan struct{})
+	if update != nil {
+		go func() {
+			defer close(updatesDone)
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopUpdates:
+					return
+				case <-ticker.C:
+					if snapshot := capture.snapshot(); snapshot != "" {
+						update(snapshot)
+					}
+				}
+			}
+		}()
+	}
 	runErr := cmd.Run()
+	if update != nil {
+		close(stopUpdates)
+		<-updatesDone
+	}
 	closeErr := file.Close()
-	text := strings.ToValidUTF8(string(capture.tail), "�")
+	text := capture.snapshot()
 	if text == "" {
 		text = "(no output)"
 	}

@@ -382,6 +382,24 @@ func formatToolCallSummary(call chat.ToolCall) string {
 			return "XERJ"
 		}
 		return fmt.Sprintf("XERJ %q", q)
+	case "shell", "bash":
+		var args struct {
+			Command string `json:"command"`
+		}
+		_ = decodeToolArgs(call.Arguments, &args)
+		if command := strings.TrimSpace(args.Command); command != "" {
+			return "$ " + clean(command)
+		}
+		return "$"
+	case "write", "edit":
+		var args struct {
+			Path string `json:"path"`
+		}
+		_ = decodeToolArgs(call.Arguments, &args)
+		if path := strings.TrimSpace(args.Path); path != "" {
+			return call.Name + " " + clean(path)
+		}
+		return clean(call.Name)
 	case "read", "read_file":
 		var args readArgs
 		_ = decodeToolArgs(call.Arguments, &args)
@@ -389,11 +407,15 @@ func formatToolCallSummary(call chat.ToolCall) string {
 		if p == "" {
 			return "read"
 		}
-		if args.Offset != nil && *args.Offset > 0 {
-			if args.Limit != nil && *args.Limit > 0 {
-				return fmt.Sprintf("read %s:%g-%g", p, *args.Offset, *args.Offset+*args.Limit-1)
+		if args.Offset != nil || args.Limit != nil {
+			start := float64(1)
+			if args.Offset != nil && *args.Offset > 0 {
+				start = *args.Offset
 			}
-			return fmt.Sprintf("read %s:%g+", p, *args.Offset)
+			if args.Limit != nil && *args.Limit > 0 {
+				return fmt.Sprintf("read %s:%g-%g", p, start, start+*args.Limit-1)
+			}
+			return fmt.Sprintf("read %s:%g+", p, start)
 		}
 		return "read " + p
 	default:
@@ -465,6 +487,10 @@ func formatToolDuration(d time.Duration) string {
 var fullToolDispatchMu sync.Mutex
 
 func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) (chat.ToolOutput, error) {
+	return a.workspaceRichToolHandlerWithUpdates(ctx, call, nil)
+}
+
+func (a *app) workspaceRichToolHandlerWithUpdates(ctx context.Context, call chat.ToolCall, update func(chat.ToolOutput)) (chat.ToolOutput, error) {
 	if call.Name == "bash" {
 		call.Name = "shell"
 	}
@@ -482,7 +508,7 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 		if a.cfg.Harness != store.HarnessFull {
 			return chat.ToolOutput{}, errors.New("write and shell tools require the full harness")
 		}
-		return fullToolHandlerWithApproval(ctx, call, a.authorizeFullTool)
+		return fullToolHandlerWithProgress(ctx, call, a.authorizeFullTool, update)
 	}
 	if call.Name == "web_search" {
 		text, err := a.runWebSearch(ctx, call.Arguments)
@@ -511,6 +537,18 @@ func (a *app) workspaceRichToolHandler(ctx context.Context, call chat.ToolCall) 
 	limits.allowOutside = a.cfg.ReadOutside
 	text, err := workspaceToolHandlerWithLimits(ctx, call, limits)
 	return chat.ToolOutput{Text: text}, err
+}
+
+func formatToolCardArguments(call chat.ToolCall) string {
+	var value any
+	if err := json.Unmarshal([]byte(call.Arguments), &value); err != nil {
+		return clean(call.Arguments)
+	}
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return clean(call.Arguments)
+	}
+	return clean(string(data))
 }
 
 func (a *app) readImageTool(path, mime string) (chat.ToolOutput, error) {
